@@ -100,7 +100,9 @@ struct FmzProgram {
         case Opcode::PackFloat2x16:
             return a(0);
         case Opcode::GetRegister:
-            return registers.at(static_cast<size_t>(inst.Arg(0).Reg()));
+            return inst.Arg(0).Reg() == IR::Reg::RZ
+                       ? 0U
+                       : registers.at(static_cast<size_t>(inst.Arg(0).Reg()));
         case Opcode::GetPred:
             return inst.Arg(0).Pred() == IR::Pred::PT ||
                    predicates.at(static_cast<size_t>(inst.Arg(0).Pred()));
@@ -143,6 +145,8 @@ struct FmzProgram {
         }
         case Opcode::UMin32:
             return std::min(a(0), a(1));
+        case Opcode::UMax32:
+            return std::max(a(0), a(1));
         case Opcode::SharedAtomicCompareExchange32: {
             u32& word = shared.at(a(0) / 4);
             const u32 old = word;
