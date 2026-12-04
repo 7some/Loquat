@@ -491,6 +491,19 @@ source and author in its message.
   `464fbb45bb`.
 - Bounded argument copies in the profile select applet:
   [atmanli/Lichii](https://github.com/atmanli/Lichii) (Luke Evanson, GoatTech-42: `c3572f09a`).
+- Xenoblade Chronicles 2, Fire Emblem: Fortune's Weave, Yoshi and the Mysterious Book and Wonder
+  correctness fixes of the fork-scan item 24 (Ampere lowerings, capture end, cube-array hint,
+  feedback-loop key, large buffer cuts, indirect argument retry):
+  [zortos293/Eglantine](https://github.com/zortos293/Eglantine) (Zortos: `b268902f42`,
+  `455c2b85ad`, `895da3e238`; zortos293: `f71c5ddb73`, from Mason's Lichii work, `6628d0cc52`),
+  [Djihads80/Eglantine](https://github.com/Djihads80/Eglantine) (Rhys Denno: `93b4f9a351`),
+  [joebenberry-afk/Eglantine](https://github.com/joebenberry-afk/Eglantine) (joebenberry-afk:
+  `0daff6322d`, `247a8eaa73`),
+  [cridus/Lichii-for-duskbloods-cridus](https://github.com/cridus/Lichii-for-duskbloods-cridus)
+  (Kurebayashi: `4d6b865f2a`), [logicdelos/Eglantine](https://github.com/logicdelos/Eglantine)
+  (logicdelos: `67cf19a1c2`), [QuincyForbes/Lichii](https://github.com/QuincyForbes/Lichii)
+  (Quincy Forbes: `5e77fe37f6`) and [myshadowww/Lichii](https://github.com/myshadowww/Lichii)
+  (JohnsGoated: `3bf4580248`, from zortos293/Lichii#1534; myshadowww: `5140c8f25d`).
 
 ## License
 

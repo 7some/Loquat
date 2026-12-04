@@ -1,0 +1,104 @@
+# 0037. Xenoblade, Fire Emblem, Yoshi and Wonder correctness fixes from the fork scan
+
+Status: accepted, 2026-12-04. Fork-scan item 24, batch A6.
+
+## Context
+
+Batch A6 of item 24 collects fork fixes for Xenoblade Chronicles 2 (Switch 2 Edition), Fire
+Emblem: Fortune's Weave, Yoshi and the Mysterious Book and Super Mario Bros. Wonder: Ampere
+instructions the lowering refused, a shader capture that ended too early or too late, a buffer
+cache that joined huge buffers over one shared page, and a feedback-loop check that kept a stale
+answer. The ports below adapt them to Orchid. Rows main already covers are in
+`.github/fork-scan-skip` with the covering line; deferred rows are in the item 24 report, not in
+that file.
+
+## Decision
+
+### Shader lowering
+
+- **Geometry exit liveness models FMUL, FADD, FFMA and FSETP** (`geometry_exit.h`). Fire Emblem's
+  geometry programs put them between the exit setup and the body. Test encodings from the source
+  commit:
+  - `FMUL R3, R29, c[0x3][0x4]` writes R3; with R3 as a source it reads it.
+  - `FFMA R3, R7, R8, R3` reads its third source.
+  - `FSETP P0, PT, R7, R8, PT` writes P0; with P0 as the combining predicate it reads it.
+
+  zortos293/Eglantine `b268902f42` (Zortos).
+- **SHF.L.U32.HI over a zero low word** takes register, uniform and constant-buffer shift amounts,
+  clamped or wrapping (`.W`): the upper word of `(high:0) << count` is `high << count`. Main lowered
+  only the constant-buffer `.W` form. Djihads80/Eglantine `93b4f9a351` (Rhys Denno).
+- **HFMA2.RELU sends a NaN lane to zero.** The hardware RELU is a maximum against zero; main
+  selected `0x7fff`. Xenoblade Chronicles 2's upscaler network leaves 16 rows of tensor padding
+  unwritten, and one NaN there reached the bottom right of every frame as block noise. The Vulkan
+  pipeline-cache version moves to `0x4e4f000a` because lowered code is serialized.
+  joebenberry-afk/Eglantine `0daff6322d`.
+- **Strongly ordered SULD.P/SUST.P** (orders 5, 7, 10) are wrapped in `MEMBAR.GL`; SULD.P accepts
+  orders 0, 4, 5, 7, 10 (Xenoblade's `.STRONG.SYS` pixel-shader loads), SUST.P keeps main's 0-7 and
+  adds 10. The load's destination span check covers every dimension. Reduction: the fork's A/B
+  switch is not ported. zortos293/Eglantine `f71c5ddb73` and `6628d0cc52`.
+- **TLD.SCR.LZ.MS with a uniform-register handle** (`0xf66`, bit 78 = multisample): x, y in Ra and
+  Ra+1, the sample index alone in Rb, which Maxwell `TLD.B.MS` takes after the handle. Encoding
+  from Shine Post: Be Your Idol! (#2647), pixel shader `0x1161204a00` at `0x120`:
+  `TLD.SCR.LZ.MS R7, R2, R7, UR4, 2D, 0x1`. A 2D-array multisample fetch stays rejected.
+  zortos293/Eglantine `455c2b85ad` (Zortos).
+- **Shared compare-and-swap** (Ampere `0x38d`, `ATOMS.CAS`, `ATOMS.CAST.SPIN`) for Fire Emblem's
+  local-exposure grid builder, which was rejected every frame and left the grid NaN (black
+  environment). New IR `SharedAtomicCompareExchange32` (SPIR-V `OpAtomicCompareExchange`, GLSL
+  `atomicCompSwap`, GLASM throws). `.CAS` returns the old word; `.CAST.SPIN` returns whether it
+  stored (`R1 = (R252 == R250)` after moving compare and new value to R250/R251). The 64-bit form
+  stays rejected. The fork's encoding-field tests are replaced by one that runs the lowered words
+  through the Maxwell translator and an IR evaluator. zortos293/Eglantine `895da3e238` (Zortos).
+- **An address offset outside s32 keeps the access global** (`TrackLowAddress`): an `IAdd64`
+  immediate of 2 GiB or more was cut and the access rebased on the wrong offset. Reduction: main
+  has no packed-holder table pointer search, so the fork's second site does not apply.
+  cridus/Lichii-for-duskbloods-cridus `4d6b865f2a` (Kurebayashi).
+
+### Native program capture (Xenoblade cutscenes)
+
+`ProgramCapture` no longer lets a `BRA.DIV` that only branches diverged threads (opcode `0x947`,
+word 1 bits 0-1 = 2) extend the forward target, and the main-program `EXIT` must also carry the
+true second predicate (bits 87-90 = 7), the same rules the lowering applies. Before, capture and
+lowering disagreed on the end and the shader was rejected, dropping cutscene draws.
+logicdelos/Eglantine `67cf19a1c2`, partial. Reductions:
+
+- The fork's end at the closing self-branch after an unconditional EXIT is not ported: main
+  already takes that self-branch, but only as `FallbackEnd` when the capture runs into an invalid
+  branch; ending every capture there broke Donkey Kong Bananza's level loading.
+- Re-evaluating rejected programs is already in main: `ShaderCache::RecheckRejection`
+  (`shader_cache.cpp:300`) compares the rejected bytes again every 250 ms. The fork's page watch
+  is not ported.
+- The farthest-target rejection message is diagnostics only.
+
+### Texture cache
+
+- **Cube-array TIC with a load/store hint builds its image** (`image_info.cpp`): Switch 2
+  cube-array headers asking for Maxwell GOBs set `load_store_hint`; the `UNIMPLEMENTED_IF` there
+  asserted (Fire Emblem boot). joebenberry-afk/Eglantine `247a8eaa73`, partial; its macro-argument
+  part is covered by `StartsAnotherMacro` (`maxwell_3d.cpp:41-44`, used at `499-503`).
+- **The feedback-loop cache keys on the bound views** (`CheckFeedbackLoop`): main reused its last
+  answer while render targets and descriptor tables were unchanged, but the same tables can bind
+  different views (a draw that samples the depth target right after one that did not), so the
+  barrier was skipped. The key is now an FNV-1a hash of the view ids; `texture_bindings_serial` is
+  removed. QuincyForbes/Lichii `5e77fe37f6` (Quincy Forbes), partial: its renderer changes are
+  deferred.
+
+### Buffer cache (Yoshi and the Mysterious Book compute pages)
+
+- **A large buffer sharing at most one page with the new range is cut, not joined**
+  (`ResolveOverlaps`, `CreateBuffer`). An overlap of 128 MiB or more created in an earlier frame
+  whose shared span is at most one `CACHING_PAGESIZE` goes into `OverlapResult::cut`;
+  `CreateBuffer` downloads its written memory and deletes it before inserting the new buffer.
+  Joining it chained buffers into ever larger ones. Buffers created this frame
+  (`frame_created_buffers`, cleared in `TickFrame`) are always joined, so one frame cannot cut and
+  recreate the same range in a loop. myshadowww/Lichii `3bf4580248` (JohnsGoated; origin
+  zortos293/Lichii#1534).
+- **Indirect compute arguments are resolved inside the binding retry**
+  (`UpdateComputeBuffers(indirect_address)`). The 12-byte argument range is found before the
+  storage bindings are final, so a later `ObtainIndirectBuffer` cannot cut or delete a buffer a
+  descriptor already points at. myshadowww/Lichii `5140c8f25d` (myshadowww).
+
+## Consequences
+
+Each port has a test that goes red without it through the production route (lowering plus Maxwell
+translator, `ProgramCapture`, `ImageInfo`, `TextureCache`, `BufferCache` with a fixture runtime).
+The HFMA2 change invalidates the Vulkan pipeline cache once.
