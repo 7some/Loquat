@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
@@ -22,8 +23,10 @@ constexpr Instruction exit_instruction{{0x0000794d, 0, 0x03800000, 0}};
 class SurfaceEnvironment final : public Tests::FakeEnvironment {
 public:
     SurfaceEnvironment(std::span<const u64> instructions_, u32 binding_, u32 offset_,
-                       Shader::TextureType type_ = Shader::TextureType::Color2D)
-        : instructions{instructions_}, binding{binding_}, offset{offset_}, type{type_} {}
+                       Shader::TextureType type_ = Shader::TextureType::Color2D,
+                       Shader::TexturePixelFormat format_ = Shader::TexturePixelFormat::R32_UINT)
+        : instructions{instructions_}, binding{binding_}, offset{offset_}, type{type_},
+          format{format_} {}
 
     u64 ReadInstruction(u32 address) override {
         if (const auto word = Tests::LoweredInstruction(instructions, address)) {
@@ -43,7 +46,7 @@ public:
     }
     Shader::TexturePixelFormat ReadTexturePixelFormat(u32 handle) override {
         REQUIRE(handle == 0x123);
-        return Shader::TexturePixelFormat::R32_UINT;
+        return format;
     }
     bool IsTexturePixelFormatInteger(u32 handle) override {
         REQUIRE(handle == 0x123);
@@ -57,7 +60,37 @@ private:
     u32 binding;
     u32 offset;
     Shader::TextureType type;
+    Shader::TexturePixelFormat format;
 };
+
+u32 Evaluate(const Shader::IR::Value& value, u32 component = 0) {
+    if (value.IsImmediate()) {
+        return value.U32();
+    }
+    const Shader::IR::Inst& inst{*value.InstRecursive()};
+    switch (inst.GetOpcode()) {
+    case Shader::IR::Opcode::IAdd32:
+        return Evaluate(inst.Arg(0)) + Evaluate(inst.Arg(1));
+    case Shader::IR::Opcode::ShiftLeftLogical32:
+        return Evaluate(inst.Arg(0)) << Evaluate(inst.Arg(1));
+    case Shader::IR::Opcode::ShiftRightLogical32:
+        return Evaluate(inst.Arg(0)) >> Evaluate(inst.Arg(1));
+    case Shader::IR::Opcode::BitwiseAnd32:
+        return Evaluate(inst.Arg(0)) & Evaluate(inst.Arg(1));
+    case Shader::IR::Opcode::CompositeConstructU32x2:
+    case Shader::IR::Opcode::CompositeConstructU32x4:
+        return Evaluate(inst.Arg(component));
+    case Shader::IR::Opcode::CompositeExtractU32x2:
+    case Shader::IR::Opcode::CompositeExtractU32x4:
+        return Evaluate(inst.Arg(0), inst.Arg(1).U32());
+    case Shader::IR::Opcode::CompositeInsertU32x2:
+        return inst.Arg(2).U32() == component ? Evaluate(inst.Arg(1))
+                                              : Evaluate(inst.Arg(0), component);
+    default:
+        FAIL("Unexpected opcode " << Shader::IR::NameOf(inst.GetOpcode()));
+        return 0;
+    }
+}
 
 TEST_CASE("Ampere captured SURED lowers to a bound U32 image atomic add",
           "[video_core][ampere][sured]") {
@@ -202,5 +235,51 @@ TEST_CASE("Ampere captured Yoshi SURED OR preserves 3D coordinates and image ope
     auto boundary = code;
     boundary[4].words[0] = 0xf400759f; // R244..246 reaches reserved scratch.
     REQUIRE_FALSE(static_cast<bool>(LowerToMaxwell(boundary)));
+}
+TEST_CASE("Ampere Yoshi byte-addressed store covers the bound surface's texels",
+          "[video_core][ampere][yoshi_sust_binary]") {
+    const auto format = GENERATE(Shader::TexturePixelFormat::R16_UNORM,
+                                 Shader::TexturePixelFormat::R32_UINT);
+    const std::array<Instruction, 5> code{{
+        {{0x000a7802, 40, 0x00000f00, 0}},
+        {{0x000b7802, 17, 0x00000f00, 0}},
+        {{0x001a7802, 0x3c003800, 0x00000f00, 0}},
+        {{0x0a007b9d, 0x6000991a, 0x0010a900, 0x0001e200}},
+        exit_instruction,
+    }};
+    const auto lowered = LowerToMaxwell(code);
+    REQUIRE(static_cast<bool>(lowered));
+    SurfaceEnvironment env{lowered.instructions, 0, 0x99, Shader::TextureType::Color2D, format};
+    Shader::ObjectPool<Shader::IR::Inst> pool;
+    Shader::IR::Block block{pool};
+    Shader::IR::Program program;
+    program.blocks = {&block};
+    program.post_order_blocks = {&block};
+    const u32 last = static_cast<u32>(lowered.instructions.size() - 1);
+    Shader::Maxwell::Translate(env, &block, 0x50, 0x50 + last * 8 + ((last + 1) / 3) * 8);
+    Shader::Optimization::SsaRewritePass(program);
+    Shader::Optimization::ConstantPropagationPass(env, program);
+    Shader::HostTranslateInfo host_info;
+    host_info.ApplyDescriptorLimitPolicy();
+    Shader::Optimization::TexturePass(env, program, host_info);
+    Shader::Optimization::DeadCodeEliminationPass(program);
+    std::vector<std::array<u32, 3>> writes;
+    for (const Shader::IR::Inst& inst : block) {
+        if (inst.GetOpcode() == Shader::IR::Opcode::ImageWrite) {
+            writes.push_back({Evaluate(inst.Arg(1), 0), Evaluate(inst.Arg(1), 1),
+                              Evaluate(inst.Arg(2), 0)});
+        }
+    }
+    REQUIRE(program.info.image_descriptors.size() == 1);
+    const auto& descriptor = program.info.image_descriptors.front();
+    REQUIRE(descriptor.cbuf_index == 0);
+    REQUIRE(descriptor.cbuf_offset == 0x99 * 4);
+    if (format == Shader::TexturePixelFormat::R16_UNORM) {
+        REQUIRE(descriptor.format == Shader::ImageFormat::R16_UINT);
+        REQUIRE(writes == std::vector<std::array<u32, 3>>{{20, 17, 0x3800}, {21, 17, 0x3c00}});
+    } else {
+        REQUIRE(descriptor.format == Shader::ImageFormat::R32_UINT);
+        REQUIRE(writes == std::vector<std::array<u32, 3>>{{10, 17, 0x3c003800}});
+    }
 }
 } // namespace
