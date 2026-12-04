@@ -107,6 +107,12 @@ inline RegisterPressure PrepareRegisterPressure(const Instruction& input, u32 re
         operand(16);
         operand(24);
         break;
+    case 0x38d:
+        operand(16);
+        operand(24);
+        operand(32);
+        operand(64);
+        break;
     case 0x217: // IMNMX register form: B in bits 32-39
     case 0x589: // SHFL: value in Ra, lane register at bit 32
         operand(16);

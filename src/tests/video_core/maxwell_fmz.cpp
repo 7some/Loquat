@@ -69,6 +69,7 @@ struct FmzProgram {
     std::unordered_map<const IR::Inst*, u32> values;
     std::array<u32, IR::NUM_REGS> registers{};
     std::array<bool, 7> predicates{};
+    mutable std::array<u32, 0x1000> shared{};
 
     u32 Value(const IR::Value& value) const {
         if (!value.IsImmediate()) {
@@ -140,6 +141,16 @@ struct FmzProgram {
             const u32 mask = (a(3) >= 32 ? ~0U : (1U << a(3)) - 1) << a(2);
             return (a(0) & ~mask) | ((a(1) << a(2)) & mask);
         }
+        case Opcode::UMin32:
+            return std::min(a(0), a(1));
+        case Opcode::SharedAtomicCompareExchange32: {
+            u32& word = shared.at(a(0) / 4);
+            const u32 old = word;
+            if (old == a(1)) {
+                word = a(2);
+            }
+            return old;
+        }
         case Opcode::IEqual:
             return a(0) == a(1);
         case Opcode::INotEqual:
@@ -198,6 +209,11 @@ struct FmzProgram {
         registers[2] = a;
         registers[3] = b;
         registers[4] = c;
+        Execute();
+        return registers[0];
+    }
+
+    void Execute() {
         values.clear();
         for (const IR::Inst& inst : block.Instructions()) {
             if (inst.GetOpcode() == Opcode::SetRegister) {
@@ -208,7 +224,6 @@ struct FmzProgram {
                 values.emplace(&inst, Evaluate(inst));
             }
         }
-        return registers[0];
     }
 };
 
@@ -368,4 +383,57 @@ TEST_CASE("Ampere HFMA2.RELU lowers to a maximum against zero that turns NaN int
         REQUIRE(program.Run(Halves(1.0, 1.0), HalfBits(3.0) | nan << 16, Halves(0.0, 0.0)) ==
                 Halves(3.0, 0.0));
     }
+}
+
+TEST_CASE("Ampere ATOMS.CAS and ATOMS.CAST.SPIN swap shared words through the Maxwell route",
+          "[shader][ampere][atoms_cas]") {
+    using Shader::Ampere::Instruction;
+    const auto lower = [](Instruction instruction) {
+        const auto lowered = Shader::Ampere::LowerToMaxwell(
+            std::array{instruction, Instruction{{0x0000794d, 0, 0x03800000, 0}}});
+        INFO(lowered.error);
+        REQUIRE(lowered);
+        return lowered;
+    };
+    const auto spin = lower(Instruction{{0xff01738d, 0x00000400, 0x01800001, 0x000e6400}});
+    for (const bool equal : {false, true}) {
+        FmzProgram program;
+        TranslateLowered(program, spin.instructions);
+        program.registers.fill(0xdeadbeefU);
+        program.registers[0] = 0x11;
+        program.registers[1] = 0x22;
+        program.shared[1] = equal ? 0x11 : 0x33;
+        program.Execute();
+        CHECK(program.registers[1] == (equal ? 1U : 0U));
+        CHECK(program.shared[1] == (equal ? 0x22U : 0x33U));
+    }
+
+    const auto cas = lower(Instruction{{0x3707738d, 0x00000036, 0x00000037, 0}});
+    for (const bool equal : {false, true}) {
+        FmzProgram program;
+        TranslateLowered(program, cas.instructions);
+        program.registers.fill(0xdeadbeefU);
+        program.registers[54] = 0x5;
+        program.registers[55] = 8;
+        program.shared[2] = equal ? 0x5 : 0x6;
+        program.Execute();
+        CHECK(program.registers[7] == (equal ? 0x5U : 0x6U));
+        CHECK(program.shared[2] == (equal ? 8U : 0x6U));
+    }
+
+    const auto scaled = lower(Instruction{{0x0407738d, 0x00300006, 0x01804007, 0}});
+    FmzProgram program;
+    TranslateLowered(program, scaled.instructions);
+    program.registers.fill(0xdeadbeefU);
+    program.registers[4] = 3;
+    program.registers[6] = 0x9;
+    program.registers[7] = 0xa;
+    program.shared[(0x3000 + 12) / 4] = 0x9;
+    program.Execute();
+    CHECK(program.registers[7] == 1);
+    CHECK(program.shared[(0x3000 + 12) / 4] == 0xa);
+
+    CHECK_FALSE(Shader::Ampere::LowerToMaxwell(std::array{
+        Instruction{{0x0d06738d, 0x00000008, 0x0180040a, 0}},
+        Instruction{{0x0000794d, 0, 0x03800000, 0}}}));
 }
