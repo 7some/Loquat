@@ -11,6 +11,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
+#include "shader_recompiler/frontend/maxwell/decode.h"
 #include "shader_recompiler/frontend/maxwell/translate/impl/impl.h"
 #include "tests/video_core/shader_test_environment.h"
 
@@ -60,12 +62,13 @@ f64 Saturate(f64 value) {
 // Translates one instruction writing R0 from R2 (a), R3 (b) and R4 (c), and evaluates the IR with
 // the GPU's results: FPSaturate turns NaN into 0, as the hardware's .SAT does.
 struct FmzProgram {
-    Shader::ObjectPool<IR::Inst> pool{64};
+    Shader::ObjectPool<IR::Inst> pool{1024};
     IR::Block block{pool};
     FmzEnvironment env;
     Shader::Maxwell::TranslatorVisitor visitor{env, block};
     std::unordered_map<const IR::Inst*, u32> values;
     std::array<u32, IR::NUM_REGS> registers{};
+    std::array<bool, 7> predicates{};
 
     u32 Value(const IR::Value& value) const {
         if (!value.IsImmediate()) {
@@ -97,6 +100,66 @@ struct FmzProgram {
             return a(0);
         case Opcode::GetRegister:
             return registers.at(static_cast<size_t>(inst.Arg(0).Reg()));
+        case Opcode::GetPred:
+            return inst.Arg(0).Pred() == IR::Pred::PT ||
+                   predicates.at(static_cast<size_t>(inst.Arg(0).Pred()));
+        case Opcode::GetZeroFromOp:
+            return a(0) == 0;
+        case Opcode::GetSignFromOp:
+            return static_cast<s32>(a(0)) < 0;
+        case Opcode::SelectU1:
+        case Opcode::SelectU32:
+            return a(0) != 0 ? a(1) : a(2);
+        case Opcode::LogicalAnd:
+            return a(0) != 0 && a(1) != 0;
+        case Opcode::LogicalXor:
+            return (a(0) != 0) != (a(1) != 0);
+        case Opcode::LogicalNot:
+            return a(0) == 0;
+        case Opcode::IAdd32:
+            return a(0) + a(1);
+        case Opcode::ISub32:
+            return a(0) - a(1);
+        case Opcode::INeg32:
+            return 0U - a(0);
+        case Opcode::BitwiseAnd32:
+            return a(0) & a(1);
+        case Opcode::BitwiseOr32:
+            return a(0) | a(1);
+        case Opcode::BitwiseXor32:
+            return a(0) ^ a(1);
+        case Opcode::BitwiseNot32:
+            return ~a(0);
+        case Opcode::ShiftLeftLogical32:
+            return a(1) < 32 ? a(0) << a(1) : 0;
+        case Opcode::ShiftRightLogical32:
+            return a(1) < 32 ? a(0) >> a(1) : 0;
+        case Opcode::BitFieldUExtract:
+            return a(2) == 0 ? 0 : (a(0) >> a(1)) & (a(2) >= 32 ? ~0U : (1U << a(2)) - 1);
+        case Opcode::BitFieldInsert: {
+            const u32 mask = (a(3) >= 32 ? ~0U : (1U << a(3)) - 1) << a(2);
+            return (a(0) & ~mask) | ((a(1) << a(2)) & mask);
+        }
+        case Opcode::IEqual:
+            return a(0) == a(1);
+        case Opcode::INotEqual:
+            return a(0) != a(1);
+        case Opcode::ULessThan:
+            return a(0) < a(1);
+        case Opcode::ULessThanEqual:
+            return a(0) <= a(1);
+        case Opcode::UGreaterThan:
+            return a(0) > a(1);
+        case Opcode::UGreaterThanEqual:
+            return a(0) >= a(1);
+        case Opcode::SLessThan:
+            return static_cast<s32>(a(0)) < static_cast<s32>(a(1));
+        case Opcode::SLessThanEqual:
+            return static_cast<s32>(a(0)) <= static_cast<s32>(a(1));
+        case Opcode::SGreaterThan:
+            return static_cast<s32>(a(0)) > static_cast<s32>(a(1));
+        case Opcode::SGreaterThanEqual:
+            return static_cast<s32>(a(0)) >= static_cast<s32>(a(1));
         case Opcode::CompositeExtractF16x2:
             return (a(0) >> (a(1) * 16)) & 0xffff;
         case Opcode::CompositeConstructF16x2:
@@ -131,6 +194,7 @@ struct FmzProgram {
 
     u32 Run(u32 a, u32 b, u32 c) {
         registers.fill(0xdeadbeefU);
+        predicates.fill(false);
         registers[2] = a;
         registers[3] = b;
         registers[4] = c;
@@ -138,6 +202,8 @@ struct FmzProgram {
         for (const IR::Inst& inst : block.Instructions()) {
             if (inst.GetOpcode() == Opcode::SetRegister) {
                 registers.at(static_cast<size_t>(inst.Arg(0).Reg())) = Value(inst.Arg(1));
+            } else if (inst.GetOpcode() == Opcode::SetPred) {
+                predicates.at(static_cast<size_t>(inst.Arg(0).Pred())) = Value(inst.Arg(1)) != 0;
             } else if (inst.GetOpcode() != Opcode::Void) {
                 values.emplace(&inst, Evaluate(inst));
             }
@@ -160,6 +226,26 @@ u64 Hfma2Reg(bool sat, bool f32_addend = false) {
 // Register form with H1_H0 swizzles and merge: FMZ in bits 39-40, SAT in bit 32.
 u64 Hmul2Reg(bool sat) {
     return u64{2} << 8 | u64{3} << 20 | u64{sat} << 32 | u64{2} << 39;
+}
+
+void TranslateLowered(FmzProgram& program, std::span<const u64> lowered) {
+    for (const u64 insn : lowered) {
+        if ((insn >> 56) == 0xe3) {
+            break;
+        }
+        switch (Shader::Maxwell::Decode(insn)) {
+#define INST(name, cute, mask)                                                                     \
+    case Shader::Maxwell::Opcode::name:                                                            \
+        program.visitor.name(insn);                                                                \
+        break;
+#include "shader_recompiler/frontend/maxwell/maxwell.inc"
+#undef INST
+        }
+    }
+}
+
+f64 Relu(f64 value) {
+    return std::isnan(value) || value <= 0.0 ? 0.0 : value;
 }
 
 u32 Bits(f32 value) {
@@ -241,5 +327,45 @@ TEST_CASE("Maxwell HMUL2.FMZ translates half operands and gives zero for a zero 
                 (sat ? Halves(0.0, 1.0) : Halves(0.0, 3.0)));
         REQUIRE(program.Run(Halves(NaN, -0.5), Halves(0.0, 0.5), 0) ==
                 Halves(0.0, sat ? 0.0 : -0.25));
+    }
+}
+
+TEST_CASE("Ampere HFMA2.RELU lowers to a maximum against zero that turns NaN into zero",
+          "[shader][ampere][relu]") {
+    constexpr std::array<Shader::Ampere::Instruction, 2> code{{
+        {{0x02007231, 0x00000003, 0x00008004, 0x000fe200}},
+        {{0x0000794d, 0, 0x03800000, 0}},
+    }};
+    const auto lowered = Shader::Ampere::LowerToMaxwell(code);
+    INFO(lowered.error);
+    REQUIRE(lowered);
+    const u32 nan_bits = 0x7e00;
+    const u32 negative_nan_bits = 0xfe00;
+    struct Case {
+        std::array<f64, 3> low, high;
+    };
+    const std::array<Case, 4> cases{{
+        {{1.0, Inf, 0.0}, {-1.0, Inf, 0.0}},
+        {{2.0, 0.5, -0.25}, {0.5, -4.0, 1.5}},
+        {{1.0, 1.0, 1.0}, {-2.0, 1.0, 0.5}},
+        {{0.5, 0.5, 0.0}, {1.0, 0.0, 0.0}},
+    }};
+    FmzProgram program;
+    TranslateLowered(program, lowered.instructions);
+    for (const Case& test : cases) {
+        const auto lane = [](const std::array<f64, 3>& op) {
+            return Relu(std::fma(op[0], op[1], op[2]));
+        };
+        const u32 result = program.Run(Halves(test.low[0], test.high[0]),
+                                       Halves(test.low[1], test.high[1]),
+                                       Halves(test.low[2], test.high[2]));
+        INFO("low " << test.low[0] << " high " << test.high[0]);
+        REQUIRE(result == Halves(lane(test.low), lane(test.high)));
+    }
+    for (const u32 nan : {nan_bits, negative_nan_bits}) {
+        REQUIRE(program.Run(Halves(1.0, 1.0), nan | u32{HalfBits(2.0)} << 16, Halves(0.0, 0.0)) ==
+                Halves(0.0, 2.0));
+        REQUIRE(program.Run(Halves(1.0, 1.0), HalfBits(3.0) | nan << 16, Halves(0.0, 0.0)) ==
+                Halves(3.0, 0.0));
     }
 }
