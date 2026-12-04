@@ -1327,17 +1327,22 @@ case 0x311: { // F2I.FTZ.U64.TRUNC, per nvdisasm: Maxwell's F2I gives 32 bits, s
             const u32 dimension = insn.Bits(61, 3); // Maxwell's codes: 0 1D, 1 buffer, 3 2D, 4 2D_ARRAY, 5 3D
             const u32 reserved = uses_uniform_bank ? 216U : 246U;
             const u32 count = static_cast<u32>(std::popcount(channels));
-            if ((insn.words[2] & ~0xf00U) != 0x001e0000 || channels == 0 || dimension == 2 || dimension > 5 ||
+            const u32 order = insn.Bits(77, 4);
+            const bool strong = order == 5 || order == 7 || order == 10;
+            if ((insn.words[2] & ~0x1ef00U) != 0x001e0000 || (order != 0 && order != 4 && !strong) ||
+                channels == 0 || dimension == 2 || dimension > 5 ||
                 binding >= 18 || offset > 0x1fff || insn.Bits(59, 2) || dest == 255 ||
+                dest + count > reserved ||
                 coordinate > (dimension >= 4 ? 252U : dimension == 3 ? 253U : 254U) ||
-                (dimension < 2 && (coordinate >= reserved || dest + count > reserved ||
-                                   dest % (count == 3 ? 4U : count))))
+                (dimension < 2 && (coordinate >= reserved || dest % (count == 3 ? 4U : count))))
                 return fail(index, "native formatted surface load mode");
             if (result.required_surface_buffer != ~0U && result.required_surface_buffer != binding)
                 return fail(index, "native surface descriptor buffer conflict");
             result.required_surface_buffer = binding;
+            if (strong) emit(0xef98000000000000ULL | predicate | (u64{1} << 8));
             emit(base(0xeb00000000000000ULL) | (u64{coordinate} << 8) |
                 (u64{channels} << 20) | (u64{dimension} << 33) | (u64{offset} << 36) | (u64{1} << 51));
+            if (strong) emit(0xef98000000000000ULL | predicate | (u64{1} << 8));
             break;
         }
         case 0xb9d: { // SUST.D.B32.2D.STRONG.SM.IGN, direct descriptor.
@@ -1368,7 +1373,9 @@ case 0x311: { // F2I.FTZ.U64.TRUNC, per nvdisasm: Maxwell's F2I gives 32 bits, s
             const u32 dimension = insn.Bits(61, 3);
             // Bits 72-75 carry the channel swizzle; a partial mask stores only those channels.
             const u32 channels = insn.Bits(72, 4);
-            if ((insn.words[2] >> 16) != 0x0010 || channels == 0 ||
+            const u32 order = insn.Bits(77, 4);
+            const bool strong = order == 5 || order == 7 || order == 10;
+            if (((insn.words[2] & ~0x10000U) >> 16) != 0x0010 || (order > 7 && !strong) || channels == 0 ||
                 (dimension != 1 && (dimension < 3 || dimension > 5)) ||
                 binding >= 18 || offset > 0x1fff || insn.Bits(59, 2) || data > 252 ||
                 coordinate > (dimension >= 4 ? 252U : 253U))
@@ -1376,8 +1383,10 @@ case 0x311: { // F2I.FTZ.U64.TRUNC, per nvdisasm: Maxwell's F2I gives 32 bits, s
             if (result.required_surface_buffer != ~0U && result.required_surface_buffer != binding)
                 return fail(index, "native surface descriptor buffer conflict");
             result.required_surface_buffer = binding;
+            if (strong) emit(0xef98000000000000ULL | predicate | (u64{1} << 8));
             emit(0xeb20000000000000ULL | predicate | data | (u64{coordinate} << 8) |
                 (u64{channels} << 20) | (u64{dimension} << 33) | (u64{offset} << 36) | (u64{1} << 51));
+            if (strong) emit(0xef98000000000000ULL | predicate | (u64{1} << 8));
             break;
         }
         case 0x998: case 0x99c: { // SULD.P / SUST.P .2D/2D_ARRAY/3D.IGN, handle in a register (bits 64-71).

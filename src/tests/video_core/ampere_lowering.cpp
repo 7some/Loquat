@@ -152,6 +152,55 @@ TEST_CASE("Ampere SUST.P keeps its channel mask", "[video_core][ampere]") {
     REQUIRE(((FindMaxwell(lowered, 0xeb2, 52) >> 20) & 0xf) == 1);
 }
 
+static Instruction DirectSurface(u32 opcode, u32 dimension, u32 order, u32 channels, u32 dest) {
+    const u32 mode = opcode == 0xb97 ? 0x001e0000U : 0x00100000U;
+    return {{opcode | 0x7000U | (dest << 16) | (2U << 24),
+             (opcode == 0xb97 ? 0U : 12U) | (0x10U << 8) | (2U << 22) | (dimension << 29),
+             mode | (channels << 8) | (order << 13), 0}};
+}
+
+TEST_CASE("Strongly ordered SULD.P loads and SUST.P stores are fenced",
+          "[video_core][ampere][xenoblade]") {
+    constexpr u64 Fence = 0xef98000000070100ULL;
+    const auto lower = [](u32 opcode, u32 order) {
+        return LowerToMaxwell(std::array{DirectSurface(opcode, 1, order, 1, opcode == 0xb97 ? 8 : 0), EXIT});
+    };
+    const auto check = [&](u32 opcode, u32 order, bool strong, u64 access) {
+        const auto lowered = lower(opcode, order);
+        INFO(opcode << " order " << order << ": " << lowered.error);
+        REQUIRE(lowered);
+        REQUIRE(lowered.instructions[strong ? 1 : 0] ==
+                (access | (u64{2} << 8) | (u64{1} << 20) | (u64{1} << 33) | (u64{0x10} << 36) |
+                 (u64{1} << 51)));
+        REQUIRE(std::count(lowered.instructions.begin(), lowered.instructions.end(), Fence) ==
+                (strong ? 2 : 0));
+        if (strong) REQUIRE(lowered.instructions[2] == Fence);
+    };
+    for (const u32 order : {0U, 4U, 5U, 7U, 10U}) {
+        check(0xb97, order, order >= 5, 0xeb00000000070008ULL);
+    }
+    for (const u32 order : {1U, 2U, 3U, 6U, 8U, 9U, 15U}) {
+        INFO(order);
+        REQUIRE_FALSE(lower(0xb97, order));
+    }
+    for (const u32 order : {0U, 1U, 4U, 5U, 6U, 7U, 10U}) {
+        check(0xb9b, order, order == 5 || order == 7 || order == 10, 0xeb2000000007000cULL);
+    }
+    for (const u32 order : {8U, 9U, 11U, 15U}) {
+        INFO(order);
+        REQUIRE_FALSE(lower(0xb9b, order));
+    }
+}
+
+TEST_CASE("A surface load's destination may not reach the register mirror",
+          "[video_core][ampere][xenoblade]") {
+    for (const u32 dimension : {3U, 4U, 5U}) {
+        INFO(dimension);
+        REQUIRE_FALSE(LowerToMaxwell(std::array{DirectSurface(0xb97, dimension, 0, 15, 244), EXIT}));
+        REQUIRE(LowerToMaxwell(std::array{DirectSurface(0xb97, dimension, 0, 15, 242), EXIT}));
+    }
+}
+
 TEST_CASE("Ampere Yoshi binary surface stores preserve integer bits",
           "[video_core][ampere][yoshi_sust_binary]") {
     std::array<Instruction, 2> code{{
