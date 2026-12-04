@@ -399,17 +399,20 @@ TEST_CASE("Ampere ATOMS.CAS and ATOMS.CAST.SPIN swap shared words through the Ma
         REQUIRE(lowered);
         return lowered;
     };
-    const auto spin = lower(Instruction{{0xff01738d, 0x00000400, 0x01800001, 0x000e6400}});
-    for (const bool equal : {false, true}) {
-        FmzProgram program;
-        TranslateLowered(program, spin.instructions);
-        program.registers.fill(0xdeadbeefU);
-        program.registers[0] = 0x11;
-        program.registers[1] = 0x22;
-        program.shared[1] = equal ? 0x11 : 0x33;
-        program.Execute();
-        CHECK(program.registers[1] == (equal ? 1U : 0U));
-        CHECK(program.shared[1] == (equal ? 0x22U : 0x33U));
+    for (const u32 dest : {1U, 205U}) {
+        const auto spin =
+            lower(Instruction{{0xff00738dU | dest << 16, 0x00000400, 0x01800001, 0x000e6400}});
+        for (const bool equal : {false, true}) {
+            FmzProgram program;
+            TranslateLowered(program, spin.instructions);
+            program.registers.fill(0xdeadbeefU);
+            program.registers[0] = 0x11;
+            program.registers[1] = 0x22;
+            program.shared[1] = equal ? 0x11 : 0x33;
+            program.Execute();
+            CHECK(program.registers[dest] == (equal ? 1U : 0U));
+            CHECK(program.shared[1] == (equal ? 0x22U : 0x33U));
+        }
     }
 
     const auto cas = lower(Instruction{{0x3707738d, 0x00000036, 0x00000037, 0}});
@@ -436,6 +439,18 @@ TEST_CASE("Ampere ATOMS.CAS and ATOMS.CAST.SPIN swap shared words through the Ma
     program.Execute();
     CHECK(program.registers[7] == 1);
     CHECK(program.shared[(0x3000 + 12) / 4] == 0xa);
+
+    for (const bool equal : {false, true}) {
+        FmzProgram native;
+        TranslateLowered(native, std::array{u64{0xee40000000000000ULL} | 7 | (u64{255} << 8) |
+                                            (u64{254} << 20) | (u64{2} << 30)});
+        native.registers.fill(0xdeadbeefU);
+        native.registers[254] = 0x5;
+        native.shared[2] = equal ? 0x5 : 0x6;
+        native.Execute();
+        CHECK(native.registers[7] == (equal ? 0x5U : 0x6U));
+        CHECK(native.shared[2] == (equal ? 0U : 0x6U));
+    }
 
     CHECK_FALSE(Shader::Ampere::LowerToMaxwell(std::array{
         Instruction{{0x0d06738d, 0x00000008, 0x0180040a, 0}},

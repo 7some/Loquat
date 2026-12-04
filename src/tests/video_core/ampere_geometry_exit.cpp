@@ -174,6 +174,10 @@ TEST_CASE("Ampere geometry exit setup results must be dead before the body reads
     RequireRejected(code, reads, 0x90);
     code[9].words[2] = 0x00000009;
     RequireAccepted(code);
+    code[9] = Instruction{{0x07037221, 0x00000008, 0x00000000, 0x000fe200}};
+    RequireAccepted(code);
+    code[9].words[0] = 0x03037221;
+    RequireRejected(code, reads, 0x90);
     code = Program;
     code[8] = Instruction{{0x0700720b, 0x00000008, 0x03f0e000, 0x000fe200}};
     RequireAccepted(code);

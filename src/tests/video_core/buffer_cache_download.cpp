@@ -2954,6 +2954,21 @@ TEST_CASE("BufferCache: an older large buffer sharing one page with a new range 
         CHECK_FALSE(cache->Channel().has_deleted_buffers);
     }
 
+    SECTION("an older large buffer sharing two pages is joined") {
+        auto* joined = synchronized(dev + large - 2 * page, large);
+        CHECK(joined->CpuAddr() == dev);
+        CHECK(joined->SizeBytes() == 2 * u64{large} - 2 * page);
+    }
+
+    SECTION("an older small buffer sharing one page is joined") {
+        constexpr u64 small = dev + large + 4 * page;
+        synchronized(small, 2 * page);
+        cache->TickFrame();
+        auto* joined = synchronized(small + page, 2 * page);
+        CHECK(joined->CpuAddr() == small);
+        CHECK(joined->SizeBytes() == 3 * page);
+    }
+
     SECTION("indirect arguments are resolved before the storage bindings are final") {
         constexpr GPUVAddr arguments = 0x40000000;
         address_space.Map(arguments, dev + large - 0x1000, 0x2000, Tegra::PTEKind::PITCH, false);

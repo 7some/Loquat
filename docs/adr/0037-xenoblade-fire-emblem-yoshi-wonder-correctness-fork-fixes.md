@@ -46,7 +46,10 @@ that file.
   environment). New IR `SharedAtomicCompareExchange32` (SPIR-V `OpAtomicCompareExchange`, GLSL
   `atomicCompSwap`, GLASM throws). `.CAS` returns the old word; `.CAST.SPIN` returns whether it
   stored (`R1 = (R252 == R250)` after moving compare and new value to R250/R251). The 64-bit form
-  stays rejected. The fork's encoding-field tests are replaced by one that runs the lowered words
+  stays rejected. `.CAST.SPIN` with destination RZ stops after the CAS: the compare would only
+  rewrite scratch R252 and discard into RZ, so it is skipped. Maxwell `ATOMS.CAS` with compare
+  register R254 takes RZ as the new value (the pair would be R254/R255), since `IR::Reg` arithmetic
+  throws when it reaches RZ. The fork's encoding-field tests are replaced by one that runs the lowered words
   through the Maxwell translator and an IR evaluator. zortos293/Eglantine `895da3e238` (Zortos).
 - **An address offset outside s32 keeps the access global** (`TrackLowAddress`): an `IAdd64`
   immediate of 2 GiB or more was cut and the access rebased on the wrong offset. Reduction: main
