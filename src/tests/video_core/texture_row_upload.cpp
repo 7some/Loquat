@@ -7,6 +7,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include "common/scope_exit.h"
+#include "common/settings.h"
 
 #include "video_core/texture_cache/image_info.h"
 #include "video_core/texture_cache/util.h"
@@ -190,4 +192,29 @@ TEST_CASE("Switch 2 headers asking for Maxwell GOBs decode without the bit 5/6 s
     (void)VideoCommon::UnswizzleBlockLinearImage(info, tiled, decoded,
                                                  VideoCommon::UsesNativeGobs(true, info));
     REQUIRE(decoded == linear);
+}
+
+TEST_CASE("Switch 2 cube-array headers asking for Maxwell GOBs build their image",
+          "[texture_row_upload]") {
+    const auto previous_debug_asserts = Settings::values.use_debug_asserts.GetValue();
+    Settings::values.use_debug_asserts.SetValue(true);
+    SCOPE_EXIT {
+        Settings::values.use_debug_asserts.SetValue(previous_debug_asserts);
+    };
+    Tegra::Texture::TICEntry tic{};
+    tic.format.Assign(Tegra::Texture::TextureFormat::A8B8G8R8);
+    tic.r_type.Assign(Tegra::Texture::ComponentType::UNORM);
+    tic.g_type.Assign(Tegra::Texture::ComponentType::UNORM);
+    tic.b_type.Assign(Tegra::Texture::ComponentType::UNORM);
+    tic.a_type.Assign(Tegra::Texture::ComponentType::UNORM);
+    tic.header_version.Assign(Tegra::Texture::TICHeaderVersion::BlockLinear);
+    tic.texture_type.Assign(Tegra::Texture::TextureType::TextureCubeArray);
+    tic.width_minus_one.Assign(31);
+    tic.height_minus_1.Assign(31);
+    tic.depth_minus_1.Assign(1);
+    tic.load_store_hint.Assign(1);
+    const VideoCommon::ImageInfo info{tic};
+    REQUIRE(info.maxwell_gobs);
+    REQUIRE(info.type == VideoCommon::ImageType::e2D);
+    REQUIRE(info.resources.layers == 12);
 }
