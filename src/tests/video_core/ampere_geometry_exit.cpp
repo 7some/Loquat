@@ -164,6 +164,21 @@ TEST_CASE("Ampere geometry exit setup results must be dead before the body reads
     RequireAccepted(code);
     code[9].words[0] = 0x03037324;
     RequireRejected(code, reads, 0x90);
+
+    code = Program;
+    code[9] = Instruction{{0x1d037a20, 0x00c00100, 0x00410000, 0x041fe200}};
+    RequireAccepted(code);
+    code[9].words[0] = 0x03037a20;
+    RequireRejected(code, reads, 0x90);
+    code[9] = Instruction{{0x07037223, 0x00000008, 0x00000003, 0x000fe200}};
+    RequireRejected(code, reads, 0x90);
+    code[9].words[2] = 0x00000009;
+    RequireAccepted(code);
+    code = Program;
+    code[8] = Instruction{{0x0700720b, 0x00000008, 0x03f0e000, 0x000fe200}};
+    RequireAccepted(code);
+    code[8].words[2] = 0x0000e000;
+    RequireRejected(code, reads, 0x80);
 }
 
 TEST_CASE("Ampere geometry exit reads uniform guards as uniform predicates", "[video_core][ampere]") {
