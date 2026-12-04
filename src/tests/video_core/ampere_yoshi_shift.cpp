@@ -36,9 +36,8 @@ struct Machine {
             } else if ((w >> 48) == 0x5c48) {
                 const u32 a = field(8, 8) == 255 ? 0 : r[field(8, 8)];
                 const u32 b = field(20, 8) == 255 ? 0 : r[field(20, 8)];
-                REQUIRE(field(39, 1) == 1);
                 if (dst != 255)
-                    r[dst] = a << (b & 31);
+                    r[dst] = field(39, 1) ? a << (b & 31) : b < 32 ? a << b : 0;
             } else {
                 REQUIRE((w >> 56) == 0xe3); // EXIT
                 break;
@@ -81,6 +80,43 @@ TEST_CASE("Ampere captured constant-buffer high shift executes wrapped funnel se
                     REQUIRE(m.p == original.p);
                     REQUIRE(m.cb == original.cb);
                 }
+            }
+        }
+    }
+}
+
+TEST_CASE("Ampere high shift over a zero low word takes register, uniform and clamped forms",
+          "[video_core][ampere]") {
+    const std::array forms{
+        Captured,
+        Instruction{{0xff077a19, 0x01000300, 0x00010604, 0x000fe200}},
+        Instruction{{0xff077219, 0x00000005, 0x00010e04, 0x000fe200}},
+        Instruction{{0xff077219, 0x00000005, 0x00010604, 0x000fe200}},
+        Instruction{{0xff077c19, 0x00000006, 0x08010604, 0x000fe200}},
+    };
+    for (const Instruction& insn : forms) {
+        const bool wrap = (insn.words[2] & 0x800U) != 0;
+        for (u32 count : {0U, 1U, 31U, 32U, 33U, 63U, 255U, 0xffffffffU}) {
+            for (u32 value : {1U, 0x80000001U, 0xffffffffU}) {
+                const auto lowered = LowerToMaxwell(std::array{insn, Exit});
+                INFO(lowered.error);
+                REQUIRE(lowered);
+                Machine m;
+                m.r[4] = value;
+                m.r[5] = count;
+                m.cb[4][3] = count;
+                if ((insn.words[0] & 0xfff) == 0xc19) {
+                    const u64 shl = *std::ranges::find_if(lowered.instructions, [](u64 w) {
+                        return (w >> 48) == 0x5c48;
+                    });
+                    m.r[(shl >> 20) & 255] = count;
+                }
+                m.Run(lowered.instructions);
+                const u64 pair = u64{value} << 32;
+                const u32 expected =
+                    wrap ? static_cast<u32>((pair << (count & 31)) >> 32)
+                         : count < 32 ? static_cast<u32>((pair << count) >> 32) : 0;
+                REQUIRE(m.r[7] == expected);
             }
         }
     }
