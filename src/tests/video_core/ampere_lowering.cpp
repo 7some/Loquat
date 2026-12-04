@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <span>
 #include <catch2/catch_test_macros.hpp>
 
 #include "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
@@ -55,6 +56,38 @@ TEST_CASE("Ampere BRA.CONV always branches and BRA.DIV never does", "[video_core
     const auto dropped = LowerToMaxwell(divergent);
     REQUIRE(static_cast<bool>(dropped));
     REQUIRE(CountMaxwell(dropped, 0xe24, 52) == 0);
+}
+
+u32 CaptureEnd(std::span<const Instruction> code) {
+    ProgramCaptureState capture;
+    for (u32 index = 0; index < code.size(); ++index) {
+        if (capture.Observe(code[index], index) == ProgramCaptureState::Result::Complete) {
+            return index + 1;
+        }
+    }
+    return 0;
+}
+
+TEST_CASE("Capture ends where the lowering does around BRA.DIV and a two-predicate EXIT",
+          "[video_core][ampere][capture_end]") {
+    const std::array<Instruction, 4> diverged{{
+        {{0xff007947, 0x20 | 2, 0x0b800000, 0}},
+        EXIT,
+        {{0x00007947, 0xfffffff0, 0x0383ffff, 0}},
+        {{0x00007947, 0xffffffd0, 0x0383ffff, 0}},
+    }};
+    REQUIRE(CaptureEnd(diverged) == 2);
+    REQUIRE(LowerToMaxwell(std::span{diverged}.first(2)));
+
+    const std::array<Instruction, 4> paired_exit{{
+        {{0x00017802, 0x10, 0x00000f00, 0}},
+        {{0x0000794d, 0, 0x00000000, 0}},
+        {{0x00027802, 0x20, 0x00000f00, 0}},
+        EXIT,
+    }};
+    REQUIRE(CaptureEnd(paired_exit) == 4);
+    REQUIRE(LowerToMaxwell(paired_exit));
+    REQUIRE_FALSE(LowerToMaxwell(std::span{paired_exit}.first(2)));
 }
 
 TEST_CASE("Bananza captured BRA.U preserves its predicate and relative target",
