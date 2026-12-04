@@ -117,6 +117,7 @@ void BufferCache<P>::TickFrame() {
         return;
     }
     runtime.TickFrame(slot_buffers);
+    frame_created_buffers.clear();
     if (frame_tick % 600 == 0 && !uploaded_buffer_ranges.empty()) {
         // As in TextureCache::TickFrame: a range uploaded more than once in the window is being
         // rewritten, not cold.
@@ -684,10 +685,10 @@ void BufferCache<P>::UpdateGraphicsBuffers(bool is_indexed) {
 }
 
 template <class P>
-void BufferCache<P>::UpdateComputeBuffers() {
+void BufferCache<P>::UpdateComputeBuffers(std::optional<GPUVAddr> indirect_address) {
     do {
         channel_state->has_deleted_buffers = false;
-        DoUpdateComputeBuffers();
+        DoUpdateComputeBuffers(indirect_address);
     } while (channel_state->has_deleted_buffers);
 }
 
@@ -2104,9 +2105,15 @@ void BufferCache<P>::DoUpdateGraphicsBuffers(bool is_indexed) {
 }
 
 template <class P>
-void BufferCache<P>::DoUpdateComputeBuffers() {
+void BufferCache<P>::DoUpdateComputeBuffers(std::optional<GPUVAddr> indirect_address) {
     compute_segments.clear();
     BufferOperations([&]() {
+        if (indirect_address) {
+            const auto runs = gpu_memory->GetSubmappedDeviceRange(*indirect_address, 12);
+            if (!runs.empty()) {
+                (void)FindBuffer(runs.front().first, 12, false);
+            }
+        }
         UpdateComputeUniformBuffers();
         UpdateComputeStorageBuffers();
         UpdateComputeTextureBuffers();
@@ -2659,9 +2666,13 @@ typename BufferCache<P>::OverlapResult BufferCache<P>::ResolveOverlaps(DAddr dev
                                                                        u32 wanted_size) {
     static constexpr int STREAM_LEAP_THRESHOLD = 16;
     boost::container::small_vector<BufferId, 16> overlap_ids;
+    static constexpr u64 CHAIN_LIMIT = 128_MiB;
     boost::container::small_vector<std::pair<u64, BufferId>, 4> stale_pages;
+    boost::container::small_vector<BufferId, 2> cut_ids;
     DAddr begin = device_addr;
     DAddr end = device_addr + wanted_size;
+    const DAddr wanted_begin = begin;
+    const DAddr wanted_end = end;
     int stream_score = 0;
     bool has_stream_leap = false;
     auto expand_begin = [&](DAddr add_value) {
@@ -2718,8 +2729,18 @@ typename BufferCache<P>::OverlapResult BufferCache<P>::ResolveOverlaps(DAddr dev
             continue;
         }
         overlap.Pick();
-        overlap_ids.push_back(overlap_id);
         const DAddr overlap_device_addr = overlap.CpuAddr();
+        if (overlap.SizeBytes() >= CHAIN_LIMIT &&
+            std::ranges::find(frame_created_buffers, overlap_id) == frame_created_buffers.end()) {
+            const DAddr shared_begin = (std::max)(overlap_device_addr, wanted_begin);
+            const DAddr shared_end =
+                (std::min)(overlap_device_addr + overlap.SizeBytes(), wanted_end);
+            if (shared_end <= shared_begin + CACHING_PAGESIZE) {
+                cut_ids.push_back(overlap_id);
+                continue;
+            }
+        }
+        overlap_ids.push_back(overlap_id);
         const bool expands_left = overlap_device_addr < begin;
         if (expands_left) {
             begin = overlap_device_addr;
@@ -2745,6 +2766,7 @@ typename BufferCache<P>::OverlapResult BufferCache<P>::ResolveOverlaps(DAddr dev
     return OverlapResult{
         .ids = std::move(overlap_ids),
         .stale_pages = std::move(stale_pages),
+        .cut = std::move(cut_ids),
         .begin = begin,
         .end = end,
         .has_stream_leap = has_stream_leap,
@@ -2791,6 +2813,9 @@ BufferId BufferCache<P>::CreateBuffer(DAddr device_addr, u32 wanted_size,
         for (const BufferId overlap_id : overlap.ids) {
             slot_buffers[overlap_id].Unpick();
         }
+        for (const BufferId cut_id : overlap.cut) {
+            slot_buffers[cut_id].Unpick();
+        }
         for (const auto& [page_addr, stale_id] : overlap.stale_pages) {
             page_table[page_addr >> CACHING_PAGEBITS] = stale_id;
         }
@@ -2800,9 +2825,14 @@ BufferId BufferCache<P>::CreateBuffer(DAddr device_addr, u32 wanted_size,
     // The synchronized-range tables hold Buffer pointers and ids that this may move or reuse.
     nx2_synced_ranges.fill({});
     nx2_synced_vertex_buffers.fill({});
+    for (const BufferId cut_id : overlap.cut) {
+        DownloadBufferMemory(slot_buffers[cut_id]);
+        DeleteBuffer(cut_id);
+    }
     const u32 size = static_cast<u32>(overlap.end - overlap.begin);
     const BufferId new_buffer_id =
         slot_buffers.insert(runtime, overlap.begin, size, sparse_compatible);
+    frame_created_buffers.push_back(new_buffer_id);
     auto& new_buffer = slot_buffers[new_buffer_id];
     const size_t size_bytes = new_buffer.SizeBytes();
     runtime.ClearBuffer(new_buffer, 0, size_bytes, 0);

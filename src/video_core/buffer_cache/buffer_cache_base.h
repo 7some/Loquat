@@ -250,6 +250,7 @@ class BufferCache : public VideoCommon::ChannelSetupCaches<BufferCacheChannelInf
         // Stale page-table entries cleared during the scan, kept so a rejected allocation can
         // restore them together with the picks it made.
         boost::container::small_vector<std::pair<u64, BufferId>, 4> stale_pages;
+        boost::container::small_vector<BufferId, 2> cut;
         DAddr begin;
         DAddr end;
         bool has_stream_leap = false;
@@ -306,7 +307,7 @@ public:
 
     void UpdateGraphicsBuffers(bool is_indexed);
 
-    void UpdateComputeBuffers();
+    void UpdateComputeBuffers(std::optional<GPUVAddr> indirect_address = std::nullopt);
 
     void BindHostGeometryBuffers(bool is_indexed);
 
@@ -607,7 +608,7 @@ private:
 
     void DoUpdateGraphicsBuffers(bool is_indexed);
 
-    void DoUpdateComputeBuffers();
+    void DoUpdateComputeBuffers(std::optional<GPUVAddr> indirect_address);
 
     void UpdateIndexBuffer();
 
@@ -888,6 +889,7 @@ private:
     std::vector<MultiRangeSegment> graphics_segments;
     std::vector<MultiRangeSegment> compute_segments;
     u64 frame_tick = 0;
+    std::vector<BufferId> frame_created_buffers;
     u64 total_used_memory = 0;
     u64 buffer_bytes = 0; ///< The buffers' own size (total_used_memory may be the device's)
     u64 minimum_memory = 0;

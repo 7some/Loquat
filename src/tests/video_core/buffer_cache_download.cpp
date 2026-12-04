@@ -2891,3 +2891,83 @@ TEST_CASE("Vulkan draws: a descriptor allocation that submits keeps index and ve
     CHECK(unused.offset == 0);
     CHECK(unused.generation == 0);
 }
+
+TEST_CASE("BufferCache: an older large buffer sharing one page with a new range is cut",
+          "[video_core][buffer_cache][buffer_chain]") {
+    const bool old_multi_core = Settings::values.use_multi_core.GetValue();
+    SCOPE_EXIT { Settings::values.use_multi_core.SetValue(old_multi_core); };
+    Settings::values.use_multi_core.SetValue(false);
+    Core::System system;
+    system.Initialize();
+    Kernel::KProcess process(system.Kernel());
+    SCOPE_EXIT { system.Kernel().UnregisterKernelObject(&process); };
+    auto& cpu = process.GetMemory();
+    auto& table = process.GetPageTable().GetImpl();
+    table.Resize(32, 12);
+    cpu.SetCurrentPageTable(process);
+    constexpr u64 phys = 0x80000, guest = 0x200000, dev = 0x100000, page = 0x10000;
+    constexpr u32 large = 128U << 20;
+    constexpr u64 extent = 2 * u64{large};
+    system.DeviceMemory().buffer.ClearBackingRegion(phys, extent, 0);
+    cpu.MapMemoryRegion(table, Common::ProcessAddress{guest}, extent,
+                        Common::PhysicalAddress{Core::DramMemoryMap::Base + phys},
+                        Common::MemoryPermission::ReadWrite, false);
+    Tegra::MaxwellDeviceMemoryManager manager(system.DeviceMemory());
+    manager.Map(dev, guest, extent, manager.RegisterProcess(&cpu));
+    Tegra::GPU gpu(system, false, false);
+    BindingRasterizer rasterizer(gpu);
+    Tegra::MemoryManager address_space(system, manager);
+    address_space.BindRasterizer(&rasterizer);
+    FixtureRuntime runtime;
+    auto cache = std::make_unique<NativeFixtureCache>(manager, runtime);
+    cache->SetAddressSpace(address_space);
+    cache->EnableChannelState();
+    auto* old = cache
+                    ->ObtainCPUBuffer(dev, large, VideoCommon::ObtainBufferSynchronize::FullSynchronize,
+                                      VideoCommon::ObtainBufferOperation::MarkAsWritten)
+                    .first;
+    std::fill(old->bytes.begin(), old->bytes.end(), u8{0x73});
+    cache->TickFrame();
+    REQUIRE(cache->IsRegionGpuModified(dev, page));
+    const auto synchronized = [&](u64 device_addr, u32 size) {
+        return cache
+            ->ObtainCPUBuffer(device_addr, size, VideoCommon::ObtainBufferSynchronize::FullSynchronize,
+                              VideoCommon::ObtainBufferOperation::DoNothing)
+            .first;
+    };
+
+    SECTION("the cut buffer is downloaded and a large range made this frame is joined") {
+        auto* tail = synchronized(dev + large - page, large);
+        CHECK(tail->CpuAddr() == dev + large - page);
+        CHECK(tail->SizeBytes() == large);
+        CHECK(tail->bytes[0] == 0x73);
+        CHECK(tail->bytes[page] == 0);
+        std::array<u8, 4> head{};
+        manager.ReadBlockUnsafe(dev, head.data(), head.size());
+        CHECK(head == std::array<u8, 4>{0x73, 0x73, 0x73, 0x73});
+
+        auto* joined = synchronized(dev, large);
+        CHECK(joined->CpuAddr() == dev);
+        CHECK(joined->SizeBytes() == 2 * u64{large} - page);
+        cache->Channel().has_deleted_buffers = false;
+        CHECK(synchronized(dev + large - page, large) == joined);
+        CHECK_FALSE(cache->Channel().has_deleted_buffers);
+    }
+
+    SECTION("indirect arguments are resolved before the storage bindings are final") {
+        constexpr GPUVAddr arguments = 0x40000000;
+        address_space.Map(arguments, dev + large - 0x1000, 0x2000, Tegra::PTEKind::PITCH, false);
+        auto& channel = cache->Channel();
+        channel.enabled_compute_storage_buffers = 1;
+        channel.compute_storage_buffers[0].device_addr = dev;
+        channel.compute_storage_buffers[0].size = large;
+        cache->UpdateComputeBuffers(arguments + 0xffc);
+        const auto bound = cache->Probe(dev, large);
+        channel.has_deleted_buffers = false;
+        const auto indirect = VideoCommon::ObtainIndirectBuffer(*cache, arguments + 0xffc);
+        REQUIRE(indirect);
+        CHECK_FALSE(channel.has_deleted_buffers);
+        CHECK(indirect->first == bound);
+        CHECK(indirect->second == large - 4);
+    }
+}
