@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -404,4 +405,24 @@ TEST_CASE("Native pointer-array writes mark only slots a whole stride from the a
     CHECK(written(0x108));
     CHECK(written(0x188));
     CHECK_FALSE(written(0x118));
+}
+
+TEST_CASE("An address offset that doesn't fit 32 bits keeps the access global",
+          "[shader][storage_buffer]") {
+    const auto read = [](u64 imm) {
+        KernelProgram fixture;
+        IR::IREmitter ir{fixture.entry};
+        const IR::U64 address{
+            ir.IAdd(Address(ir, Word(ir, 0x310), Word(ir, 0x314)), ir.Imm64(imm))};
+        static_cast<void>(ir.LoadGlobal32(address));
+        const std::vector<u32> offsets{fixture.TrackedOffsets()};
+        const bool global{std::ranges::any_of(fixture.entry.Instructions(), [](const auto& inst) {
+            return inst.GetOpcode() == IR::Opcode::LoadGlobal32;
+        })};
+        return std::pair{offsets, global};
+    };
+    CHECK(read(0x10) == std::pair{std::vector<u32>{0x310}, false});
+    CHECK(read(~u64{0xf}) == std::pair{std::vector<u32>{0x310}, false});
+    CHECK(read(0x1'0000'0010ULL) == std::pair{std::vector<u32>{}, true});
+    CHECK(read(0x8000'0000ULL) == std::pair{std::vector<u32>{}, true});
 }
