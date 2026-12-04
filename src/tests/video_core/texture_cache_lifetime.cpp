@@ -163,6 +163,10 @@ struct TestRuntime {
         }
     }
     std::vector<std::string_view> upload_steps;
+    u32 feedback_barriers{};
+    void BarrierFeedbackLoop() {
+        ++feedback_barriers;
+    }
     std::optional<GPUVAddr> failing_upload;
     void Finish() {}
     void FlushDeferredClear() {}
@@ -370,6 +374,16 @@ struct TextureCacheTestAccess {
         return cache.IsFullClear(cache.slot_image_views.insert(cache.runtime, info, image_id, image,
                                                                cache.slot_images),
                                  slot);
+    }
+
+    static void BindDepthTarget(Cache& cache, ImageId image_id, ImageViewId view) {
+        cache.render_targets.depth_buffer_id = view;
+        cache.rt_depth_image_id = image_id;
+        cache.rt_active_mask = 1u << NUM_RT;
+    }
+
+    static void CheckFeedbackLoop(Cache& cache, std::span<const ImageViewInOut> views) {
+        cache.CheckFeedbackLoop(views);
     }
 
     static ImageViewId View(Cache& cache, ImageId image_id, ImageViewType type) {
@@ -1124,6 +1138,33 @@ TEST_CASE("IsFullClear needs the render area to reach the whole image",
     regs.surface_clip.width.Assign(64);
     regs.surface_clip.height.Assign(16);
     CHECK_FALSE(VideoCommon::TextureCacheTestAccess::IsFullClear(fixture.cache, image_id, 0));
+}
+
+TEST_CASE("TextureCache: sampling the depth target after a draw that didn't gets a barrier",
+          "[video_core][texture_cache][feedback_loop]") {
+    using Access = VideoCommon::TextureCacheTestAccess;
+    const bool previous_barriers = Settings::values.barrier_feedback_loops.GetValue();
+    Settings::values.barrier_feedback_loops.SetValue(true);
+    SCOPE_EXIT {
+        Settings::values.barrier_feedback_loops.SetValue(previous_barriers);
+    };
+    Fixture fixture;
+    fixture.CreateChannels();
+    fixture.cache.BindToChannel(1);
+    const auto image_id = Access::Register(fixture.cache, MakeImageInfo(), 0x200000, 0x20000);
+    const auto target = Access::View(fixture.cache, image_id, VideoCommon::ImageViewType::e2D);
+    const auto sampled = Access::View(fixture.cache, image_id, VideoCommon::ImageViewType::e2DArray);
+    REQUIRE(target != sampled);
+    Access::BindDepthTarget(fixture.cache, image_id, target);
+    Access::CheckFeedbackLoop(fixture.cache, {});
+    CHECK(fixture.runtime.feedback_barriers == 0);
+    const std::array<VideoCommon::ImageViewInOut, 1> views{{{.id = sampled}}};
+    Access::CheckFeedbackLoop(fixture.cache, views);
+    CHECK(fixture.runtime.feedback_barriers == 1);
+    Access::CheckFeedbackLoop(fixture.cache, views);
+    CHECK(fixture.runtime.feedback_barriers == 2);
+    Access::CheckFeedbackLoop(fixture.cache, {});
+    CHECK(fixture.runtime.feedback_barriers == 2);
 }
 
 TEST_CASE("TextureCache: a clear drops the guest data only of the targets it writes",
