@@ -386,6 +386,10 @@ struct TextureCacheTestAccess {
         cache.CheckFeedbackLoop(views);
     }
 
+    static void InvalidateViews(Cache& cache, ImageId image_id) {
+        cache.InvalidateScale(cache.slot_images[image_id]);
+    }
+
     static ImageViewId View(Cache& cache, ImageId image_id, ImageViewType type) {
         return cache.FindOrEmplaceImageView(
             image_id, ImageViewInfo{type, cache.slot_images[image_id].info.format});
@@ -1165,6 +1169,33 @@ TEST_CASE("TextureCache: sampling the depth target after a draw that didn't gets
     CHECK(fixture.runtime.feedback_barriers == 2);
     Access::CheckFeedbackLoop(fixture.cache, {});
     CHECK(fixture.runtime.feedback_barriers == 2);
+}
+
+TEST_CASE("TextureCache: a view id reused after its view was freed gets a fresh feedback answer",
+          "[video_core][texture_cache][feedback_loop]") {
+    using Access = VideoCommon::TextureCacheTestAccess;
+    const bool previous_barriers = Settings::values.barrier_feedback_loops.GetValue();
+    Settings::values.barrier_feedback_loops.SetValue(true);
+    SCOPE_EXIT {
+        Settings::values.barrier_feedback_loops.SetValue(previous_barriers);
+    };
+    Fixture fixture;
+    fixture.CreateChannels();
+    fixture.cache.BindToChannel(1);
+    const auto image_id = Access::Register(fixture.cache, MakeImageInfo(), 0x200000, 0x20000);
+    const auto target = Access::View(fixture.cache, image_id, VideoCommon::ImageViewType::e2D);
+    const auto other = Access::Register(fixture.cache, MakeImageInfo(), 0x300000, 0x30000);
+    const auto old_sample = Access::View(fixture.cache, other, VideoCommon::ImageViewType::e2D);
+    Access::BindDepthTarget(fixture.cache, image_id, target);
+    std::array<VideoCommon::ImageViewInOut, 1> draw{{{.id = old_sample}}};
+    Access::CheckFeedbackLoop(fixture.cache, draw);
+    REQUIRE(fixture.runtime.feedback_barriers == 0);
+    Access::InvalidateViews(fixture.cache, other);
+    const auto alias = Access::View(fixture.cache, image_id, VideoCommon::ImageViewType::e2DArray);
+    REQUIRE(alias == old_sample);
+    draw[0].id = alias;
+    Access::CheckFeedbackLoop(fixture.cache, draw);
+    CHECK(fixture.runtime.feedback_barriers == 1);
 }
 
 TEST_CASE("TextureCache: a clear drops the guest data only of the targets it writes",

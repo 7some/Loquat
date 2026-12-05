@@ -59,19 +59,22 @@ public:
             }
             // The compiler ends every program with an unconditional branch to itself; with a jump
             // table (whose targets live in a constant buffer) that is the only reliable end.
-            if (opcode == 0x947 && computed_branch && instruction.Bits(12, 4) == 7 &&
-                target == s64{index} * 16)
+            const bool closing_self_branch = opcode == 0x947 && !diverged_only &&
+                                             instruction.Bits(12, 4) == 7 &&
+                                             instruction.Bits(87, 4) == 7 &&
+                                             target == s64{index} * 16;
+            if (closing_self_branch && computed_branch)
                 return Result::Complete;
             // A closing self-branch past every branch target also ends programs whose end the
             // EXIT/RET rules below can't see. Only taken when the
             // capture then runs into an invalid branch (FallbackEnd); ending every capture there
             // broke Donkey Kong Bananza's level loading.
-            if (opcode == 0x947 && instruction.Bits(12, 4) == 7 && instruction.Bits(87, 4) == 7 &&
-                target == s64{index} * 16 && index >= last_forward_target &&
+            if (closing_self_branch && index >= last_forward_target &&
                 index >= last_call_target && fallback_end == 0)
                 fallback_end = index + 1;
         }
-        if (opcode == 0x94d && instruction.Bits(12, 4) == 7 && index == exit_handler_end)
+        if (opcode == 0x94d && instruction.Bits(12, 4) == 7 && exit_handler_end != 0 &&
+            index == exit_handler_end)
             return Result::Complete;
         if (opcode == 0x949 || opcode == 0x958) computed_branch = true;
         if (computed_branch) return Result::Continue;

@@ -26,7 +26,9 @@ that file.
   zortos293/Eglantine `b268902f42` (Zortos).
 - **SHF.L.U32.HI over a zero low word** takes register, uniform and constant-buffer shift amounts,
   clamped or wrapping (`.W`): the upper word of `(high:0) << count` is `high << count`. Main lowered
-  only the constant-buffer `.W` form. Djihads80/Eglantine `93b4f9a351` (Rhys Denno).
+  only the constant-buffer `.W` form. The uniform form (`0xc19`) reserves the uniform bank like
+  every other uniform reader, so a guest write to R222 cannot overwrite UR6.
+  Djihads80/Eglantine `93b4f9a351` (Rhys Denno).
 - **HFMA2.RELU sends a NaN lane to zero.** The hardware RELU is a maximum against zero; main
   selected `0x7fff`. Xenoblade Chronicles 2's upscaler network leaves 16 rows of tensor padding
   unwritten, and one NaN there reached the bottom right of every frame as block noise. The Vulkan
@@ -34,12 +36,16 @@ that file.
   joebenberry-afk/Eglantine `0daff6322d`.
 - **Strongly ordered SULD.P/SUST.P** (orders 5, 7, 10) are wrapped in `MEMBAR.GL`; SULD.P accepts
   orders 0, 4, 5, 7, 10 (Xenoblade's `.STRONG.SYS` pixel-shader loads), SUST.P keeps main's 0-7 and
-  adds 10. The load's destination span check covers every dimension. Reduction: the fork's A/B
-  switch is not ported. zortos293/Eglantine `f71c5ddb73` and `6628d0cc52`.
+  adds 10. The load's destination span and the implicit coordinate span (Ra up to Ra+3 by
+  dimension) of both, and the store's data span, stay below the register mirror (R216 with
+  uniform registers, else R246). MasonAlexandre/Lichii `a7506fb74b` (loads) and `a949234aef`
+  (stores) (Mason), via zortos293/Eglantine `f71c5ddb73` and `6628d0cc52`, which had already
+  dropped the fork's A/B switch.
 - **TLD.SCR.LZ.MS with a uniform-register handle** (`0xf66`, bit 78 = multisample): x, y in Ra and
   Ra+1, the sample index alone in Rb, which Maxwell `TLD.B.MS` takes after the handle. Encoding
   from Shine Post: Be Your Idol! (#2647), pixel shader `0x1161204a00` at `0x120`:
-  `TLD.SCR.LZ.MS R7, R2, R7, UR4, 2D, 0x1`. A 2D-array multisample fetch stays rejected.
+  `TLD.SCR.LZ.MS R7, R2, R7, UR4, 2D, 0x1`. A 2D-array multisample fetch stays rejected, and so
+  does Ra+1 at or above R216, where the uniform registers live.
   zortos293/Eglantine `455c2b85ad` (Zortos).
 - **Shared compare-and-swap** (Ampere `0x38d`, `ATOMS.CAS`, `ATOMS.CAST.SPIN`) for Fire Emblem's
   local-exposure grid builder, which was rejected every frame and left the grid NaN (black
@@ -60,7 +66,10 @@ that file.
 
 `ProgramCapture` no longer lets a `BRA.DIV` that only branches diverged threads (opcode `0x947`,
 word 1 bits 0-1 = 2) extend the forward target, and the main-program `EXIT` must also carry the
-true second predicate (bits 87-90 = 7), the same rules the lowering applies. Before, capture and
+true second predicate (bits 87-90 = 7), the same rules the lowering applies. The closing
+self-branch follows them too (no `.DIV`, both predicates true) for the jump-table end and for
+`FallbackEnd`, and the geometry-handler `EXIT` ends a capture only after its setup was
+recognized. Before, capture and
 lowering disagreed on the end and the shader was rejected, dropping cutscene draws.
 logicdelos/Eglantine `67cf19a1c2`, partial. Reductions:
 
@@ -76,14 +85,29 @@ logicdelos/Eglantine `67cf19a1c2`, partial. Reductions:
 
 - **Cube-array TIC with a load/store hint builds its image** (`image_info.cpp`): Switch 2
   cube-array headers asking for Maxwell GOBs set `load_store_hint`; the `UNIMPLEMENTED_IF` there
-  asserted (Fire Emblem boot). joebenberry-afk/Eglantine `247a8eaa73`, partial; its macro-argument
-  part is covered by `StartsAnotherMacro` (`maxwell_3d.cpp:41-44`, used at `499-503`).
+  asserted (Fire Emblem boot). joebenberry-afk/Eglantine `247a8eaa73`, partial. Its macro change
+  is not ported on purpose: the fork collects consecutive macro methods as arguments of the first
+  macro, while main ends the call at the next even macro register and starts the second macro
+  there (`StartsAnotherMacro`, `maxwell_3d.cpp:41-44`, used in `ProcessMacro` at `226-232`),
+  which Kirby Air Riders needs (ADR 0025, `b291757872`); the macro test sends 11/12/21/22 and sees
+  11 and 21 reach two macros. Its unimplemented-service counters (`LogUnimplementedCommandCounts`)
+  and `EDEN_NX2_PERF_VERIFY` checks (`IsRegionUploadPending`, hot pages) are diagnostics main does
+  not have.
 - **The feedback-loop cache keys on the bound views** (`CheckFeedbackLoop`): main reused its last
   answer while render targets and descriptor tables were unchanged, but the same tables can bind
   different views (a draw that samples the depth target right after one that did not), so the
   barrier was skipped. The key is now an FNV-1a hash of the view ids; `texture_bindings_serial` is
-  removed. QuincyForbes/Lichii `5e77fe37f6` (Quincy Forbes), partial: its renderer changes are
-  deferred.
+  removed. `slot_vector` hands a freed view id to the next view, so `RemoveImageViewReferences`
+  drops the cached answer whenever views are deleted. QuincyForbes/Lichii `5e77fe37f6` (Quincy
+  Forbes), partial. Not ported: the Vulkan render-area push constant and applet capture
+  (deferred); the stream-UBO write serial and hot-page check (main's `BindSmallUniformReusing`
+  takes no write serial and has no hot pages); the skipped-upload re-marking and the inline-upload
+  staging guard (main's `MappedUploadMemory` has no early exit for unmapped staging, and its
+  upload staging comes from host-mapped `MemoryUsage::Upload` buffers); the
+  puller's `CurrentReleaseWord` acquire check (main has no native syncpoint shim); the binding
+  and render-target memos (absent in main). The alias-tick change does not apply: the fork stops
+  skipped active-render-target aliases from advancing the tick, and main's `SynchronizeAliases`
+  skips no alias.
 
 ### Buffer cache (Yoshi and the Mysterious Book compute pages)
 

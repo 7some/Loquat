@@ -90,6 +90,35 @@ TEST_CASE("Capture ends where the lowering does around BRA.DIV and a two-predica
     REQUIRE_FALSE(LowerToMaxwell(std::span{paired_exit}.first(2)));
 }
 
+TEST_CASE("Capture runs past a two-predicate EXIT and a BRA.DIV to itself like the lowering",
+          "[video_core][ampere][capture_end]") {
+    const std::array<Instruction, 2> leading_exit{{{{0x0000794d, 0, 0, 0}}, EXIT}};
+    const auto exit_lowered = LowerToMaxwell(leading_exit);
+    REQUIRE(exit_lowered);
+    CHECK(CaptureEnd(leading_exit) * sizeof(Instruction) == exit_lowered.source_size);
+
+    for (const Instruction closing : {Instruction{{0x00007947, 0xfffffff0, 0x0383ffff, 0}},
+                                      Instruction{{0x00107947, 0xfffffff0, 0x0383ffff, 0}},
+                                      Instruction{{0x06007947, 0xfffffff3, 0x0b83ffff, 0}}}) {
+        const std::array<Instruction, 3> jump_table{{
+            {{0x00007949, 0xfffffff0, 0x0383ffff, 0}},
+            {{0x00007947, 0xfffffff2, 0x0383ffff, 0}},
+            closing,
+        }};
+        const auto jump_lowered = LowerToMaxwell(jump_table);
+        INFO(jump_lowered.error << " closing word " << closing.words[0]);
+        REQUIRE(jump_lowered);
+        CHECK(CaptureEnd(jump_table) * sizeof(Instruction) == jump_lowered.source_size);
+    }
+
+    ProgramCaptureState fallback;
+    REQUIRE(fallback.Observe({{0x00007947, 0xfffffff2, 0x0383ffff, 0}}, 0) ==
+            ProgramCaptureState::Result::Continue);
+    CHECK(fallback.Observe({{0x00007947, 0x00000004, 0, 0}}, 1) ==
+          ProgramCaptureState::Result::InvalidTarget);
+    CHECK(fallback.FallbackEnd() == 0);
+}
+
 TEST_CASE("Bananza captured BRA.U preserves its predicate and relative target",
           "[video_core][ampere]") {
     // 040074A01BF12000 fragment abb4ff47..., code offset 0x5b0.
@@ -279,6 +308,41 @@ TEST_CASE("A surface load's destination may not reach the register mirror",
         REQUIRE_FALSE(LowerToMaxwell(std::array{DirectSurface(0xb97, dimension, 0, 15, 244), EXIT}));
         REQUIRE(LowerToMaxwell(std::array{DirectSurface(0xb97, dimension, 0, 15, 242), EXIT}));
     }
+}
+
+TEST_CASE("Implicit coordinate and data spans may not reach the register mirror",
+          "[video_core][ampere][xenoblade]") {
+    const Instruction fetch{{0x02077f66, 0x30000407, 0x0c9e41ff, 0x101f4200}};
+    const auto with_base = [](Instruction insn, u32 bit, u32 reg) {
+        insn.words[bit / 32] = (insn.words[bit / 32] & ~(255U << (bit % 32))) | (reg << (bit % 32));
+        return insn;
+    };
+    CHECK_FALSE(LowerToMaxwell(std::array{with_base(fetch, 24, 215), EXIT}));
+    CHECK(LowerToMaxwell(std::array{with_base(fetch, 24, 214), EXIT}));
+    auto two_channels = fetch;
+    two_channels.words[2] = (two_channels.words[2] & ~0xf00U) | 0x500U;
+    CHECK(LowerToMaxwell(std::array{two_channels, EXIT}));
+
+    for (const u32 opcode : {0xb97U, 0xb9bU}) {
+        for (const auto [dimension, last] : {std::pair{3U, 1U}, std::pair{5U, 2U}}) {
+            INFO(opcode << " dimension " << dimension);
+            const auto surface = DirectSurface(opcode, dimension, 10, 1, 8);
+            CHECK_FALSE(LowerToMaxwell(std::array{with_base(surface, 24, 246 - last), EXIT}));
+            CHECK(LowerToMaxwell(std::array{with_base(surface, 24, 245 - last), EXIT}));
+            CHECK_FALSE(
+                LowerToMaxwell(std::array{with_base(surface, 24, 216 - last), fetch, EXIT}));
+            CHECK(LowerToMaxwell(std::array{with_base(surface, 24, 215 - last), fetch, EXIT}));
+        }
+    }
+    for (const u32 opcode : {0xb97U, 0xb9bU}) {
+        INFO(opcode << " one dimension");
+        const auto surface = DirectSurface(opcode, 1, 10, 1, 8);
+        CHECK(LowerToMaxwell(std::array{with_base(surface, 24, 245), EXIT}));
+        CHECK(LowerToMaxwell(std::array{with_base(surface, 24, 215), fetch, EXIT}));
+    }
+    const auto store = DirectSurface(0xb9b, 3, 10, 15, 0);
+    CHECK_FALSE(LowerToMaxwell(std::array{with_base(store, 32, 213), fetch, EXIT}));
+    CHECK(LowerToMaxwell(std::array{with_base(store, 32, 212), fetch, EXIT}));
 }
 
 TEST_CASE("Ampere Yoshi binary surface stores preserve integer bits",

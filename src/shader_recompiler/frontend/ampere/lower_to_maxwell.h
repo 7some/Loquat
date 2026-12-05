@@ -72,7 +72,7 @@ inline LoweredProgram LowerToMaxwell(std::span<const Instruction> code, bool geo
         const bool uniform_local = (op == 0x983 || op == 0x987) && instruction.Bits(91, 1);
         // Uniform-handle gathers read URs but do not write them: do not classify them as
         // uniform writes in the bindless TEX handle-provenance walk below.
-        uses_uniform_bank |= op == 0xd08 || op == 0xf66 || op == 0xf63 || touches_uniform_bank(instruction) ||
+        uses_uniform_bank |= op == 0xd08 || op == 0xf66 || op == 0xf63 || op == 0xc19 || touches_uniform_bank(instruction) ||
                              uniform_red || uniform_local;
     }
     const auto address_of = [](u32 index) { return 0x50U + index * 8 + ((index + 1) / 3) * 8; };
@@ -1359,6 +1359,7 @@ case 0x311: { // F2I.FTZ.U64.TRUNC, per nvdisasm: Maxwell's F2I gives 32 bits, s
                 binding >= 18 || offset > 0x1fff || insn.Bits(59, 2) || dest == 255 ||
                 dest + count > reserved ||
                 coordinate > (dimension >= 4 ? 252U : dimension == 3 ? 253U : 254U) ||
+                (coordinate < reserved && coordinate + (dimension >= 4 ? 3U : dimension == 3 ? 2U : 1U) > reserved) ||
                 (dimension < 2 && (coordinate >= reserved || dest % (count == 3 ? 4U : count))))
                 return fail(index, "native formatted surface load mode");
             if (result.required_surface_buffer != ~0U && result.required_surface_buffer != binding)
@@ -1399,11 +1400,14 @@ case 0x311: { // F2I.FTZ.U64.TRUNC, per nvdisasm: Maxwell's F2I gives 32 bits, s
             // Bits 72-75 carry the channel swizzle; a partial mask stores only those channels.
             const u32 channels = insn.Bits(72, 4);
             const u32 order = insn.Bits(77, 4);
+            const u32 reserved = uses_uniform_bank ? 216U : 246U;
             const bool strong = order == 5 || order == 7 || order == 10;
             if (((insn.words[2] & ~0x10000U) >> 16) != 0x0010 || (order > 7 && !strong) || channels == 0 ||
                 (dimension != 1 && (dimension < 3 || dimension > 5)) ||
                 binding >= 18 || offset > 0x1fff || insn.Bits(59, 2) || data > 252 ||
-                coordinate > (dimension >= 4 ? 252U : 253U))
+                coordinate > (dimension >= 4 ? 252U : 253U) ||
+                (coordinate < reserved && coordinate + (dimension >= 4 ? 3U : dimension == 3 ? 2U : 1U) > reserved) ||
+                (data < reserved && data + static_cast<u32>(std::popcount(channels)) > reserved))
                 return fail(index, "native formatted surface store mode");
             if (result.required_surface_buffer != ~0U && result.required_surface_buffer != binding)
                 return fail(index, "native surface descriptor buffer conflict");
@@ -2099,7 +2103,7 @@ case 0x311: { // F2I.FTZ.U64.TRUNC, per nvdisasm: Maxwell's F2I gives 32 bits, s
                 !insn.Bits(60, 1) || insn.Bits(59, 1) || (insn.Bits(76, 5) & ~4U) ||
                 (multisample && (dimension != 1 || source_b >= 246)) || insn.Bits(81, 3) != 7 ||
                 insn.Bits(87, 3) != 1 || (dimension != 0 && dimension != 1 && !array && !volume) ||
-                mask == 0 || ((array || volume || multisample) && source_a >= 245) ||
+                mask == 0 || ((array || volume || multisample) && source_a + 1 >= 216) ||
                 (dest != 255 && dest + (split ? 2 : components) > 246) ||
                 (split && components > 2 && second_dest + components - 2 > 246))
                 return fail(index, "native bindless texel fetch mode");

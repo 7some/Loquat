@@ -2969,6 +2969,26 @@ TEST_CASE("BufferCache: an older large buffer sharing one page with a new range 
         CHECK(joined->SizeBytes() == 3 * page);
     }
 
+    SECTION("indirect arguments that cannot be read leave the large buffer alone") {
+        constexpr GPUVAddr arguments = 0x40000000;
+        address_space.Map(arguments, dev + large - 0x1000, 0x1000, Tegra::PTEKind::PITCH, false);
+        REQUIRE(cache->IsRegionRegistered(dev, page));
+        REQUIRE_FALSE(VideoCommon::ObtainIndirectBuffer(*cache, arguments + 0xffc));
+        cache->UpdateComputeBuffers(arguments + 0xffc);
+        CHECK(cache->IsRegionRegistered(dev, page));
+        CHECK(cache->IsRegionGpuModified(dev, page));
+        CHECK_FALSE(VideoCommon::ObtainIndirectBuffer(*cache, arguments + 0xffc));
+    }
+
+    SECTION("misaligned indirect arguments leave the large buffer alone") {
+        constexpr GPUVAddr arguments = 0x40000000;
+        address_space.Map(arguments, dev + large - 0x1000, 0x2000, Tegra::PTEKind::PITCH, false);
+        REQUIRE_FALSE(VideoCommon::ObtainIndirectBuffer(*cache, arguments + 0xffe));
+        cache->UpdateComputeBuffers(arguments + 0xffe);
+        CHECK(cache->IsRegionRegistered(dev, page));
+        CHECK(cache->IsRegionGpuModified(dev, page));
+    }
+
     SECTION("indirect arguments are resolved before the storage bindings are final") {
         constexpr GPUVAddr arguments = 0x40000000;
         address_space.Map(arguments, dev + large - 0x1000, 0x2000, Tegra::PTEKind::PITCH, false);

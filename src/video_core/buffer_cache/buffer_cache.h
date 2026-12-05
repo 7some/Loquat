@@ -23,6 +23,7 @@
 #include "shader_recompiler/exception.h"
 #include "video_core/buffer_cache/approximate_gpu_writes.h"
 #include "video_core/buffer_cache/buffer_cache_base.h"
+#include "video_core/buffer_cache/indirect_buffer.h"
 #include "video_core/buffer_cache/storage_buffer_descriptor.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/buffer_cache/uniform_stream_reuse.h"
@@ -2109,9 +2110,8 @@ void BufferCache<P>::DoUpdateComputeBuffers(std::optional<GPUVAddr> indirect_add
     compute_segments.clear();
     BufferOperations([&]() {
         if (indirect_address) {
-            const auto runs = gpu_memory->GetSubmappedDeviceRange(*indirect_address, 12);
-            if (!runs.empty()) {
-                (void)FindBuffer(runs.front().first, 12, false);
+            if (const auto arguments = IndirectArgumentAddress(*gpu_memory, *indirect_address)) {
+                (void)FindBuffer(*arguments, INDIRECT_ARG_BYTES, false);
             }
         }
         UpdateComputeUniformBuffers();

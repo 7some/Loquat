@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-#include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 
@@ -16,6 +15,7 @@ constexpr Instruction Captured{{0xff077a19, 0x01000300, 0x00010e04, 0x000fe200}}
 // instead evaluates the original 64-bit concatenated funnel shift from the documented semantics.
 struct Machine {
     std::array<u32, 256> r{};
+    std::array<std::array<u32, 256>, 2> shadow{};
     std::array<bool, 7> p{};
     std::array<std::array<u32, 64>, 18> cb{};
     void Run(std::span<const u64> code) {
@@ -27,7 +27,14 @@ struct Machine {
             if (!((guard == 7 || p[guard]) != bool(field(19, 1))))
                 continue;
             const u32 dst = field(0, 8);
-            if ((w & 0xfff8000000000000ULL) == 0x4c98000000000000ULL) {
+            if ((w >> 48) == 0x5c98 && field(44, 4) == 10) {
+                const u32 value = field(10, 2) ? shadow[field(10, 2) - 1][field(20, 8)] : r[field(20, 8)];
+                (field(8, 2) ? shadow[field(8, 2) - 1][dst] : r[dst]) = value;
+            } else if ((w >> 52) == 0x010) {
+                REQUIRE(field(12, 4) == 15);
+                if (dst != 255)
+                    r[dst] = field(20, 32);
+            } else if ((w & 0xfff8000000000000ULL) == 0x4c98000000000000ULL) {
                 REQUIRE(field(39, 4) == 15);
                 REQUIRE(field(34, 5) < cb.size());
                 REQUIRE(field(20, 14) < cb[0].size());
@@ -105,12 +112,7 @@ TEST_CASE("Ampere high shift over a zero low word takes register, uniform and cl
                 m.r[4] = value;
                 m.r[5] = count;
                 m.cb[4][3] = count;
-                if ((insn.words[0] & 0xfff) == 0xc19) {
-                    const u64 shl = *std::ranges::find_if(lowered.instructions, [](u64 w) {
-                        return (w >> 48) == 0x5c48;
-                    });
-                    m.r[(shl >> 20) & 255] = count;
-                }
+                m.r[216 + 6] = count;
                 m.Run(lowered.instructions);
                 const u64 pair = u64{value} << 32;
                 const u32 expected =
@@ -120,6 +122,21 @@ TEST_CASE("Ampere high shift over a zero low word takes register, uniform and cl
             }
         }
     }
+}
+
+TEST_CASE("Ampere uniform shift reads UR6 even after the guest writes R222",
+          "[video_core][ampere]") {
+    const auto lowered = LowerToMaxwell(std::array{Instruction{{0x00de7802, 5, 0xf00, 0}},
+                                                   Instruction{{0xff077c19, 6, 0x08010604, 0}},
+                                                   Exit});
+    INFO(lowered.error);
+    REQUIRE(lowered);
+    Machine m;
+    m.r[4] = 1;
+    m.r[216 + 6] = 0;
+    m.Run(lowered.instructions);
+    CHECK(m.r[7] == 1);
+    CHECK(m.r[216 + 6] == 0);
 }
 
 TEST_CASE("Ampere captured constant-buffer high shift rejects unsupported encodings",

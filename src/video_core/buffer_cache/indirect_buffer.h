@@ -7,18 +7,28 @@
 #include "video_core/buffer_cache/buffer_cache_base.h"
 
 namespace VideoCommon {
-template <class P>
-std::optional<std::pair<typename P::Buffer*, u32>> ObtainIndirectBuffer(BufferCache<P>& cache,
-                                                                      GPUVAddr address) {
-    static constexpr u32 INDIRECT_ARG_BYTES = sizeof(u32) * 3;
+inline constexpr u32 INDIRECT_ARG_BYTES = sizeof(u32) * 3;
+
+template <class Memory>
+std::optional<DAddr> IndirectArgumentAddress(Memory& gpu_memory, GPUVAddr address) {
     if (address % sizeof(u32) != 0) {
         return std::nullopt;
     }
-    const auto runs = cache.GpuMemory()->GetSubmappedDeviceRange(address, INDIRECT_ARG_BYTES);
+    const auto runs = gpu_memory.GetSubmappedDeviceRange(address, INDIRECT_ARG_BYTES);
     if (runs.empty() || runs.front().second < INDIRECT_ARG_BYTES) {
         return std::nullopt;
     }
-    auto result = cache.ObtainCPUBuffer(runs.front().first, INDIRECT_ARG_BYTES,
+    return runs.front().first;
+}
+
+template <class P>
+std::optional<std::pair<typename P::Buffer*, u32>> ObtainIndirectBuffer(BufferCache<P>& cache,
+                                                                      GPUVAddr address) {
+    const auto device_address = IndirectArgumentAddress(*cache.GpuMemory(), address);
+    if (!device_address) {
+        return std::nullopt;
+    }
+    auto result = cache.ObtainCPUBuffer(*device_address, INDIRECT_ARG_BYTES,
                                         ObtainBufferSynchronize::FullSynchronize,
                                         ObtainBufferOperation::DoNothing);
     const u32 offset = result.second;

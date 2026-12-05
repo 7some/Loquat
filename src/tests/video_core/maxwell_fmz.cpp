@@ -13,6 +13,7 @@
 
 #include "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
 #include "shader_recompiler/frontend/maxwell/decode.h"
+#include "shader_recompiler/frontend/maxwell/instruction.h"
 #include "shader_recompiler/frontend/maxwell/translate/impl/impl.h"
 #include "tests/video_core/shader_test_environment.h"
 
@@ -69,6 +70,7 @@ struct FmzProgram {
     std::unordered_map<const IR::Inst*, u32> values;
     std::array<u32, IR::NUM_REGS> registers{};
     std::array<bool, 7> predicates{};
+    std::unordered_map<const IR::Inst*, Shader::Maxwell::Predicate> guards;
     mutable std::array<u32, 0x1000> shared{};
 
     u32 Value(const IR::Value& value) const {
@@ -220,6 +222,12 @@ struct FmzProgram {
     void Execute() {
         values.clear();
         for (const IR::Inst& inst : block.Instructions()) {
+            if (const auto guard = guards.find(&inst);
+                guard != guards.end() &&
+                (guard->second.index == 7 || predicates.at(guard->second.index)) ==
+                    guard->second.negated) {
+                continue;
+            }
             if (inst.GetOpcode() == Opcode::SetRegister) {
                 registers.at(static_cast<size_t>(inst.Arg(0).Reg())) = Value(inst.Arg(1));
             } else if (inst.GetOpcode() == Opcode::SetPred) {
@@ -252,6 +260,7 @@ void TranslateLowered(FmzProgram& program, std::span<const u64> lowered) {
         if ((insn >> 56) == 0xe3) {
             break;
         }
+        const size_t translated = program.block.Instructions().size();
         switch (Shader::Maxwell::Decode(insn)) {
 #define INST(name, cute, mask)                                                                     \
     case Shader::Maxwell::Opcode::name:                                                            \
@@ -259,6 +268,14 @@ void TranslateLowered(FmzProgram& program, std::span<const u64> lowered) {
         break;
 #include "shader_recompiler/frontend/maxwell/maxwell.inc"
 #undef INST
+        }
+        const auto guard = Shader::Maxwell::Instruction{insn}.Pred();
+        if (guard.index != 7 || guard.negated) {
+            auto& instructions = program.block.Instructions();
+            for (auto it = std::next(instructions.begin(), static_cast<std::ptrdiff_t>(translated));
+                 it != instructions.end(); ++it) {
+                program.guards.emplace(&*it, guard);
+            }
         }
     }
 }
@@ -443,7 +460,7 @@ TEST_CASE("Ampere ATOMS.CAS and ATOMS.CAST.SPIN swap shared words through the Ma
     for (const bool equal : {false, true}) {
         FmzProgram native;
         TranslateLowered(native, std::array{u64{0xee40000000000000ULL} | 7 | (u64{255} << 8) |
-                                            (u64{254} << 20) | (u64{2} << 30)});
+                                            (u64{7} << 16) | (u64{254} << 20) | (u64{2} << 30)});
         native.registers.fill(0xdeadbeefU);
         native.registers[254] = 0x5;
         native.shared[2] = equal ? 0x5 : 0x6;

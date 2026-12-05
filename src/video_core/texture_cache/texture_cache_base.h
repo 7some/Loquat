@@ -591,7 +591,7 @@ private:
     u32 rt_active_mask = 0;
     std::array<ImageId, 8> rt_image_id{};
     ImageId rt_depth_image_id{};
-    u64 last_feedback_loop_serial = 0;
+    std::optional<u64> last_feedback_loop_serial;
     u64 last_feedback_views_key = 0;
     bool last_feedback_loop_result = false;
     FramebufferId last_framebuffer_id{};
