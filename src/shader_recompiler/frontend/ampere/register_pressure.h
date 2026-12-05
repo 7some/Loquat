@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <optional>
 #include <vector>
 #include "shader_recompiler/frontend/ampere/instruction.h"
 
@@ -26,29 +27,14 @@ inline u64 NativeRegisterCopy(u32 destination_bank, u32 destination, u32 source_
            (u64{source_bank} << 10) | (u64{source} << 20);
 }
 
-// Guest registers at `reserved` and up alias the lowering's own state (uniform mirrors, scratch).
-// For one instruction, each aligned quartet of them it touches is moved into a free quartet below
-// `borrow_limit`: the prefix saves the borrowed registers to bank 2 and loads the guest values
-// from bank 1, the suffix writes them back and restores the borrowed registers. Instructions whose
-// register operands are not all known here stay invalid (rejected).
-inline RegisterPressure PrepareRegisterPressure(const Instruction& input, u32 reserved,
-                                                u32 borrow_limit) {
-    RegisterPressure result{input, {}, {}};
-    if (reserved > 246 || (reserved & 3) || borrow_limit < 4 || borrow_limit > reserved ||
-        (borrow_limit & 3)) {
-        result.valid = false;
-        return result;
-    }
-    struct Operand {
-        u32 bit, count;
-    };
-    std::vector<Operand> operands;
+struct RegisterOperand {
+    u32 bit, count;
+};
+
+inline std::optional<std::vector<RegisterOperand>> RegisterOperands(const Instruction& input) {
+    std::vector<RegisterOperand> operands;
     const auto operand = [&](u32 bit, u32 count = 1) { operands.push_back({bit, count}); };
     const u32 opcode = input.Bits(0, 12);
-    // The SHFL, SUATOM, SUST and TLD4 lowerings stage operands through R250-R254 (and the
-    // predicate saves around them), so a shadowed span reaching R250 stays rejected for them.
-    const bool staged_scratch = opcode == 0x589 || opcode == 0x593 || opcode == 0xb9b ||
-                                opcode == 0xb9d || opcode == 0xb63 || opcode == 0xf63;
     switch (opcode) {
     case 0xa02:
     case 0xc3e:
@@ -322,12 +308,6 @@ inline RegisterPressure PrepareRegisterPressure(const Instruction& input, u32 re
     case 0xb63:
     case 0xf63: { // TLD4: results in Rd.. and the second destination, Ra (a pair for ARRAY_2D or
                   // offsets), Rb.
-        // Per-tap offsets are found by Rb's register number in earlier moves; a renamed Rb would
-        // match the wrong ones.
-        if (opcode == 0xb63 && input.Bits(76, 2) == 2) {
-            result.valid = false;
-            return result;
-        }
         const u32 channels = static_cast<u32>(std::popcount(input.Bits(72, 4)));
         const bool split = input.Bits(64, 8) != 255, half = opcode == 0xb63 && input.Bits(79, 1);
         // .F16 packs two channels per register: Rd, then the second destination or Rd+1.
@@ -358,10 +338,45 @@ inline RegisterPressure PrepareRegisterPressure(const Instruction& input, u32 re
         operand(24, opcode == 0x381 || opcode == 0x386 || input.Bits(90, 1) ? 2 : 1);
         break;
     }
+    case 0xf66: {
+        const u32 channels = static_cast<u32>(std::popcount(input.Bits(72, 4)));
+        const u32 dimension = input.Bits(61, 3);
+        const bool split = input.Bits(64, 8) != 255;
+        operand(16, split ? std::min(channels, 2U) : channels);
+        operand(24, dimension == 2 || dimension == 5 || input.Bits(78, 1) ? 2 : 1);
+        operand(32);
+        if (split && channels > 2)
+            operand(64, channels - 2);
+        break;
+    }
     default:
+        return std::nullopt;
+    }
+    return operands;
+}
+
+// Guest registers at `reserved` and up alias the lowering's own state (uniform mirrors, scratch).
+// For one instruction, each aligned quartet of them it touches is moved into a free quartet below
+// `borrow_limit`: the prefix saves the borrowed registers to bank 2 and loads the guest values
+// from bank 1, the suffix writes them back and restores the borrowed registers. Instructions whose
+// register operands are not all known here stay invalid (rejected).
+inline RegisterPressure PrepareRegisterPressure(const Instruction& input, u32 reserved,
+                                                u32 borrow_limit) {
+    RegisterPressure result{input, {}, {}};
+    const u32 opcode = input.Bits(0, 12);
+    const auto known = RegisterOperands(input);
+    // Per-tap offsets are found by Rb's register number in earlier moves; a renamed Rb would
+    // match the wrong ones.
+    if (!known || (opcode == 0xb63 && input.Bits(76, 2) == 2) || reserved > 246 ||
+        (reserved & 3) || borrow_limit < 4 || borrow_limit > reserved || (borrow_limit & 3)) {
         result.valid = false;
         return result;
     }
+    const auto& operands = *known;
+    // The SHFL, SUATOM, SUST and TLD4 lowerings stage operands through R250-R254 (and the
+    // predicate saves around them), so a shadowed span reaching R250 stays rejected for them.
+    const bool staged_scratch = opcode == 0x589 || opcode == 0x593 || opcode == 0xb9b ||
+                                opcode == 0xb9d || opcode == 0xb63 || opcode == 0xf63;
     std::array<bool, 256> used{};
     std::array<bool, 64> groups{};
     for (const auto [bit, count] : operands) {

@@ -334,9 +334,9 @@ TEST_CASE("Ampere register shadowing covers the whole span of a uniform handle T
     CHECK(static_cast<bool>(zero));
     CHECK(zero.instructions.size() == unshadowed.instructions.size());
     const auto straddling = lowered(With(lod, 24, 215));
-    CHECK(straddling.error == "native register shadowing mode");
+    CHECK(straddling.error == "native register span reaches reserved registers");
     const auto second = lowered(With(With(lod, 72, 15, 4), 64, 215));
-    CHECK(second.error == "native register shadowing mode");
+    CHECK(second.error == "native register span reaches reserved registers");
     CHECK(static_cast<bool>(lowered(With(With(lod, 72, 7, 4), 64, 215))));
 
     for (const Instruction captured : {
@@ -348,6 +348,24 @@ TEST_CASE("Ampere register shadowing covers the whole span of a uniform handle T
         INFO(kirby.error);
         CHECK(static_cast<bool>(kirby));
     }
+}
+
+TEST_CASE("Ampere register shadowing covers the uniform handle texel fetch",
+          "[video_core][ampere][pressure]") {
+    constexpr Instruction fetch{{0x02d87f66, 0x30000407, 0x0c9e43ff, 0x101f4200}};
+    CheckShadowed(fetch, {{16, 2}, {24, 2}, {32, 1}});
+    CheckSpan(fetch, 16, 2);
+    CheckSpan(fetch, 24, 2);
+    CheckSpan(fetch, 32, 1);
+    CheckSpan(With(fetch, 64, 7), 16, 2);
+    CheckSpan(With(With(fetch, 64, 7), 72, 15, 4), 64, 2);
+    CheckSpan(With(fetch, 72, 15, 4), 16, 4);
+    CheckSpan(With(fetch, 78, 0, 1), 24, 1);
+    CheckSpan(With(With(fetch, 78, 0, 1), 61, 5, 3), 24, 2);
+    CheckSpan(With(With(fetch, 78, 0, 1), 61, 2, 3), 24, 2);
+    const Instruction split = With(With(With(fetch, 16, 7), 64, 216), 72, 15, 4);
+    CheckShadowed(split, {{16, 2}, {24, 2}, {32, 1}, {64, 2}});
+    CheckShadowed(With(With(fetch, 72, 1, 4), 64, 0), {{16, 1}, {24, 2}, {32, 1}});
 }
 
 TEST_CASE("Ampere IMAD negates a constant buffer addend", "[video_core][ampere]") {

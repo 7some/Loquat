@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <span>
+#include <vector>
 #include <catch2/catch_test_macros.hpp>
 
 #include "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
@@ -310,39 +311,125 @@ TEST_CASE("A surface load's destination may not reach the register mirror",
     }
 }
 
-TEST_CASE("Implicit coordinate and data spans may not reach the register mirror",
-          "[video_core][ampere][xenoblade]") {
-    const Instruction fetch{{0x02077f66, 0x30000407, 0x0c9e41ff, 0x101f4200}};
-    const auto with_base = [](Instruction insn, u32 bit, u32 reg) {
-        insn.words[bit / 32] = (insn.words[bit / 32] & ~(255U << (bit % 32))) | (reg << (bit % 32));
-        return insn;
-    };
-    CHECK_FALSE(LowerToMaxwell(std::array{with_base(fetch, 24, 215), EXIT}));
-    CHECK(LowerToMaxwell(std::array{with_base(fetch, 24, 214), EXIT}));
-    auto two_channels = fetch;
-    two_channels.words[2] = (two_channels.words[2] & ~0xf00U) | 0x500U;
-    CHECK(LowerToMaxwell(std::array{two_channels, EXIT}));
+Instruction WithRegister(Instruction insn, u32 bit, u32 reg) {
+    insn.words[bit / 32] = (insn.words[bit / 32] & ~(255U << (bit % 32))) | (reg << (bit % 32));
+    return insn;
+}
 
-    for (const u32 opcode : {0xb97U, 0xb9bU}) {
-        for (const auto [dimension, last] : {std::pair{3U, 1U}, std::pair{5U, 2U}}) {
-            INFO(opcode << " dimension " << dimension);
-            const auto surface = DirectSurface(opcode, dimension, 10, 1, 8);
-            CHECK_FALSE(LowerToMaxwell(std::array{with_base(surface, 24, 246 - last), EXIT}));
-            CHECK(LowerToMaxwell(std::array{with_base(surface, 24, 245 - last), EXIT}));
-            CHECK_FALSE(
-                LowerToMaxwell(std::array{with_base(surface, 24, 216 - last), fetch, EXIT}));
-            CHECK(LowerToMaxwell(std::array{with_base(surface, 24, 215 - last), fetch, EXIT}));
+Instruction MultisampleFetch(u32 dest, u32 mask, u32 second = 255) {
+    return {{0x02007f66 | (dest << 16), 0x30000407, 0x0c9e4000 | (mask << 8) | second, 0x101f4200}};
+}
+
+struct RegisterBanks {
+    std::array<std::array<u32, 256>, 3> banks{};
+
+    RegisterBanks() {
+        for (u32 reg = 0; reg < 256; ++reg) {
+            banks[0][reg] = 0x50000 + reg;
+            banks[1][reg] = 0x60000 + reg;
         }
     }
+
+    void Run(const std::vector<u64>& words) {
+        for (const u64 word : words) {
+            const u32 target = static_cast<u32>(word & 255), source = static_cast<u32>(word >> 20) & 255;
+            if ((word >> 56) == 0xdd) {
+                for (u32 channel = 0; channel < 4; ++channel)
+                    banks[0][target + channel] = 0xa000 + channel;
+            } else if ((word >> 48) == 0x5c98 && ((word >> 44) & 15) == 10) {
+                banks[(word >> 8) & 3][target] = banks[(word >> 10) & 3][source];
+            } else if ((word >> 48) == 0x5c98) {
+                banks[0][target] = banks[0][source];
+            }
+        }
+    }
+
+    u32 Guest(u32 reg) const {
+        return reg >= 216 ? banks[1][reg] : banks[0][reg];
+    }
+};
+
+struct SpanFixture {
+    const char* origin;
+    std::vector<Instruction> program;
+    u32 first, count, boundary;
+};
+
+std::vector<SpanFixture> ImplicitSpanFixtures() {
+    std::vector<SpanFixture> fixtures;
+    const Instruction fetch = MultisampleFetch(7, 1);
+    for (const u32 ra : {214U, 215U})
+        fixtures.push_back({"R1 #3 multisample Ra+1", {WithRegister(fetch, 24, ra), EXIT}, ra, 2, 216});
     for (const u32 opcode : {0xb97U, 0xb9bU}) {
-        INFO(opcode << " one dimension");
-        const auto surface = DirectSurface(opcode, 1, 10, 1, 8);
-        CHECK(LowerToMaxwell(std::array{with_base(surface, 24, 245), EXIT}));
-        CHECK(LowerToMaxwell(std::array{with_base(surface, 24, 215), fetch, EXIT}));
+        for (const auto [dimension, count] : {std::pair{3U, 2U}, std::pair{5U, 3U}}) {
+            const auto surface = DirectSurface(opcode, dimension, 10, 1, 8);
+            for (const u32 first : {245 - count, 246 - count, 247 - count})
+                fixtures.push_back({"R1 #3 surface coordinates", {WithRegister(surface, 24, first), EXIT}, first, count, 246});
+            for (const u32 first : {215 - count, 216 - count, 217 - count})
+                fixtures.push_back({"R1 #3 surface coordinates", {WithRegister(surface, 24, first), fetch, EXIT}, first, count, 216});
+        }
+        const auto line = DirectSurface(opcode, 1, 10, 1, 8);
+        fixtures.push_back({"R1 #3 surface coordinates", {WithRegister(line, 24, 245), EXIT}, 245, 1, 246});
+        fixtures.push_back({"R1 #3 surface coordinates", {WithRegister(line, 24, 215), fetch, EXIT}, 215, 1, 216});
     }
     const auto store = DirectSurface(0xb9b, 3, 10, 15, 0);
-    CHECK_FALSE(LowerToMaxwell(std::array{with_base(store, 32, 213), fetch, EXIT}));
-    CHECK(LowerToMaxwell(std::array{with_base(store, 32, 212), fetch, EXIT}));
+    for (const u32 data : {212U, 213U, 214U, 215U})
+        fixtures.push_back({"R1 #3 store data", {WithRegister(store, 32, data), fetch, EXIT}, data, 4, 216});
+    for (const u32 dest : {214U, 215U}) {
+        fixtures.push_back({"R2 #1 first destination", {MultisampleFetch(dest, 3), EXIT}, dest, 2, 216});
+        fixtures.push_back({"R2 #1 first destination", {MultisampleFetch(dest, 5), EXIT}, dest, 2, 216});
+        fixtures.push_back({"R2 #1 second destination", {MultisampleFetch(7, 15, dest), EXIT}, dest, 2, 216});
+    }
+    for (const u32 dest : {212U, 213U})
+        fixtures.push_back({"R2 #1 first destination", {MultisampleFetch(dest, 15), EXIT}, dest, 4, 216});
+    for (const u32 dest : {214U, 215U})
+        fixtures.push_back({"R2 #1 first destination", {MultisampleFetch(dest, 15, 3), EXIT}, dest, 2, 216});
+    fixtures.push_back({"R2 #1 first destination", {MultisampleFetch(216, 3), EXIT}, 216, 2, 216});
+    fixtures.push_back({"R2 #1 second destination", {MultisampleFetch(7, 15, 216), EXIT}, 216, 2, 216});
+    return fixtures;
+}
+
+TEST_CASE("Implicit register spans may not cross into the reserved registers",
+          "[video_core][ampere][xenoblade]") {
+    for (const auto& fixture : ImplicitSpanFixtures()) {
+        const bool crosses = fixture.first < fixture.boundary &&
+                             fixture.first + fixture.count > fixture.boundary;
+        const auto lowered = LowerToMaxwell(fixture.program);
+        INFO(fixture.origin << ": R" << fixture.first << " +" << fixture.count << " against R"
+                            << fixture.boundary << ": " << lowered.error);
+        CHECK(static_cast<bool>(lowered) == !crosses);
+    }
+}
+
+TEST_CASE("A texel fetch writes its channels to the guest registers and never to the mirror",
+          "[video_core][ampere][xenoblade]") {
+    const auto run = [](const Instruction& fetch) {
+        const auto lowered = LowerToMaxwell(std::array{fetch, EXIT});
+        INFO(lowered.error);
+        REQUIRE(static_cast<bool>(lowered));
+        RegisterBanks registers;
+        registers.Run(lowered.instructions);
+        for (u32 reg = 216; reg < 246; ++reg) {
+            INFO("R" << reg);
+            CHECK(registers.banks[0][reg] == 0x50000 + reg);
+        }
+        return registers;
+    };
+    for (const u32 dest : {7U, 214U, 216U, 220U}) {
+        INFO("Rd R" << dest);
+        const auto first = run(MultisampleFetch(dest, 3));
+        const auto spread = run(MultisampleFetch(dest, 5));
+        for (u32 channel = 0; channel < 2; ++channel) {
+            CHECK(first.Guest(dest + channel) == 0xa000 + channel);
+            CHECK(spread.Guest(dest + channel) == 0xa000 + channel);
+        }
+        const auto second = run(MultisampleFetch(3, 15, dest));
+        for (u32 channel = 0; channel < 4; ++channel)
+            CHECK(second.Guest(channel < 2 ? 3 + channel : dest + channel - 2) == 0xa000 + channel);
+    }
+    CHECK_FALSE(LowerToMaxwell(std::array{MultisampleFetch(7, 15, 215), EXIT}));
+    CHECK(LowerToMaxwell(std::array{MultisampleFetch(7, 15, 215), EXIT}).error ==
+          LowerToMaxwell(std::array{MultisampleFetch(215, 3), EXIT}).error);
 }
 
 TEST_CASE("Ampere Yoshi binary surface stores preserve integer bits",

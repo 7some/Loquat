@@ -44,9 +44,21 @@ that file.
 - **TLD.SCR.LZ.MS with a uniform-register handle** (`0xf66`, bit 78 = multisample): x, y in Ra and
   Ra+1, the sample index alone in Rb, which Maxwell `TLD.B.MS` takes after the handle. Encoding
   from Shine Post: Be Your Idol! (#2647), pixel shader `0x1161204a00` at `0x120`:
-  `TLD.SCR.LZ.MS R7, R2, R7, UR4, 2D, 0x1`. A 2D-array multisample fetch stays rejected, and so
-  does Ra+1 at or above R216, where the uniform registers live.
+  `TLD.SCR.LZ.MS R7, R2, R7, UR4, 2D, 0x1`. A 2D-array multisample fetch stays rejected.
   zortos293/Eglantine `455c2b85ad` (Zortos).
+- **One rule for implicit register spans.** `RegisterOperands` (`register_pressure.h`) lists per
+  opcode each register field and how many consecutive registers the lowering reads or writes from
+  it; register shadowing and the lowering share it. Before any opcode is lowered, a span that
+  starts below the reserved registers (R216 with the uniform bank, else R246) and ends inside them
+  is rejected, so a follow-on channel, coordinate or data register cannot touch a uniform mirror or
+  the lowering scratch. Opcodes outside the table keep their own checks (SULD.P above). Review R1
+  found the SULD/SUST coordinate and SUST data spans and the TLD.MS Ra+1; review R2 found the
+  `0xf66` destination channels on both output paths (R215 with two channels wrote channel 1 into
+  UR0, likewise R213 with four channels and a second destination at R215). The per-opcode checks
+  for SUST.P and `0xf66` went into the table. With `0xf66` in it, a destination or Ra at or above
+  R216 is shadowed like the other texture fetches instead of rejected. Deviation from main: main
+  checks spans only when an instruction is shadowed; the real-dump fixtures (Shine Post's
+  `0xf66`, Kirby's uniform-handle TEX, the Xenoblade surface accesses) still lower.
 - **Shared compare-and-swap** (Ampere `0x38d`, `ATOMS.CAS`, `ATOMS.CAST.SPIN`) for Fire Emblem's
   local-exposure grid builder, which was rejected every frame and left the grid NaN (black
   environment). New IR `SharedAtomicCompareExchange32` (SPIR-V `OpAtomicCompareExchange`, GLSL

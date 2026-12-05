@@ -70,7 +70,12 @@ struct FmzProgram {
     std::unordered_map<const IR::Inst*, u32> values;
     std::array<u32, IR::NUM_REGS> registers{};
     std::array<bool, 7> predicates{};
-    std::unordered_map<const IR::Inst*, Shader::Maxwell::Predicate> guards;
+    struct Guard {
+        size_t instruction;
+        Shader::Maxwell::Predicate predicate;
+    };
+    std::unordered_map<const IR::Inst*, Guard> guards;
+    size_t translated_instructions = 0;
     mutable std::array<u32, 0x1000> shared{};
 
     u32 Value(const IR::Value& value) const {
@@ -221,12 +226,19 @@ struct FmzProgram {
 
     void Execute() {
         values.clear();
+        size_t instruction = std::numeric_limits<size_t>::max();
+        bool skipped = false;
         for (const IR::Inst& inst : block.Instructions()) {
-            if (const auto guard = guards.find(&inst);
-                guard != guards.end() &&
-                (guard->second.index == 7 || predicates.at(guard->second.index)) ==
-                    guard->second.negated) {
-                continue;
+            if (const auto guard = guards.find(&inst); guard != guards.end()) {
+                if (guard->second.instruction != instruction) {
+                    instruction = guard->second.instruction;
+                    const auto predicate = guard->second.predicate;
+                    skipped = (predicate.index == 7 || predicates.at(predicate.index)) ==
+                              predicate.negated;
+                }
+                if (skipped) {
+                    continue;
+                }
             }
             if (inst.GetOpcode() == Opcode::SetRegister) {
                 registers.at(static_cast<size_t>(inst.Arg(0).Reg())) = Value(inst.Arg(1));
@@ -270,13 +282,13 @@ void TranslateLowered(FmzProgram& program, std::span<const u64> lowered) {
 #undef INST
         }
         const auto guard = Shader::Maxwell::Instruction{insn}.Pred();
-        if (guard.index != 7 || guard.negated) {
-            auto& instructions = program.block.Instructions();
-            for (auto it = std::next(instructions.begin(), static_cast<std::ptrdiff_t>(translated));
-                 it != instructions.end(); ++it) {
-                program.guards.emplace(&*it, guard);
-            }
+        auto& instructions = program.block.Instructions();
+        for (auto it = std::next(instructions.begin(), static_cast<std::ptrdiff_t>(translated));
+             it != instructions.end(); ++it) {
+            program.guards.emplace(&*it,
+                                   FmzProgram::Guard{program.translated_instructions, guard});
         }
+        ++program.translated_instructions;
     }
 }
 
@@ -472,4 +484,31 @@ TEST_CASE("Ampere ATOMS.CAS and ATOMS.CAST.SPIN swap shared words through the Ma
     CHECK_FALSE(Shader::Ampere::LowerToMaxwell(std::array{
         Instruction{{0x0d06738d, 0x00000008, 0x0180040a, 0}},
         Instruction{{0x0000794d, 0, 0x03800000, 0}}}));
+}
+
+TEST_CASE("Maxwell guard is sampled once when an instruction writes its own predicate",
+          "[shader][maxwell][fmz]") {
+    for (const u32 guard : {7U, 2U}) {
+        FmzProgram program;
+        const u64 compare = 0x5b60000000000000ULL | 3 | (u64{2} << 3) | (u64{4} << 8) |
+                            (u64{guard} << 16) | (u64{5} << 20) | (u64{7} << 39) | (u64{1} << 49);
+        TranslateLowered(program, std::array{compare});
+        program.predicates[2] = true;
+        program.predicates[3] = false;
+        program.registers[4] = program.registers[5] = 9;
+        program.Execute();
+        INFO("guard " << guard);
+        CHECK_FALSE(program.predicates[2]);
+        CHECK(program.predicates[3]);
+    }
+    FmzProgram program;
+    const u64 skipped = 0x5b60000000000000ULL | 3 | (u64{2} << 3) | (u64{4} << 8) | (u64{2} << 16) |
+                        (u64{5} << 20) | (u64{7} << 39) | (u64{1} << 49);
+    TranslateLowered(program, std::array{skipped});
+    program.predicates[2] = false;
+    program.predicates[3] = false;
+    program.registers[4] = program.registers[5] = 9;
+    program.Execute();
+    CHECK_FALSE(program.predicates[2]);
+    CHECK_FALSE(program.predicates[3]);
 }
