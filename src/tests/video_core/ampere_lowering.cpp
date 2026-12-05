@@ -9,6 +9,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
+#include "shader_recompiler/frontend/ampere/lower_to_maxwell_upstream.h"
 #include "shader_recompiler/frontend/ampere/program_capture.h"
 #include "shader_recompiler/frontend/ir/program.h"
 #include "shader_recompiler/frontend/maxwell/translate/translate.h"
@@ -321,12 +322,19 @@ Instruction MultisampleFetch(u32 dest, u32 mask, u32 second = 255) {
     return {{0x02007f66 | (dest << 16), 0x30000407, 0x0c9e4000 | (mask << 8) | second, 0x101f4200}};
 }
 
-Instruction LodQuery(u32 dest, u32 mask, u32 second = 255, u32 ra = 2, u32 rb = 255) {
-    return {{0x00007b69 | (dest << 16) | (ra << 24), 0x20000000 | rb, (mask << 8) | second, 0}};
+Instruction LodQuery(u32 dest, u32 mask, u32 second = 255, u32 ra = 2, u32 rb = 255,
+                     u32 opcode = 0xb69, u32 dimension = 1, u32 uniform_handle = 0) {
+    return {{opcode | 0x7000 | (dest << 16) | (ra << 24),
+             (dimension << 29) | (opcode == 0x36a ? 0x08000000U : 0U) | (uniform_handle << 8) | rb,
+             (opcode == 0xf69 ? 0x08000000U : 0U) | (mask << 8) | second, 0}};
+}
+
+Instruction RegisterToUniform(u32 uniform) {
+    return {{0x000073c2 | (uniform << 16) | (2 << 24), 0, 0x000e0000, 0}};
 }
 
 Instruction SizeQuery(u32 opcode, u32 dest, u32 mask, u32 high = 255, u32 ra = 2) {
-    return {{opcode | 0x7000 | (dest << 16) | (ra << 24), opcode == 0x370 ? 0U : 0x1000U, (mask << 8) | high, 0}};
+    return {{opcode | 0x7000 | (dest << 16) | (ra << 24), opcode == 0x370 ? 0x08000000U : 0x1000U, (mask << 8) | high, 0}};
 }
 
 struct RegisterBanks {
@@ -365,6 +373,7 @@ struct SpanFixture {
     const char* origin;
     std::vector<Instruction> program;
     u32 first, count, boundary;
+    bool both_lowerings = false;
 };
 
 std::vector<SpanFixture> ImplicitSpanFixtures() {
@@ -431,6 +440,92 @@ TEST_CASE("Implicit register spans may not cross into the reserved registers",
     }
 }
 
+std::vector<SpanFixture> FallbackSpanFixtures() {
+    std::vector<SpanFixture> fixtures;
+    for (const auto [opener, boundary] : {std::pair{std::optional{RegisterToUniform(1)}, 216U},
+                                          std::pair{std::optional<Instruction>{}, 246U},
+                                          std::pair{std::optional{RegisterToUniform(28)}, 214U}}) {
+        const auto program = [&](const Instruction& insn) {
+            return opener ? std::vector{insn, *opener, EXIT} : std::vector{insn, EXIT};
+        };
+        const bool both = boundary != 214;
+        const auto add = [&](const char* origin, const Instruction& insn, u32 first, u32 count, bool parity) {
+            fixtures.push_back({origin, program(insn), first, count, boundary, both && parity && first < boundary});
+        };
+        for (u32 first = boundary - 4; first <= boundary; ++first)
+            add("R4 TMML first destination", LodQuery(first, 15), first, 4, true);
+        for (const u32 first : {boundary - 2, boundary - 1}) {
+            add("R4 TMML first destination", LodQuery(first, 3), first, 2, true);
+            add("R4 TMML second destination", LodQuery(20, 15, first), first, 2, true);
+            add("R4 TMML Ra+1", LodQuery(20, 1, 255, first), first, 2, true);
+            add("R4 TMML.B Ra+1", LodQuery(20, 1, 255, first, 3, 0x36a), first, 2, false);
+            add("R4 TMML.B 1D Ra", LodQuery(20, 1, 255, first, 3, 0x36a, 0), first, 1, false);
+            add("R4 TMML 3D Ra+1, Rb", LodQuery(20, 1, 255, first, 4, 0xb69, 2), first, 2, false);
+            add("R4 TMML cube Ra+1, Rb", LodQuery(20, 1, 255, first, 4, 0xb69, 3), first, 2, false);
+            add("R4 TXQ.B Ra+1", SizeQuery(0x370, 4, 3, 255, first), first, 2, true);
+            add("R4 TXQ split first destination", SizeQuery(0xb6f, first, 15, 8), first, 2, false);
+            add("R4 TXQ second destination", SizeQuery(0xb6f, 4, 15, first), first, 2, true);
+        }
+        for (const u32 first : {boundary - 3, boundary - 2, boundary - 1}) {
+            add("R4 TMML 3D Ra+2", LodQuery(20, 1, 255, first, 255, 0xb69, 2), first, 3, false);
+            add("R4 TMML cube Ra+2", LodQuery(20, 1, 255, first, 255, 0xb69, 3), first, 3, false);
+            add("R4 TMML.B 3D Ra+2", LodQuery(20, 1, 255, first, 3, 0x36a, 2), first, 3, false);
+        }
+        for (const u32 first : {boundary - 1, boundary}) {
+            add("R4 TMML 2D Ra, Rb", LodQuery(20, 1, 255, first, 4, 0xb69, 1), first, 1, true);
+            add("R4 TMML Rb", LodQuery(20, 1, 255, 2, first), first, 1, true);
+            add("R4 TMML.B handle Rb", LodQuery(20, 1, 255, 2, first, 0x36a), first, 1, false);
+            add("R4 TXQ Ra", SizeQuery(0xb6f, 4, 3, 255, first), first, 1, true);
+            add("R4 TXQ first destination", SizeQuery(0xb6f, first - 1, 3), first - 1, 2, true);
+            add("R4 TXQ single-channel destination", SizeQuery(0xb6f, first, 1), first, 1, true);
+        }
+    }
+    for (const auto [uniform_handle, boundary] : {std::pair{0U, 216U}, std::pair{28U, 214U}}) {
+        for (u32 first = boundary - 4; first <= boundary; ++first) {
+            fixtures.push_back({"R4 TMML.U first destination",
+                                {LodQuery(first, 15, 255, 2, 255, 0xf69, 1, uniform_handle), EXIT},
+                                first, 4, boundary});
+            fixtures.push_back({"R4 TMML.U Rb",
+                                {LodQuery(20, 1, 255, 2, first, 0xf69, 1, uniform_handle), EXIT},
+                                first, 1, boundary});
+        }
+        for (const u32 first : {boundary - 2, boundary - 1}) {
+            fixtures.push_back({"R4 TMML.U Ra+1",
+                                {LodQuery(20, 1, 255, first, 255, 0xf69, 1, uniform_handle), EXIT},
+                                first, 2, boundary});
+            fixtures.push_back({"R4 TMML.U second destination",
+                                {LodQuery(20, 15, first, 2, 255, 0xf69, 1, uniform_handle), EXIT},
+                                first, 2, boundary});
+        }
+    }
+    return fixtures;
+}
+
+TEST_CASE("The fallback lowering rejects every implicit span reaching its reserved registers",
+          "[video_core][ampere][xenoblade]") {
+    for (const auto& fixture : FallbackSpanFixtures()) {
+        const auto lowered = Shader::Ampere::LowerToMaxwellUpstream(fixture.program);
+        INFO(fixture.origin << ": R" << fixture.first << " +" << fixture.count << " against R"
+                            << fixture.boundary << ": " << lowered.error);
+        CHECK(static_cast<bool>(lowered) == (fixture.first + fixture.count <= fixture.boundary));
+    }
+    const Instruction fadd_imm{{0x02017821, 0x3f8000f6, 0, 0}};
+    CHECK(static_cast<bool>(Shader::Ampere::LowerToMaxwellUpstream(std::array{fadd_imm, EXIT})));
+}
+
+TEST_CASE("Both lowerings agree on implicit spans below the reserved registers",
+          "[video_core][ampere][xenoblade]") {
+    for (const auto& fixture : FallbackSpanFixtures()) {
+        if (!fixture.both_lowerings)
+            continue;
+        const auto native = LowerToMaxwell(fixture.program);
+        const auto fallback = Shader::Ampere::LowerToMaxwellUpstream(fixture.program);
+        INFO(fixture.origin << ": R" << fixture.first << " +" << fixture.count << " against R"
+                            << fixture.boundary << ": " << native.error << " / " << fallback.error);
+        CHECK(static_cast<bool>(native) == static_cast<bool>(fallback));
+    }
+}
+
 TEST_CASE("A texel fetch writes its channels to the guest registers and never to the mirror",
           "[video_core][ampere][xenoblade]") {
     const auto run = [](const Instruction& fetch) {
@@ -469,6 +564,8 @@ TEST_CASE("An array depth comparison reads its reference below the lowering scra
     };
     CHECK(LowerToMaxwell(std::array{sample(244), EXIT}));
     CHECK_FALSE(LowerToMaxwell(std::array{sample(246), EXIT}));
+    CHECK(Shader::Ampere::LowerToMaxwellUpstream(std::array{sample(244), EXIT}));
+    CHECK_FALSE(Shader::Ampere::LowerToMaxwellUpstream(std::array{sample(246), EXIT}));
 }
 
 TEST_CASE("Texture queries read and write the guest registers, never the mirror",

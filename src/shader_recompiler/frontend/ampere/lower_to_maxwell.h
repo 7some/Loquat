@@ -137,26 +137,16 @@ inline LoweredProgram LowerToMaxwell(std::span<const Instruction> code, bool geo
         // that would alias that state are shadowed (moved to an IR-only bank around the
         // instruction, see register_pressure.h) or rejected.
         const auto operands = RegisterOperands(insn);
-        const bool reads_bit_32 = opcode == 0xb60 ||
-            (operands && std::ranges::any_of(*operands, [](RegisterOperand operand) { return operand.bit == 32; }));
         bool requires_shadow = false;
         for (u32 bit : {16U, 24U, 32U, 64U}) {
-            // Bits 32-39 are a register outside the register forms too wherever RegisterOperands
-            // lists them, and for TEX (0xb60), which it does not list.
-            if (bit == 32 && insn.Bits(9, 3) != 1 && !reads_bit_32) continue;
+            if (bit == 32 && !NamesRegisterAtBit32(insn, operands)) continue;
             const u32 reg = insn.Bits(bit, 8);
             if (reg >= (uses_uniform_bank ? 216U : 246U) && reg < 255) requires_shadow = true;
             else if (reg < 255) highest_source = std::max(highest_source, reg);
         }
         requires_shadow |= opcode == 0xf60;
-        if (operands) {
-            const u32 reserved = uses_uniform_bank ? 216U : 246U;
-            for (const auto [bit, count] : *operands) {
-                const u32 reg = insn.Bits(bit, 8);
-                if (reg < reserved && reg + count > reserved)
-                    return fail(index, "native register span reaches reserved registers");
-            }
-        }
+        if (SpanCrossesReserved(insn, operands, uses_uniform_bank ? 216U : 246U))
+            return fail(index, "native register span reaches reserved registers");
         RegisterPressure pressure{insn, {}, {}};
         if (requires_shadow) {
             // Only with the uniform bank: R216 is quartet aligned, R246 is not. Borrowed quartets

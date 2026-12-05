@@ -349,11 +349,15 @@ inline std::optional<std::vector<RegisterOperand>> RegisterOperands(const Instru
             operand(64, channels - 2);
         break;
     }
-    case 0xb69: {
+    case 0xb69:
+    case 0xf69:
+    case 0x36a: {
         const u32 channels = static_cast<u32>(std::popcount(input.Bits(72, 4)));
         const bool split = input.Bits(64, 8) != 255;
+        const u32 coordinates = std::min(input.Bits(61, 3), 2U) + 1;
+        const u32 in_a = opcode == 0x36a || input.Bits(32, 8) == 255 ? coordinates : (coordinates + 1) / 2;
         operand(16, split ? std::min(channels, 2U) : channels);
-        operand(24, input.Bits(32, 8) == 255 ? 2 : 1);
+        operand(24, in_a);
         operand(32);
         if (split && channels > 2)
             operand(64, channels - 2);
@@ -372,6 +376,20 @@ inline std::optional<std::vector<RegisterOperand>> RegisterOperands(const Instru
         return std::nullopt;
     }
     return operands;
+}
+
+inline bool NamesRegisterAtBit32(const Instruction& input,
+                                 const std::optional<std::vector<RegisterOperand>>& operands) {
+    return input.Bits(9, 3) == 1 || input.Bits(0, 12) == 0xb60 ||
+           (operands && std::ranges::any_of(*operands, [](RegisterOperand operand) { return operand.bit == 32; }));
+}
+
+inline bool SpanCrossesReserved(const Instruction& input,
+                                const std::optional<std::vector<RegisterOperand>>& operands, u32 reserved) {
+    return operands && std::ranges::any_of(*operands, [&](RegisterOperand operand) {
+               const u32 reg = input.Bits(operand.bit, 8);
+               return reg < reserved && reg + operand.count > reserved;
+           });
 }
 
 // Guest registers at `reserved` and up alias the lowering's own state (uniform mirrors, scratch).

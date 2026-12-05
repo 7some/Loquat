@@ -74,9 +74,23 @@ that file.
   every span: TEX `0x361`/`0xb60` (even-aligned pairs, `limit` checks), TLD4.B `0x364`, SULD
   `0xb97`, `0x998`/`0x99c`; the non-texture opcodes outside it (`0x311`, `0x312`, `0x3a1`,
   `0xf8c`, `0x23a`, `0xfae`, `0x2a5`, `0xab9`) read aligned pairs, single registers or uniform
-  registers only. Open: a program this lowering rejects falls back to
-  `lower_to_maxwell_upstream.h`, which keeps its own TMML/TXQ cases and bit-32 list; the rule
-  does not cover that path.
+  registers only.
+  Review R4 decided the fallback `lower_to_maxwell_upstream.h` (taken when this lowering rejects a
+  non-geometry, non-tessellation program) follows the same rule. Before, it had its own bit-32
+  list (`0xb60`, `0xb66`) and no span check: with the uniform bank, TMML Rd R213 with four
+  channels, its second destination or Ra+1 at R215, TMML.B (`0x36a`) Ra+1/Ra+2, TMML.U (`0xf69`)
+  Rd/Ra+1/second destination, and TXQ's second destination R215 reached the mirrors; Rb R216 of
+  TMML/TMML.U and TMML.B's handle Rb R216 were read unchecked. Its own TMML bounds use R246
+  even with the bank. Both lowerings now call `NamesRegisterAtBit32` and `SpanCrossesReserved`
+  (`register_pressure.h`) on the same table, the fallback against its own reserved base (R216 minus
+  the UR28+ mirrors, else R246; R2UR UR28 moves it to R214). The TMML entry counts coordinates per
+  dimension as the fallback lowers them (1D 1, 2D 2, 3D and cube 3; split Ra/Rb when Rb is not RZ)
+  and covers `0xf69` (handle in a uniform register) and `0x36a` (all coordinates in Ra, handle in
+  Rb). The fallback only rejects (no shadowing), so a register at or above its base stays rejected
+  there while this lowering shadows it; below the base both agree (parity test). TMML keeps a
+  single-register bit-32 operand (`coordinates - in_a <= 1` for 1D-3D/cube, avoiding a zero-count
+  span), and TXQ's `min(channels, 2)` already counts 1 register for a single-channel query (pinned
+  at `boundary - 1`).
 - **Shared compare-and-swap** (Ampere `0x38d`, `ATOMS.CAS`, `ATOMS.CAST.SPIN`) for Fire Emblem's
   local-exposure grid builder, which was rejected every frame and left the grid NaN (black
   environment). New IR `SharedAtomicCompareExchange32` (SPIR-V `OpAtomicCompareExchange`, GLSL

@@ -21,6 +21,7 @@
 #include <string_view>
 #include <vector>
 #include "common/common_types.h"
+#include "shader_recompiler/frontend/ampere/register_pressure.h"
 
 namespace Shader::Ampere::Upstream {
 
@@ -117,11 +118,16 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
         }
         // Scratch values and emulated uniform state occupy reserved high GPRs.
         // Reject native accesses that could alias that state.
+        const Ampere::Instruction native{insn.words};
+        const auto operands = RegisterOperands(native);
+        const u32 reserved = uses_uniform_bank ? high_uniform_base : 246U;
         for (u32 bit : {16U, 24U, 32U, 64U}) {
-            if (bit == 32 && insn.Bits(9, 3) != 1 && opcode != 0xb60 && opcode != 0xb66) continue;
+            if (bit == 32 && !NamesRegisterAtBit32(native, operands)) continue;
             const u32 reg = insn.Bits(bit, 8);
-            if (reg >= (uses_uniform_bank ? high_uniform_base : 246U) && reg < 255) return fail(index, "native program uses lowering scratch registers");
+            if (reg >= reserved && reg < 255) return fail(index, "native program uses lowering scratch registers");
         }
+        if (SpanCrossesReserved(native, operands, reserved))
+            return fail(index, "native register span reaches reserved registers");
         // TLD/TLD4 .F16 (bit 79): the components come packed in pairs, (0, 1) in Rd and (2, 3) in
         // the second destination. Lowered as the F32 form into R248/R249 and R246/R247, then packed.
         if ((opcode == 0xb66 || opcode == 0xb63) && insn.Bits(79, 2) == 1) {
