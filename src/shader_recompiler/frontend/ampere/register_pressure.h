@@ -349,6 +349,25 @@ inline std::optional<std::vector<RegisterOperand>> RegisterOperands(const Instru
             operand(64, channels - 2);
         break;
     }
+    case 0xb69: {
+        const u32 channels = static_cast<u32>(std::popcount(input.Bits(72, 4)));
+        const bool split = input.Bits(64, 8) != 255;
+        operand(16, split ? std::min(channels, 2U) : channels);
+        operand(24, input.Bits(32, 8) == 255 ? 2 : 1);
+        operand(32);
+        if (split && channels > 2)
+            operand(64, channels - 2);
+        break;
+    }
+    case 0x370:
+    case 0xb6f: {
+        const u32 channels = static_cast<u32>(std::popcount(input.Bits(72, 4)));
+        operand(16, std::min(channels, 2U));
+        operand(24, opcode == 0x370 ? 2 : 1);
+        if (channels > 2)
+            operand(64, channels - 2);
+        break;
+    }
     default:
         return std::nullopt;
     }

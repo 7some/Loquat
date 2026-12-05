@@ -59,6 +59,24 @@ that file.
   R216 is shadowed like the other texture fetches instead of rejected. Deviation from main: main
   checks spans only when an instruction is shadowed; the real-dump fixtures (Shine Post's
   `0xf66`, Kirby's uniform-handle TEX, the Xenoblade surface accesses) still lower.
+  Review R3 found TMML (`0xb69`) outside the table, pre-existing on main since 1517ba02d3: Rd
+  R214 with four channels, or a second destination at R215, wrote into the UR0 mirror (R243
+  without the bank into the scratch at R246), and Ra+1, read when Rb is RZ, was unbounded too.
+  The systematic sweep over the texture opcodes outside the table found the same gap in TXQ.B
+  (`0x370`), whose lowering reads the handle Ra and Ra+1 as LOD. TMML (Rd span, second
+  destination, Ra or Ra/Ra+1, Rb) and TXQ/TXQ.B (Rd span, second destination, Ra or Ra/Ra+1) are
+  now in the table, so these fields are shadowed or rejected like the other fetches. The pre-check
+  that decides whether bits 32-39 name a register for non-register forms is derived from the
+  table (plus TEX `0xb60`, which the table does not list) instead of a second hand-kept list,
+  which had missed TMML's Rb. TEX keeps its entry because its array depth comparison path bounds
+  the reference register Rb only below R248, so without the pre-check Rb R246 would read the
+  lowering scratch. Checked and left out of the table because their own checks bound
+  every span: TEX `0x361`/`0xb60` (even-aligned pairs, `limit` checks), TLD4.B `0x364`, SULD
+  `0xb97`, `0x998`/`0x99c`; the non-texture opcodes outside it (`0x311`, `0x312`, `0x3a1`,
+  `0xf8c`, `0x23a`, `0xfae`, `0x2a5`, `0xab9`) read aligned pairs, single registers or uniform
+  registers only. Open: a program this lowering rejects falls back to
+  `lower_to_maxwell_upstream.h`, which keeps its own TMML/TXQ cases and bit-32 list; the rule
+  does not cover that path.
 - **Shared compare-and-swap** (Ampere `0x38d`, `ATOMS.CAS`, `ATOMS.CAST.SPIN`) for Fire Emblem's
   local-exposure grid builder, which was rejected every frame and left the grid NaN (black
   environment). New IR `SharedAtomicCompareExchange32` (SPIR-V `OpAtomicCompareExchange`, GLSL

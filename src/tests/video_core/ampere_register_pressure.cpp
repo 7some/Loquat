@@ -368,6 +368,33 @@ TEST_CASE("Ampere register shadowing covers the uniform handle texel fetch",
     CheckShadowed(With(With(fetch, 72, 1, 4), 64, 0), {{16, 1}, {24, 2}, {32, 1}});
 }
 
+TEST_CASE("Ampere register shadowing covers the texture LOD and size queries",
+          "[video_core][ampere][pressure]") {
+    constexpr Instruction lod{{0x02d87b69, 0x200000ff, 0x000003ff, 0}};
+    CheckShadowed(lod, {{16, 2}, {24, 2}, {32, 1}});
+    CheckShadowed(With(lod, 24, 220), {{16, 2}, {24, 2}, {32, 1}});
+    CheckShadowed(With(With(lod, 16, 7), 32, 218), {{16, 2}, {24, 1}, {32, 1}});
+    CheckSpan(lod, 16, 2);
+    CheckSpan(lod, 24, 2);
+    CheckSpan(With(lod, 32, 9), 24, 1);
+    CheckSpan(With(lod, 32, 9), 32, 1);
+    CheckSpan(With(lod, 72, 15, 4), 16, 4);
+    CheckSpan(With(With(lod, 64, 0), 72, 15, 4), 16, 2);
+    CheckSpan(With(With(lod, 64, 7), 72, 15, 4), 64, 2);
+    CheckShadowed(With(With(With(lod, 16, 7), 64, 216), 72, 15, 4), {{16, 2}, {24, 2}, {32, 1}, {64, 2}});
+    CheckShadowed(With(With(lod, 72, 1, 4), 64, 0), {{16, 1}, {24, 2}, {32, 1}});
+
+    constexpr Instruction size{{0x02d87370, 0, 0x000003ff, 0}};
+    CheckShadowed(size, {{16, 2}, {24, 2}});
+    CheckShadowed(With(size, 24, 220), {{16, 2}, {24, 2}});
+    CheckSpan(size, 16, 2);
+    CheckSpan(size, 24, 2);
+    CheckSpan(With(size, 0, 0xb6f, 12), 24, 1);
+    CheckSpan(With(With(size, 64, 8), 72, 15, 4), 16, 2);
+    CheckSpan(With(With(size, 64, 8), 72, 15, 4), 64, 2);
+    CheckShadowed(With(With(With(size, 16, 4), 64, 216), 72, 15, 4), {{16, 2}, {24, 2}, {64, 2}});
+}
+
 TEST_CASE("Ampere IMAD negates a constant buffer addend", "[video_core][ampere]") {
     // IMAD R1, R2, R3, -c[0x3][0x10].
     constexpr Instruction multiply{{0x02017624, 0x80c00400, 0x078e0003, 0}};

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <optional>
 #include <span>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
@@ -320,8 +321,17 @@ Instruction MultisampleFetch(u32 dest, u32 mask, u32 second = 255) {
     return {{0x02007f66 | (dest << 16), 0x30000407, 0x0c9e4000 | (mask << 8) | second, 0x101f4200}};
 }
 
+Instruction LodQuery(u32 dest, u32 mask, u32 second = 255, u32 ra = 2, u32 rb = 255) {
+    return {{0x00007b69 | (dest << 16) | (ra << 24), 0x20000000 | rb, (mask << 8) | second, 0}};
+}
+
+Instruction SizeQuery(u32 opcode, u32 dest, u32 mask, u32 high = 255, u32 ra = 2) {
+    return {{opcode | 0x7000 | (dest << 16) | (ra << 24), opcode == 0x370 ? 0U : 0x1000U, (mask << 8) | high, 0}};
+}
+
 struct RegisterBanks {
     std::array<std::array<u32, 256>, 3> banks{};
+    std::vector<std::array<u32, 2>> texture_inputs;
 
     RegisterBanks() {
         for (u32 reg = 0; reg < 256; ++reg) {
@@ -333,7 +343,9 @@ struct RegisterBanks {
     void Run(const std::vector<u64>& words) {
         for (const u64 word : words) {
             const u32 target = static_cast<u32>(word & 255), source = static_cast<u32>(word >> 20) & 255;
-            if ((word >> 56) == 0xdd) {
+            if ((word >> 56) == 0xdd || (word >> 56) == 0xdf) {
+                const u32 ra = static_cast<u32>(word >> 8) & 255;
+                texture_inputs.push_back({banks[0][ra], banks[0][(ra + 1) & 255]});
                 for (u32 channel = 0; channel < 4; ++channel)
                     banks[0][target + channel] = 0xa000 + channel;
             } else if ((word >> 48) == 0x5c98 && ((word >> 44) & 15) == 10) {
@@ -386,6 +398,24 @@ std::vector<SpanFixture> ImplicitSpanFixtures() {
         fixtures.push_back({"R2 #1 first destination", {MultisampleFetch(dest, 15, 3), EXIT}, dest, 2, 216});
     fixtures.push_back({"R2 #1 first destination", {MultisampleFetch(216, 3), EXIT}, 216, 2, 216});
     fixtures.push_back({"R2 #1 second destination", {MultisampleFetch(7, 15, 216), EXIT}, 216, 2, 216});
+    for (const std::optional<Instruction> opener : {std::optional{fetch}, std::optional<Instruction>{}}) {
+        const u32 boundary = opener ? 216 : 246;
+        const auto program = [&](const Instruction& insn) {
+            return opener ? std::vector{insn, *opener, EXIT} : std::vector{insn, EXIT};
+        };
+        for (const u32 first : {boundary - 4, boundary - 3, boundary - 2, boundary - 1, opener ? boundary : 7})
+            fixtures.push_back({"R3 TMML first destination", program(LodQuery(first, 15)), first, 4, boundary});
+        for (const u32 first : {boundary - 2, boundary - 1}) {
+            fixtures.push_back({"R3 TMML first destination", program(LodQuery(first, 3)), first, 2, boundary});
+            fixtures.push_back({"R3 TMML second destination", program(LodQuery(20, 15, first)), first, 2, boundary});
+            fixtures.push_back({"R3 TMML Ra+1", program(LodQuery(20, 1, 255, first)), first, 2, boundary});
+            fixtures.push_back({"R3 TXQ.B Ra+1", program(SizeQuery(0x370, 4, 3, 255, first)), first, 2, boundary});
+            fixtures.push_back({"R3 TXQ first destination", program(SizeQuery(0xb6f, first, 3)), first, 2, boundary});
+            fixtures.push_back({"R3 TXQ second destination", program(SizeQuery(0xb6f, 4, 15, first)), first, 2, boundary});
+        }
+        fixtures.push_back({"R3 TMML Rb", program(LodQuery(20, 1, 255, 2, boundary - 1)), boundary - 1, 1, boundary});
+        fixtures.push_back({"R3 TXQ Ra", program(SizeQuery(0xb6f, 4, 3, 255, boundary - 1)), boundary - 1, 1, boundary});
+    }
     return fixtures;
 }
 
@@ -430,6 +460,57 @@ TEST_CASE("A texel fetch writes its channels to the guest registers and never to
     CHECK_FALSE(LowerToMaxwell(std::array{MultisampleFetch(7, 15, 215), EXIT}));
     CHECK(LowerToMaxwell(std::array{MultisampleFetch(7, 15, 215), EXIT}).error ==
           LowerToMaxwell(std::array{MultisampleFetch(215, 3), EXIT}).error);
+}
+
+TEST_CASE("An array depth comparison reads its reference below the lowering scratch",
+          "[video_core][ampere]") {
+    const auto sample = [](u32 reference) {
+        return Instruction{{0x08057b60, 0xb0812400 | reference, 0x041e41ff, 0x10114400}};
+    };
+    CHECK(LowerToMaxwell(std::array{sample(244), EXIT}));
+    CHECK_FALSE(LowerToMaxwell(std::array{sample(246), EXIT}));
+}
+
+TEST_CASE("Texture queries read and write the guest registers, never the mirror",
+          "[video_core][ampere][xenoblade]") {
+    const Instruction opener = MultisampleFetch(7, 1);
+    const auto run = [&](const Instruction& query) {
+        const auto lowered = LowerToMaxwell(std::array{opener, query, EXIT});
+        INFO(lowered.error);
+        REQUIRE(static_cast<bool>(lowered));
+        RegisterBanks registers;
+        registers.Run(lowered.instructions);
+        for (u32 reg = 216; reg < 246; ++reg) {
+            INFO("R" << reg);
+            CHECK(registers.banks[0][reg] == 0x50000 + reg);
+        }
+        return registers;
+    };
+    struct Case {
+        u32 dest, second, ra, rb;
+    };
+    for (const auto [dest, second, ra, rb] :
+         {Case{40, 255, 20, 255}, Case{212, 255, 214, 255}, Case{216, 255, 216, 255},
+          Case{40, 216, 20, 216}, Case{40, 212, 220, 30}}) {
+        INFO("TMML Rd R" << dest << " Rd2 R" << second << " Ra R" << ra << " Rb R" << rb);
+        const auto registers = run(LodQuery(dest, 15, second, ra, rb));
+        const auto initial = RegisterBanks{};
+        CHECK(registers.texture_inputs.back() ==
+              std::array{initial.Guest(ra), initial.Guest(rb == 255 ? ra + 1 : rb)});
+        for (u32 channel = 0; channel < 4; ++channel)
+            CHECK(registers.Guest(second == 255 || channel < 2 ? dest + channel : second + channel - 2) ==
+                  0xa000 + channel);
+    }
+    for (const u32 ra : {20U, 214U, 216U}) {
+        INFO("TXQ.B Ra R" << ra);
+        const auto registers = run(SizeQuery(0x370, 40, 3, 255, ra));
+        const auto initial = RegisterBanks{};
+        CHECK(registers.texture_inputs.back() == std::array{initial.Guest(ra), initial.Guest(ra + 1)});
+    }
+    const auto error = LowerToMaxwell(std::array{MultisampleFetch(215, 3), EXIT}).error;
+    CHECK(LowerToMaxwell(std::array{opener, LodQuery(215, 3), EXIT}).error == error);
+    CHECK(LowerToMaxwell(std::array{opener, LodQuery(20, 15, 215), EXIT}).error == error);
+    CHECK(LowerToMaxwell(std::array{opener, SizeQuery(0x370, 4, 3, 255, 215), EXIT}).error == error);
 }
 
 TEST_CASE("Ampere Yoshi binary surface stores preserve integer bits",
