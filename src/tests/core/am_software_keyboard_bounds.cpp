@@ -163,3 +163,122 @@ TEST_CASE("SoftwareKeyboard bounds guest storage reads for config, initial strin
         swkbd.ExecuteInteractive();
     }
 }
+
+TEST_CASE("SoftwareKeyboard clamps inline reply text to UTF-16 and UTF-8 budgets",
+          "[am][swkbd_bounds][swkbd_reply_bounds]") {
+    using namespace Service::AM;
+    using namespace Service::AM::Frontend;
+
+    constexpr std::size_t ReplyBaseSize = sizeof(SwkbdState) + sizeof(SwkbdReplyType);
+    constexpr std::size_t ReplyUtf16Size = 0x3EC;
+    constexpr std::size_t ReplyUtf8Size = 0x7D4;
+    constexpr u32 MaxUtf16Chars = static_cast<u32>(ReplyUtf16Size / sizeof(char16_t));
+
+    SwkbdHarness h;
+    h.PushIn(MakeCommonArgs(static_cast<u32>(SwkbdAppletVersion::Version524301)));
+    SwkbdInitializeArg init_arg{};
+    init_arg.library_applet_mode_flag = 1;
+    std::vector<u8> init_bytes(sizeof(init_arg), 0);
+    std::memcpy(init_bytes.data(), &init_arg, sizeof(init_arg));
+    h.PushIn(std::move(init_bytes));
+
+    SoftwareKeyboard swkbd{h.system, h.applet, LibraryAppletMode::PartialForeground, h.frontend};
+    swkbd.Initialize();
+
+    const std::u16string over_utf16(MaxUtf16Chars + 128, u'A');
+    const std::u16string over_utf8(ReplyUtf8Size + 128, u'B');
+    const std::u16string in_budget = u"Orchid";
+
+    SECTION("UTF-16 replies clamp over-budget text and preserve in-budget text") {
+        swkbd.SubmitTextInline(SwkbdReplyType::ChangedString, over_utf16, 7);
+        auto reply = h.PopInteractiveOut();
+        REQUIRE(reply.size() == ReplyBaseSize + ReplyUtf16Size + sizeof(SwkbdChangedStringArg));
+        SwkbdChangedStringArg arg{};
+        std::memcpy(&arg, reply.data() + ReplyBaseSize + ReplyUtf16Size, sizeof(arg));
+        CHECK(arg.text_length == MaxUtf16Chars);
+        CHECK(arg.cursor_position == 7);
+
+        swkbd.SubmitTextInline(SwkbdReplyType::MovedCursor, over_utf16, 3);
+        reply = h.PopInteractiveOut();
+        REQUIRE(reply.size() == ReplyBaseSize + ReplyUtf16Size + sizeof(SwkbdMovedCursorArg));
+        SwkbdMovedCursorArg cursor_arg{};
+        std::memcpy(&cursor_arg, reply.data() + ReplyBaseSize + ReplyUtf16Size, sizeof(cursor_arg));
+        CHECK(cursor_arg.text_length == MaxUtf16Chars);
+
+        swkbd.SubmitTextInline(SwkbdReplyType::MovedTab, over_utf16, 4);
+        reply = h.PopInteractiveOut();
+        REQUIRE(reply.size() == ReplyBaseSize + ReplyUtf16Size + sizeof(SwkbdMovedTabArg));
+        SwkbdMovedTabArg tab_arg{};
+        std::memcpy(&tab_arg, reply.data() + ReplyBaseSize + ReplyUtf16Size, sizeof(tab_arg));
+        CHECK(tab_arg.text_length == MaxUtf16Chars);
+
+        swkbd.SubmitTextInline(SwkbdReplyType::DecidedEnter, over_utf16, 5);
+        reply = h.PopInteractiveOut();
+        REQUIRE(reply.size() == ReplyBaseSize + ReplyUtf16Size + sizeof(SwkbdDecidedEnterArg));
+        SwkbdDecidedEnterArg enter_arg{};
+        std::memcpy(&enter_arg, reply.data() + ReplyBaseSize + ReplyUtf16Size, sizeof(enter_arg));
+        CHECK(enter_arg.text_length == MaxUtf16Chars);
+
+        swkbd.SubmitTextInline(SwkbdReplyType::ChangedStringV2, over_utf16, 8);
+        reply = h.PopInteractiveOut();
+        REQUIRE(reply.size() == ReplyBaseSize + ReplyUtf16Size + sizeof(SwkbdChangedStringArg) + 1);
+        std::memcpy(&arg, reply.data() + ReplyBaseSize + ReplyUtf16Size, sizeof(arg));
+        CHECK(arg.text_length == MaxUtf16Chars);
+        CHECK(reply.back() == 0);
+
+        swkbd.SubmitTextInline(SwkbdReplyType::MovedCursorV2, over_utf16, 9);
+        reply = h.PopInteractiveOut();
+        REQUIRE(reply.size() == ReplyBaseSize + ReplyUtf16Size + sizeof(SwkbdMovedCursorArg) + 1);
+        std::memcpy(&cursor_arg, reply.data() + ReplyBaseSize + ReplyUtf16Size, sizeof(cursor_arg));
+        CHECK(cursor_arg.text_length == MaxUtf16Chars);
+        CHECK(reply.back() == 0);
+
+        swkbd.SubmitTextInline(SwkbdReplyType::ChangedString, in_budget, 6);
+        reply = h.PopInteractiveOut();
+        std::memcpy(&arg, reply.data() + ReplyBaseSize + ReplyUtf16Size, sizeof(arg));
+        CHECK(arg.text_length == in_budget.size());
+    }
+
+    SECTION("UTF-8 replies clamp over-budget text and preserve in-budget text") {
+        swkbd.SubmitTextInline(SwkbdReplyType::ChangedStringUtf8, over_utf8, 11);
+        auto reply = h.PopInteractiveOut();
+        REQUIRE(reply.size() == ReplyBaseSize + ReplyUtf8Size + sizeof(SwkbdChangedStringArg));
+        SwkbdChangedStringArg arg{};
+        std::memcpy(&arg, reply.data() + ReplyBaseSize + ReplyUtf8Size, sizeof(arg));
+        CHECK(arg.text_length == ReplyUtf8Size);
+        CHECK(arg.cursor_position == 11);
+
+        swkbd.SubmitTextInline(SwkbdReplyType::MovedCursorUtf8, over_utf8, 12);
+        reply = h.PopInteractiveOut();
+        REQUIRE(reply.size() == ReplyBaseSize + ReplyUtf8Size + sizeof(SwkbdMovedCursorArg));
+        SwkbdMovedCursorArg cursor_arg{};
+        std::memcpy(&cursor_arg, reply.data() + ReplyBaseSize + ReplyUtf8Size, sizeof(cursor_arg));
+        CHECK(cursor_arg.text_length == ReplyUtf8Size);
+
+        swkbd.SubmitTextInline(SwkbdReplyType::DecidedEnterUtf8, over_utf8, 13);
+        reply = h.PopInteractiveOut();
+        REQUIRE(reply.size() == ReplyBaseSize + ReplyUtf8Size + sizeof(SwkbdDecidedEnterArg));
+        SwkbdDecidedEnterArg enter_arg{};
+        std::memcpy(&enter_arg, reply.data() + ReplyBaseSize + ReplyUtf8Size, sizeof(enter_arg));
+        CHECK(enter_arg.text_length == ReplyUtf8Size);
+
+        swkbd.SubmitTextInline(SwkbdReplyType::ChangedStringUtf8V2, over_utf8, 14);
+        reply = h.PopInteractiveOut();
+        REQUIRE(reply.size() == ReplyBaseSize + ReplyUtf8Size + sizeof(SwkbdChangedStringArg) + 1);
+        std::memcpy(&arg, reply.data() + ReplyBaseSize + ReplyUtf8Size, sizeof(arg));
+        CHECK(arg.text_length == ReplyUtf8Size);
+        CHECK(reply.back() == 0);
+
+        swkbd.SubmitTextInline(SwkbdReplyType::MovedCursorUtf8V2, over_utf8, 15);
+        reply = h.PopInteractiveOut();
+        REQUIRE(reply.size() == ReplyBaseSize + ReplyUtf8Size + sizeof(SwkbdMovedCursorArg) + 1);
+        std::memcpy(&cursor_arg, reply.data() + ReplyBaseSize + ReplyUtf8Size, sizeof(cursor_arg));
+        CHECK(cursor_arg.text_length == ReplyUtf8Size);
+        CHECK(reply.back() == 0);
+
+        swkbd.SubmitTextInline(SwkbdReplyType::ChangedStringUtf8, in_budget, 6);
+        reply = h.PopInteractiveOut();
+        std::memcpy(&arg, reply.data() + ReplyBaseSize + ReplyUtf8Size, sizeof(arg));
+        CHECK(arg.text_length == in_budget.size());
+    }
+}
