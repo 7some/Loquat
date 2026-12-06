@@ -161,3 +161,23 @@ TEST_CASE("Descriptor limits above the register field are clamped",
     CHECK_FALSE(table.Read(memory, Table::MaxLimit).second);
     CHECK(table.Synchronize(0x1000, Table::MaxLimit - 1));
 }
+
+TEST_CASE("Descriptor indices must fit both the guest limit and allocated table",
+          "[descriptor_table][descriptor_contains_index]") {
+    VideoCommon::DescriptorTable<u64> table;
+    CHECK_FALSE(table.ContainsIndex(0));
+
+    REQUIRE(table.Synchronize(0x1000, 127));
+    CHECK(table.ContainsIndex(0));
+    CHECK(table.ContainsIndex(127));
+    CHECK_FALSE(table.ContainsIndex(128));
+
+    REQUIRE(table.Synchronize(0x1000, (std::numeric_limits<u32>::max)()));
+    CHECK(table.ContainsIndex(0));
+    CHECK(table.ContainsIndex(VideoCommon::DescriptorTable<u64>::MaxLimit));
+    CHECK_FALSE(table.ContainsIndex(static_cast<u32>(table.ids.size())));
+
+    table.ids.resize(4);
+    CHECK(table.ContainsIndex(3));
+    CHECK_FALSE(table.ContainsIndex(4));
+}
