@@ -280,6 +280,7 @@ add_library(video_core STATIC
     texture_cache/accelerated_swizzle.cpp
     texture_cache/accelerated_swizzle.h
     texture_cache/astc_decode_scratch.h
+    texture_cache/transcode_reaper.h
     texture_cache/decode_bc.cpp
     texture_cache/decode_bc.h
     texture_cache/descriptor_table.h

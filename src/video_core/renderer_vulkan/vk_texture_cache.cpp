@@ -37,6 +37,7 @@
 #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
 #include "video_core/surface.h"
 #include "video_core/texture_cache/astc_decode_scratch.h"
+#include "video_core/texture_cache/transcode_reaper.h"
 #include "video_core/texture_cache/formatter.h"
 #include "video_core/texture_cache/samples_helper.h"
 #include "video_core/texture_cache/util.h"
@@ -4697,25 +4698,8 @@ u64 TextureCacheRuntime::PendingTranscodeBytes() const {
 }
 
 void TextureCacheRuntime::RecycleTranscodes() {
-    // Finished decode images wait for the next texture of their shape, up to this much memory.
-    static constexpr u64 MaxFreeTranscodeBytes = u64{256} << 20;
-    if (pending_transcodes.empty() || !scheduler.IsFree(pending_transcodes.front().tick)) {
-        return;
-    }
-    u64 free_bytes{};
-    for (const PendingTranscode& transcode : free_transcodes) {
-        free_bytes += TranscodeDecodeBytes(transcode);
-    }
-    while (!pending_transcodes.empty() && scheduler.IsFree(pending_transcodes.front().tick)) {
-        PendingTranscode& done = pending_transcodes.front();
-        const u64 bytes = TranscodeDecodeBytes(done);
-        if (free_bytes + bytes <= MaxFreeTranscodeBytes) {
-            done.unused_frames = 0;
-            free_bytes += bytes;
-            free_transcodes.push_back(std::move(done));
-        }
-        pending_transcodes.pop_front();
-    }
+    VideoCommon::ReapFinishedTranscodes(scheduler, pending_transcodes, free_transcodes,
+                                        VideoCommon::MaxFreeAstcTranscodeBytes);
 }
 
 void TextureCacheRuntime::TranscodeAstcToBcn(
@@ -4733,9 +4717,7 @@ void TextureCacheRuntime::TranscodeAstcToBcn(
     // storage view must have the matching R8G8B8A8_UNORM format (the ASTC decoder writes it
     // without a format qualifier).
     constexpr VkFormat DecodeFormat = VK_FORMAT_R8G8B8A8_UNORM;
-    // A decode image of the same shape the GPU is done with: title 1's title screen decodes
-    // dozens of textures a frame, mostly of a few shapes. Making one took 263 us; from VMA's
-    // shared blocks 90 us, but freeing them there left ~1 GB of those blocks unused.
+    RecycleTranscodes();
     PendingTranscode pending{};
     const auto take_free = [&](u32 batch_layers) {
         const auto reusable = std::ranges::find_if(free_transcodes, [&](const PendingTranscode& t) {

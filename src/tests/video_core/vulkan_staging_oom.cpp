@@ -228,3 +228,42 @@ TEST_CASE("Staging OOM: the stream fallback checks the busy regions ahead of the
     REQUIRE(pool.Request(HELD, MemoryUsage::Upload).buffer != pool.StreamBuf());
     CHECK_THROWS_AS(pool.Request(5 * REGION, MemoryUsage::Upload), vk::Exception);
 }
+
+TEST_CASE("Staging pool drains idle DeviceLocal buffers on TickFrame without waiting 60 frames",
+          "[video_core][vulkan][staging_oom][device_local_drain]") {
+    SmallLavapipe lavapipe;
+    if (!lavapipe.pool) {
+        SKIP("lavapipe is not available");
+    }
+    StagingBufferPool& pool = *lavapipe.pool;
+    const VkDeviceSize empty = lavapipe.AllocatedBytes();
+
+    const StagingBufferRef small_dev = pool.Request(2_MiB, MemoryUsage::DeviceLocal);
+    const StagingBufferRef large_dev = pool.Request(16_MiB, MemoryUsage::DeviceLocal);
+    REQUIRE(small_dev.buffer != VK_NULL_HANDLE);
+    REQUIRE(large_dev.buffer != VK_NULL_HANDLE);
+    REQUIRE(lavapipe.AllocatedBytes() >= empty + 18_MiB);
+
+    pool.TickFrame();
+    CHECK(lavapipe.AllocatedBytes() >= empty + 18_MiB);
+
+    lavapipe.scheduler->Finish();
+    pool.TickFrame();
+    CHECK(lavapipe.AllocatedBytes() == empty);
+
+    StagingBufferRef deferred_dev = pool.Request(2_MiB, MemoryUsage::DeviceLocal, true);
+    lavapipe.scheduler->Finish();
+    pool.TickFrame();
+    CHECK(lavapipe.AllocatedBytes() > empty);
+    pool.FreeCompletedDeferred(deferred_dev);
+    pool.TickFrame();
+    CHECK(lavapipe.AllocatedBytes() == empty);
+
+    const StagingBufferRef upload_buf = pool.Request(16_MiB, MemoryUsage::Upload);
+    REQUIRE(upload_buf.buffer != pool.StreamBuf());
+    lavapipe.scheduler->Finish();
+    const VkDeviceSize with_upload = lavapipe.AllocatedBytes();
+    REQUIRE(with_upload > empty);
+    pool.TickFrame();
+    CHECK(lavapipe.AllocatedBytes() == with_upload);
+}

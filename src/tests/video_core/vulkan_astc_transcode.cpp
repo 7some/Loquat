@@ -710,3 +710,33 @@ TEST_CASE("CopyBufferToImage publishes uploaded mips to following transfer reads
     gpu.scheduler->Finish();
     CHECK(gpu.validation_errors == std::vector<std::string>{});
 }
+
+TEST_CASE("ASTC transcode reaper caps idle scratch at 64 MiB",
+          "[video_core][vulkan][astc_batches][transcode_reaper_vk]") {
+    LavapipeTextures gpu;
+    if (!gpu.runtime) {
+        SKIP("lavapipe is not available");
+    }
+    TextureCacheRuntime& runtime = *gpu.runtime;
+    runtime.pending_transcodes.push_back({.tick = 0,
+                                          .image = {},
+                                          .views = {},
+                                          .width = 2048,
+                                          .height = 2048,
+                                          .levels = 1,
+                                          .layers = 3,
+                                          .unused_frames = 5});
+    runtime.pending_transcodes.push_back({.tick = 0,
+                                          .image = {},
+                                          .views = {},
+                                          .width = 2048,
+                                          .height = 2048,
+                                          .levels = 1,
+                                          .layers = 2,
+                                          .unused_frames = 5});
+    runtime.RecycleTranscodes();
+    CHECK(runtime.pending_transcodes.empty());
+    REQUIRE(runtime.free_transcodes.size() == 1);
+    CHECK(runtime.free_transcodes.front().layers == 3);
+    CHECK(runtime.free_transcodes.front().unused_frames == 0);
+}

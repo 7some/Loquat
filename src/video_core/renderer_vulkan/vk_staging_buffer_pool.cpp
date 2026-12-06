@@ -170,11 +170,10 @@ void StagingBufferPool::ReleaseDeferred(StagingBufferRef& ref, u64 last_use_tick
 
 void StagingBufferPool::TickFrame() {
     ++frame;
-    // Every size class is checked each frame: buffers requests keep taking stay, idle ones go.
     size_t deletions_left = STAGING_DELETIONS_PER_FRAME;
     ReleaseCache(upload_cache, deletions_left);
     ReleaseCache(download_cache, deletions_left);
-    ReleaseCache(device_local_cache, deletions_left);
+    ReleaseIdleCache(device_local_cache);
 }
 
 // Sizes up to 1 MiB round up to a power of two. Larger ones round up to a quarter step of the
@@ -402,14 +401,18 @@ StagingBufferPool::StagingBuffersCache& StagingBufferPool::GetCache(MemoryUsage 
     }
 }
 
+void StagingBufferPool::ReleaseIdleCache(StagingBuffersCache& cache) {
+    for (StagingBuffers& staging : cache) {
+        std::erase_if(staging.entries, [this](const StagingBuffer& entry) {
+            return !entry.deferred && scheduler.IsFree(entry.tick);
+        });
+        staging.iterate_index = 0;
+    }
+}
+
 void StagingBufferPool::ReleaseIdleBuffers() {
     for (StagingBuffersCache* const cache : {&device_local_cache, &upload_cache, &download_cache}) {
-        for (StagingBuffers& staging : *cache) {
-            std::erase_if(staging.entries, [this](const StagingBuffer& entry) {
-                return !entry.deferred && scheduler.IsFree(entry.tick);
-            });
-            staging.iterate_index = 0;
-        }
+        ReleaseIdleCache(*cache);
     }
 }
 

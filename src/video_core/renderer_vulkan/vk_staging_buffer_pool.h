@@ -110,6 +110,7 @@ private:
     StagingBuffersCache& GetCache(MemoryUsage usage);
 
     void ReleaseCache(StagingBuffersCache& cache, size_t& deletions_left);
+    void ReleaseIdleCache(StagingBuffersCache& cache);
     void ReleaseIdleBuffers();
     size_t Region(size_t iter) const noexcept {
         return iter / region_size;
