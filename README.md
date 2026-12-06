@@ -633,6 +633,17 @@ source and author in its message.
   `553622b664`, `81c7b958a2`) and
   [JuliusBairaktaris/Lichii](https://github.com/JuliusBairaktaris/Lichii) (Julius Bairaktaris:
   `86ca531f85`, `043a83d7d2`).
+- Present lifetime and window filter fixes of the fork-scan item 24 (FSR RCAS border tap clamp and
+  shader rebuild dependencies, separable Lanczos-3 present filter, SMAA zero-edge output without
+  discard, hidden-window frame ticks with GPU backpressure, and bounded `vkAcquireNextImageKHR`
+  timeout, surface-extent recreation, device-loss reporting and present wait watchdog):
+  [HypeLP/Lichii9070XT-Tests](https://github.com/HypeLP/Lichii9070XT-Tests) (HypeLP: `aa62f52ce1`),
+  [JalenJaceX2/duckbuds](https://github.com/JalenJaceX2/duckbuds) (JalenJaceX2: `f9434ef76e`),
+  [atmanli/Lichii](https://github.com/atmanli/Lichii) (atmanli: `dc5f24f3e8`),
+  [joebenberry-afk/Eglantine](https://github.com/joebenberry-afk/Eglantine) (`5efbffbe5e`,
+  `45ed94b195`, twins `dba7a76da7`, `3f2ba99b9d` by logicdelos) and
+  [zortos293/Eglantine](https://github.com/zortos293/Eglantine) (Zortos, capy-ai[bot]:
+  `3b9dd83337`, twin `eb1a88c658` in OSTADJ2F/Lichii).
 
 ## License
 
