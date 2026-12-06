@@ -21,7 +21,15 @@ jobs:
         with:
           fetch-depth: 0
       - run: python3 tools/comments_test.py && python3 tools/comments.py check
-      - run: python3 tools/comments.py repetition
+      - name: Comment repetition check
+        run: |
+          if git rev-parse --verify origin/main >/dev/null 2>&1 && \
+             [ "$(git merge-base origin/main HEAD)" != "$(git rev-parse HEAD)" ]; then
+            base="origin/main"
+          else
+            base="HEAD~1"
+          fi
+          python3 tools/comments.py repetition --base "$base"
 
   lint:
     name: Structural lint
