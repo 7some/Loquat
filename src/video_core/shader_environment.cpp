@@ -1306,6 +1306,13 @@ void LoadPipelines(
         LOG_ERROR(Common_Filesystem, "Failed to delete pipeline cache file {}",
                   Common::FS::PathToUTF8String(filename));
     }
+} catch (...) {
+    LOG_ERROR(Common_Filesystem, "Damaged pipeline cache {}, deleting it",
+              Common::FS::PathToUTF8String(filename));
+    if (!Common::FS::RemoveFile(filename)) {
+        LOG_ERROR(Common_Filesystem, "Failed to delete pipeline cache file {}",
+                  Common::FS::PathToUTF8String(filename));
+    }
 }
 
 } // namespace VideoCommon

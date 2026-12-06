@@ -129,3 +129,16 @@ TEST_CASE("A pipeline cache record whose read range exceeds its code deletes the
     REQUIRE(result.compute == 0);
     REQUIRE(!fs::exists(t.path));
 }
+
+TEST_CASE("A pipeline cache load throwing a non-ios exception deletes the file",
+          "[video_core][pipeline_cache_file][damaged_cache_catch]") {
+    CacheFile t;
+    Write(t.path, ComputeRecord(16, 0x10, 0x18, {0x1111, 0x2222}));
+    REQUIRE_NOTHROW(VideoCommon::LoadPipelines(
+        std::stop_token{}, t.path, Version,
+        [](std::ifstream&, VideoCommon::FileEnvironment) {
+            throw std::runtime_error("damaged payload");
+        },
+        [](std::ifstream&, std::vector<VideoCommon::FileEnvironment>) {}));
+    CHECK_FALSE(fs::exists(t.path));
+}

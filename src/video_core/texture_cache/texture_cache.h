@@ -574,11 +574,25 @@ void TextureCache<P>::TickFrame() {
 
 template <class P>
 const typename P::ImageView& TextureCache<P>::GetImageView(ImageViewId id) const noexcept {
+    if (!slot_image_views.contains(id)) {
+        static std::atomic<u32> logged{};
+        if (logged.fetch_add(1, std::memory_order_relaxed) < 20) {
+            LOG_ERROR(HW_GPU, "Invalid image view id {:#x}, using the null view", id.index);
+        }
+        return slot_image_views[NULL_IMAGE_VIEW_ID];
+    }
     return slot_image_views[id];
 }
 
 template <class P>
 typename P::ImageView& TextureCache<P>::GetImageView(ImageViewId id) noexcept {
+    if (!slot_image_views.contains(id)) {
+        static std::atomic<u32> logged{};
+        if (logged.fetch_add(1, std::memory_order_relaxed) < 20) {
+            LOG_ERROR(HW_GPU, "Invalid image view id {:#x}, using the null view", id.index);
+        }
+        return slot_image_views[NULL_IMAGE_VIEW_ID];
+    }
     return slot_image_views[id];
 }
 
@@ -600,6 +614,9 @@ void TextureCache<P>::FillImageViews(std::span<ImageViewInOut> views, bool compu
         has_deleted_images = false;
         for (ImageViewInOut& view : views) {
             view.id = VisitImageView(view.index, compute);
+            if (!view.id) {
+                view.id = NULL_IMAGE_VIEW_ID;
+            }
             if (view.id == NULL_IMAGE_VIEW_ID) {
                 continue;
             }
@@ -671,6 +688,10 @@ void TextureCache<P>::ReplaceColorFeedbackViews(std::span<ImageViewInOut> views)
     }
     for (ImageViewInOut& view : views) {
         if (view.id == NULL_IMAGE_VIEW_ID || view.blacklist) {
+            continue;
+        }
+        if (!slot_image_views.contains(view.id)) {
+            view.id = NULL_IMAGE_VIEW_ID;
             continue;
         }
         const ImageViewBase& image_view = slot_image_views[view.id];

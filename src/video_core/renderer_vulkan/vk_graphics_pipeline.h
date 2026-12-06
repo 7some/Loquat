@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <memory>
+#include <span>
 #include <type_traits>
 #include <vector>
 
@@ -74,6 +75,15 @@ class RenderPassCache;
 class RescalingPushConstant;
 class RenderAreaPushConstant;
 class Scheduler;
+
+bool ResolveValidVertexAttributeFormat(
+    const Device& device, const FixedPipelineState::VertexAttribute& attribute,
+    std::span<const VkVertexInputBindingDescription> vertex_bindings,
+    VkFormat& out_format) noexcept;
+
+bool EffectiveAttachmentBlendEnable(size_t attachment_index,
+                                    const FixedPipelineState::BlendingAttachment& blend,
+                                    Tegra::RenderTargetFormat color_format) noexcept;
 
 class GraphicsPipeline {
     static constexpr size_t NUM_STAGES = Tegra::Engines::Maxwell3D::Regs::MaxShaderStage;

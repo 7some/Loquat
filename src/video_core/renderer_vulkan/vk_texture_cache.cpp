@@ -4151,6 +4151,9 @@ VkImageView ImageView::StorageView(Shader::TextureType texture_type,
 }
 
 bool ImageView::IsRescaled() const noexcept {
+    if (slot_images == nullptr || !image_id) {
+        return false;
+    }
     return (*slot_images)[image_id].IsRescaled();
 }
 

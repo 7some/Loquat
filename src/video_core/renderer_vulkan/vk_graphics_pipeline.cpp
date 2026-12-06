@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <iostream>
 #include <span>
@@ -765,6 +766,47 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
     return true;
 }
 
+bool ResolveValidVertexAttributeFormat(
+    const Device& device, const FixedPipelineState::VertexAttribute& attribute,
+    std::span<const VkVertexInputBindingDescription> vertex_bindings,
+    VkFormat& out_format) noexcept {
+    const VkFormat format =
+        attribute.Type() == Maxwell::VertexAttribute::Type::UnusedEnumDoNotUseBecauseItWillGoAway
+            ? VK_FORMAT_UNDEFINED
+            : MaxwellToVK::VertexFormat(device, attribute.Type(), attribute.Size());
+    const bool bound = std::ranges::any_of(vertex_bindings, [&](const auto& binding) {
+        return binding.binding == attribute.buffer;
+    });
+    if (format == VK_FORMAT_UNDEFINED || !bound) {
+        out_format = VK_FORMAT_UNDEFINED;
+        return false;
+    }
+    out_format = format;
+    return true;
+}
+
+bool EffectiveAttachmentBlendEnable(size_t attachment_index,
+                                    const FixedPipelineState::BlendingAttachment& blend,
+                                    Tegra::RenderTargetFormat color_format) noexcept {
+    if (blend.enable == 0) {
+        return false;
+    }
+    const auto is_src1 = [](Maxwell::Blend::Factor factor) {
+        const VkBlendFactor vk = MaxwellToVK::BlendFactor(factor);
+        return vk == VK_BLEND_FACTOR_SRC1_COLOR ||
+               vk == VK_BLEND_FACTOR_ONE_MINUS_SRC1_COLOR ||
+               vk == VK_BLEND_FACTOR_SRC1_ALPHA ||
+               vk == VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA;
+    };
+    const auto rt_format = VideoCore::Surface::TryPixelFormatFromRenderTargetFormat(color_format);
+    const bool integer = rt_format && VideoCore::Surface::IsPixelFormatInteger(*rt_format);
+    const bool src1_elsewhere =
+        attachment_index != 0 &&
+        (is_src1(blend.SourceRGBFactor()) || is_src1(blend.DestRGBFactor()) ||
+         is_src1(blend.SourceAlphaFactor()) || is_src1(blend.DestAlphaFactor()));
+    return !integer && !src1_elsewhere;
+}
+
 void GraphicsPipeline::MakePipeline(VkRenderPass render_pass) {
     // Task and mesh stages need VK_EXT_mesh_shader; the rasterizer skips their draws without it.
     if (IsMeshPipeline() && !device.IsExtMeshShaderSupported()) {
@@ -803,10 +845,21 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass) {
             if (!attribute.enabled || !stage_infos[0].loads.Generic(index)) {
                 continue;
             }
+            VkFormat format = VK_FORMAT_UNDEFINED;
+            if (!ResolveValidVertexAttributeFormat(device, attribute, vertex_bindings, format)) {
+                static std::atomic<u32> logged{};
+                if (logged.fetch_add(1, std::memory_order_relaxed) < 8) {
+                    LOG_WARNING(Render_Vulkan,
+                                "Vertex attribute {} left out (type {}, size {}, stream {})",
+                                index, static_cast<u32>(attribute.Type()),
+                                static_cast<u32>(attribute.Size()), attribute.buffer.Value());
+                }
+                continue;
+            }
             vertex_attributes.push_back({
                 .location = static_cast<u32>(index),
                 .binding = attribute.buffer,
-                .format = MaxwellToVK::VertexFormat(device, attribute.Type(), attribute.Size()),
+                .format = format,
                 .offset = attribute.offset,
             });
         }
@@ -1020,8 +1073,10 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass) {
             write_mask |= mask[i] ? mask_table[i] : 0;
         }
         write_mask &= ColorOutputMask(index);
+        const bool blend_enable = EffectiveAttachmentBlendEnable(
+            index, blend, static_cast<Tegra::RenderTargetFormat>(key.state.color_formats[index]));
         cb_attachments.push_back({
-            .blendEnable = blend.enable != 0,
+            .blendEnable = blend_enable,
             .srcColorBlendFactor = MaxwellToVK::BlendFactor(blend.SourceRGBFactor()),
             .dstColorBlendFactor = MaxwellToVK::BlendFactor(blend.DestRGBFactor()),
             .colorBlendOp = MaxwellToVK::BlendEquation(blend.EquationRGB()),

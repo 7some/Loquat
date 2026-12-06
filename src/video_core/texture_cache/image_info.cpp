@@ -220,9 +220,8 @@ ImageInfo::ImageInfo(const Maxwell3D::Regs::Zeta& zt, const Maxwell3D::Regs::Zet
         pitch = size.width * BytesPerBlock(format);
     } else if (zt.tile_mode.dim_control ==
                Maxwell3D::Regs::TileMode::DimensionControl::DefineDepthSize) {
-        ASSERT(zt_size.dim_control == Maxwell3D::Regs::ZetaSize::DimensionControl::ArraySizeIsOne);
-        type = ImageType::e3D;
-        size.depth = zt_size.depth;
+        type = ImageType::e2D;
+        resources.layers = (std::max)(zt_size.depth.Value(), 1U);
     } else {
         rescaleable = block.depth == 0;
         downscaleable = size.height > 512;
