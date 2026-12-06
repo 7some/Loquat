@@ -2366,6 +2366,7 @@ private:
                      GetServiceName(), m_syncpoint, m_sync_base);
         }
         u32 value;
+        bool signal_output = false;
         {
             std::scoped_lock lk{m_mutex};
             static const bool keep_pending = [] {
@@ -2379,6 +2380,7 @@ private:
                 value = static_cast<u32>(
                     system.Host1x().GetSyncpointManager().GetGuestSyncpointValue(m_syncpoint));
                 m_outputs.push_back({image, m_out_width, m_out_height, 0, true, true});
+                signal_output = true;
                 LOG_DEBUG(Service, "{} image {} released after the end of stream, handed back",
                           GetServiceName(), image);
             } else {
@@ -2388,6 +2390,9 @@ private:
                 }
                 value = m_sync_base + ++m_handed;
             }
+        }
+        if (signal_output) {
+            m_ready->SignalOutput(system.Kernel());
         }
         m_cv.notify_one();
         return {~m_syncpoint, 0, value, 0};
@@ -2453,6 +2458,7 @@ private:
             m_stream_ended = false;
             m_input_ended = false;
             m_ready->room.store(true, std::memory_order_relaxed);
+            m_ready->output_ready.store(!m_outputs.empty(), std::memory_order_relaxed);
             if (ctx.GetCommand() == 207) {
                 CompleteHandedFences();
             }
@@ -2493,6 +2499,7 @@ private:
                 output = m_outputs.front();
                 m_outputs.pop_front();
             }
+            m_ready->output_ready.store(!m_outputs.empty(), std::memory_order_relaxed);
         }
         if (!output) {
             IPC::ResponseBuilder rb{ctx, 2};
@@ -2558,6 +2565,7 @@ private:
                     m_ready->room.store(false, std::memory_order_relaxed);
                 }
                 system.Host1x().GetSyncpointManager().IncrementGuest(m_syncpoint);
+                m_ready->SignalOutput(system.Kernel());
                 ++m_frames_out;
                 if (m_frames_out == 1 || (m_frames_out % 600) == 0 || frame.end) {
                     LOG_INFO(Service, "{} frame {} ({}x{}, pts {} us{}) in image {}",

@@ -288,3 +288,66 @@ TEST_CASE("NX2 video decoder emits one separate EOS frame at last decoded pts",
     CHECK((u64{out5.payload[6]} | (u64{out5.payload[7]} << 32)) == pts2_us * 1000);
     CHECK(out5.payload[8] == 1U);
 }
+
+TEST_CASE("NX2 video decoder wakes the ready event when outputs wait with a full input queue",
+          "[nx2_video_ready]") {
+    VideoSessionHarness h;
+    auto objects = std::make_shared<Service::Nx2NativeObjects>();
+    Service::INx2VideoSession vdec{h.system, objects, "nx2:vdec"};
+
+    constexpr std::string_view codec = "video/avc";
+    REQUIRE(h.Invoke(
+                 vdec, 101, {64, 64, 30, 0},
+                 std::span<const u8>{reinterpret_cast<const u8*>(codec.data()), codec.size()})
+                .result == ResultSuccess.raw);
+    const auto ev = h.Invoke(vdec, 3, {});
+    REQUIRE(ev.result == ResultSuccess.raw);
+    REQUIRE(ev.copied_handle != 0);
+    auto ready_event =
+        h.process->GetHandleTable().GetObject<Kernel::KReadableEvent>(h.system.Kernel(),
+                                                                      ev.copied_handle);
+    REQUIRE(ready_event.IsNotNull());
+    REQUIRE(h.Invoke(vdec, 6, {}).result == ResultSuccess.raw);
+
+    for (u32 i = 0; i < 12; ++i) {
+        const u64 pts = u64{i + 1} * 16667;
+        REQUIRE(h.Invoke(
+                     vdec, 109, {static_cast<u32>(pts), static_cast<u32>(pts >> 32), 0},
+                     std::span<const u8>{H264KeyFrame.data(), 332})
+                    .result == ResultSuccess.raw);
+    }
+
+    std::this_thread::sleep_for(std::chrono::milliseconds{40});
+    ready_event->Clear(h.system.Kernel());
+    REQUIRE_FALSE(ready_event->IsSignaled(h.system.Kernel()));
+
+    const auto reg = h.Invoke(vdec, 311, {1});
+    REQUIRE(reg.result == ResultSuccess.raw);
+    const u32 syncpoint = ~reg.payload[0];
+    const u32 target = reg.payload[2];
+    REQUIRE(h.WaitForSyncpoint(syncpoint, target));
+
+    CHECK(ready_event->IsSignaled(h.system.Kernel()));
+    REQUIRE(h.Invoke(vdec, 213, {}).result == ResultSuccess.raw);
+
+    Service::KernelHelpers::ServiceContext ctx{h.system, "ready-test"};
+    auto* raw_event = ctx.CreateEvent("ready-test:Event");
+    SCOPE_EXIT {
+        ctx.CloseEvent(raw_event);
+    };
+    Service::Nx2VideoReadyState state;
+    state.event = raw_event;
+    state.room.store(false, std::memory_order_relaxed);
+    raw_event->Clear(h.system.Kernel());
+    state.Signal(h.system.Kernel());
+    CHECK_FALSE(raw_event->GetReadableEvent().IsSignaled(h.system.Kernel()));
+    state.SignalOutput(h.system.Kernel());
+    CHECK(raw_event->GetReadableEvent().IsSignaled(h.system.Kernel()));
+    raw_event->Clear(h.system.Kernel());
+    state.Signal(h.system.Kernel());
+    CHECK(raw_event->GetReadableEvent().IsSignaled(h.system.Kernel()));
+    state.output_ready.store(false, std::memory_order_relaxed);
+    raw_event->Clear(h.system.Kernel());
+    state.Signal(h.system.Kernel());
+    CHECK_FALSE(raw_event->GetReadableEvent().IsSignaled(h.system.Kernel()));
+}
