@@ -625,6 +625,14 @@ source and author in its message.
   `0dcaa6dbda` with twins `168debaf57` and `427b21fc6e`, `633bc904e3`, `692ca551ea`,
   `ea31b077f1`, `58fde5720b`, `71130c03d8`, `19a2cd430c`, `e4ee7f37a5`, `b7ac0e5b1b`,
   `b032d924d4`).
+- JIT and undefined-behaviour fixes of the fork-scan item 24 (unsigned negative `FPToFixed`
+  rounding and negative round-up overflow checks, x64 `A64EmitX64::Emit` exception reporting,
+  x64 `ExclusiveMonitor` `SpinLock` host-MXCSR pre-initialization, and console-sized NSO
+  argument blocks):
+  [danieljesus/Lichii](https://github.com/danieljesus/Lichii) (danieljesus: `6387fc331d`,
+  `553622b664`, `81c7b958a2`) and
+  [JuliusBairaktaris/Lichii](https://github.com/JuliusBairaktaris/Lichii) (Julius Bairaktaris:
+  `86ca531f85`, `043a83d7d2`).
 
 ## License
 
