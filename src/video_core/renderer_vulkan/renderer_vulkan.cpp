@@ -303,8 +303,11 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
     RenderAppletCaptureLayer(framebuffers);
 
     if (!render_window.IsShown()) {
+        NoteHiddenComposite();
+        FinishHiddenComposite(scheduler, [this] { rasterizer.TickFrame(); });
         return;
     }
+    NoteShownComposite();
 
     RenderScreenshot(framebuffers);
     Frame* frame = present_manager.GetRenderFrame();
@@ -349,6 +352,23 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
 
     gpu.RendererFrameEndNotify();
     rasterizer.TickFrame();
+}
+
+void RendererVulkan::NoteHiddenComposite() {
+    const auto log = hidden_composites.NoteHidden(HiddenCompositeTracker::Clock::now());
+    if (log.kind == HiddenCompositeTracker::LogKind::Started) {
+        LOG_WARNING(Render_Vulkan, "Composite: window not shown, frames are not presented");
+    } else if (log.kind == HiddenCompositeTracker::LogKind::StillHidden) {
+        LOG_WARNING(Render_Vulkan, "Composite: window still not shown, {} frames not presented",
+                    log.delta);
+    }
+}
+
+void RendererVulkan::NoteShownComposite() {
+    if (const auto skipped = hidden_composites.NoteShown()) {
+        LOG_INFO(Render_Vulkan, "Composite: window shown again after {} frames not presented",
+                 *skipped);
+    }
 }
 
 HdrPresent RendererVulkan::UpdateHdrPresent() {

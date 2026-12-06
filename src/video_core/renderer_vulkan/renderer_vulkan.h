@@ -18,6 +18,7 @@
 #include "video_core/renderer_vulkan/present/frame_gen.h"
 #endif
 #include "video_core/renderer_vulkan/vk_blit_screen.h"
+#include "video_core/renderer_vulkan/vk_hidden_composite.h"
 #include "video_core/renderer_vulkan/vk_present_manager.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -86,6 +87,8 @@ private:
                               VkDeviceSize buffer_size);
     void RenderScreenshot(std::span<const Tegra::FramebufferConfig> framebuffers);
     void RenderAppletCaptureLayer(std::span<const Tegra::FramebufferConfig> framebuffers);
+    void NoteHiddenComposite();
+    void NoteShownComposite();
 
     std::vector<Tegra::FramebufferConfig> applet_capture_layers;
     u64 native_capture_frames{}; ///< Switch 2 frames since the capture was last drawn
@@ -132,6 +135,7 @@ private:
     VkSurfaceFormatKHR output_format{};
     f32 output_reference_white{};
     f32 output_peak{};
+    HiddenCompositeTracker hidden_composites;
 };
 
 enum class ForceMaxClockOutcome {
