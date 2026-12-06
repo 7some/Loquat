@@ -91,6 +91,20 @@ that file.
   single-register bit-32 operand (`coordinates - in_a <= 1` for 1D-3D/cube, avoiding a zero-count
   span), and TXQ's `min(channels, 2)` already counts 1 register for a single-channel query (pinned
   at `boundary - 1`).
+  Follow-up (Item 224) closed three review notes on R4:
+  (1) `RegisterOperands` now uses a shared `TmmlCoordinateCount` (`{1, 2, 3, 3}` for 1D/2D/3D/cube,
+  `0` for dimensions `>= 4`) and returns `std::nullopt` for unsupported TMML dimensions `>= 4`
+  instead of clamping to 3 coordinates (which over-counted dimension 4/6 and under-counted 7 in
+  `RegisterOperands`/`PrepareRegisterPressure` and reported a span error before the mode check,
+  though both lowerings already rejected every dimension `>= 4`);
+  (2) TMML's inner register bounds in `lower_to_maxwell_upstream.h` and `lower_to_maxwell.h` no
+  longer hardcode `246` — guest register and span bounds come from the shared table against
+  `reserved` via `TmmlCoordinateCount`/`TmmlSourceACount`, leaving only explicit RZ (`255`) and
+  uniform-handle (`~0U` / `255`) rejections inside the opcode cases;
+  (3) the parity test covers every fixture including fallback-only forms (`TMML.B`, `TMML.U`,
+  `TMML` 1D/3D/cube, and `UR28+` boundary `214`), checking cross-lowering span-error parity,
+  two-stage primary-then-fallback dispatch, and equivalent fallback request forms (opener order,
+  alternate uniform openers, instruction shift, and UR28/UR29 retries).
 - **Shared compare-and-swap** (Ampere `0x38d`, `ATOMS.CAS`, `ATOMS.CAST.SPIN`) for Fire Emblem's
   local-exposure grid builder, which was rejected every frame and left the grid NaN (black
   environment). New IR `SharedAtomicCompareExchange32` (SPIR-V `OpAtomicCompareExchange`, GLSL

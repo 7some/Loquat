@@ -373,7 +373,7 @@ struct SpanFixture {
     const char* origin;
     std::vector<Instruction> program;
     u32 first, count, boundary;
-    bool both_lowerings = false;
+    bool primary_supports = false;
 };
 
 std::vector<SpanFixture> ImplicitSpanFixtures() {
@@ -448,9 +448,9 @@ std::vector<SpanFixture> FallbackSpanFixtures() {
         const auto program = [&](const Instruction& insn) {
             return opener ? std::vector{insn, *opener, EXIT} : std::vector{insn, EXIT};
         };
-        const bool both = boundary != 214;
-        const auto add = [&](const char* origin, const Instruction& insn, u32 first, u32 count, bool parity) {
-            fixtures.push_back({origin, program(insn), first, count, boundary, both && parity && first < boundary});
+        const auto add = [&](const char* origin, const Instruction& insn, u32 first, u32 count,
+                             bool primary_supports) {
+            fixtures.push_back({origin, program(insn), first, count, boundary, primary_supports});
         };
         for (u32 first = boundary - 4; first <= boundary; ++first)
             add("R4 TMML first destination", LodQuery(first, 15), first, 4, true);
@@ -463,15 +463,17 @@ std::vector<SpanFixture> FallbackSpanFixtures() {
             add("R4 TMML 3D Ra+1, Rb", LodQuery(20, 1, 255, first, 4, 0xb69, 2), first, 2, false);
             add("R4 TMML cube Ra+1, Rb", LodQuery(20, 1, 255, first, 4, 0xb69, 3), first, 2, false);
             add("R4 TXQ.B Ra+1", SizeQuery(0x370, 4, 3, 255, first), first, 2, true);
-            add("R4 TXQ split first destination", SizeQuery(0xb6f, first, 15, 8), first, 2, false);
+            add("R4 TXQ split first destination", SizeQuery(0xb6f, first, 15, 8), first, 2, true);
             add("R4 TXQ second destination", SizeQuery(0xb6f, 4, 15, first), first, 2, true);
         }
         for (const u32 first : {boundary - 3, boundary - 2, boundary - 1}) {
             add("R4 TMML 3D Ra+2", LodQuery(20, 1, 255, first, 255, 0xb69, 2), first, 3, false);
             add("R4 TMML cube Ra+2", LodQuery(20, 1, 255, first, 255, 0xb69, 3), first, 3, false);
             add("R4 TMML.B 3D Ra+2", LodQuery(20, 1, 255, first, 3, 0x36a, 2), first, 3, false);
+            add("R4 TMML.B cube Ra+2", LodQuery(20, 1, 255, first, 3, 0x36a, 3), first, 3, false);
         }
         for (const u32 first : {boundary - 1, boundary}) {
+            add("R4 TMML 1D Ra", LodQuery(20, 1, 255, first, 255, 0xb69, 0), first, 1, false);
             add("R4 TMML 2D Ra, Rb", LodQuery(20, 1, 255, first, 4, 0xb69, 1), first, 1, true);
             add("R4 TMML Rb", LodQuery(20, 1, 255, 2, first), first, 1, true);
             add("R4 TMML.B handle Rb", LodQuery(20, 1, 255, 2, first, 0x36a), first, 1, false);
@@ -493,9 +495,17 @@ std::vector<SpanFixture> FallbackSpanFixtures() {
             fixtures.push_back({"R4 TMML.U Ra+1",
                                 {LodQuery(20, 1, 255, first, 255, 0xf69, 1, uniform_handle), EXIT},
                                 first, 2, boundary});
+            fixtures.push_back({"R4 TMML.U 3D Ra+1, Rb",
+                                {LodQuery(20, 1, 255, first, 4, 0xf69, 2, uniform_handle), EXIT},
+                                first, 2, boundary});
             fixtures.push_back({"R4 TMML.U second destination",
                                 {LodQuery(20, 15, first, 2, 255, 0xf69, 1, uniform_handle), EXIT},
                                 first, 2, boundary});
+        }
+        for (const u32 first : {boundary - 3, boundary - 2, boundary - 1}) {
+            fixtures.push_back({"R4 TMML.U 3D Ra+2",
+                                {LodQuery(20, 1, 255, first, 255, 0xf69, 2, uniform_handle), EXIT},
+                                first, 3, boundary});
         }
     }
     return fixtures;
@@ -575,14 +585,86 @@ TEST_CASE("TMML dimensions 4 and above are rejected without a fabricated coordin
 
 TEST_CASE("Both lowerings agree on implicit spans below the reserved registers",
           "[video_core][ampere][xenoblade]") {
+    const Instruction uniform_move{{0x00007c02, 0, 0x08000f00, 0}};
+    const Instruction fadd_imm{{0x02017821, 0x3f8000f6, 0, 0}};
+    const auto with_uniform_handle = [](Instruction insn, u32 handle) {
+        insn.words[1] = (insn.words[1] & ~(0x3fU << 8)) | (handle << 8);
+        return insn;
+    };
+    const auto lower_with_fallback = [](std::span<const Instruction> program) {
+        auto lowered = LowerToMaxwell(program);
+        if (!lowered) {
+            if (auto upstream = Shader::Ampere::LowerToMaxwellUpstream(program))
+                lowered = std::move(upstream);
+        }
+        return lowered;
+    };
     for (const auto& fixture : FallbackSpanFixtures()) {
-        if (!fixture.both_lowerings)
-            continue;
-        const auto native = LowerToMaxwell(fixture.program);
         const auto fallback = Shader::Ampere::LowerToMaxwellUpstream(fixture.program);
         INFO(fixture.origin << ": R" << fixture.first << " +" << fixture.count << " against R"
-                            << fixture.boundary << ": " << native.error << " / " << fallback.error);
-        CHECK(static_cast<bool>(native) == static_cast<bool>(fallback));
+                            << fixture.boundary << ": " << fallback.error);
+        if (fixture.primary_supports && fixture.boundary != 214 && fixture.first < fixture.boundary) {
+            const auto native = LowerToMaxwell(fixture.program);
+            INFO("native: " << native.error);
+            CHECK(static_cast<bool>(native) == static_cast<bool>(fallback));
+            if (!fallback)
+                CHECK(native.error == fallback.error);
+        } else if (fixture.primary_supports && fixture.boundary == 216 && fixture.first == fixture.boundary) {
+            CHECK(static_cast<bool>(LowerToMaxwell(fixture.program)));
+            CHECK_FALSE(static_cast<bool>(fallback));
+            CHECK(fallback.error == "native program uses lowering scratch registers");
+        } else {
+            const auto dispatched = lower_with_fallback(fixture.program);
+            CHECK(static_cast<bool>(dispatched) == static_cast<bool>(fallback));
+            if (fixture.boundary != 214 && fixture.first < fixture.boundary) {
+                auto native_program = fixture.program;
+                if (fixture.boundary == 216 && native_program.size() == 2)
+                    native_program = {fixture.program.front(), RegisterToUniform(1), EXIT};
+                const auto native = LowerToMaxwell(native_program);
+                const bool crosses = fixture.first + fixture.count > fixture.boundary;
+                INFO("native: " << native.error);
+                CHECK_FALSE(static_cast<bool>(native));
+                CHECK((native.error == "native register span reaches reserved registers") == crosses);
+                CHECK((fallback.error == "native register span reaches reserved registers") == crosses);
+                if (crosses)
+                    CHECK(native.error == fallback.error);
+                else
+                    CHECK(static_cast<bool>(fallback));
+            } else if (fixture.boundary == 246 && fixture.first == fixture.boundary) {
+                const auto native = LowerToMaxwell(fixture.program);
+                CHECK_FALSE(static_cast<bool>(native));
+                CHECK(native.error == "native program uses lowering scratch registers");
+                CHECK(fallback.error == "native program uses lowering scratch registers");
+            }
+        }
+        if (fixture.program.size() == 3) {
+            const std::array reordered{fixture.program[1], fixture.program[0], fixture.program[2]};
+            const auto swapped = Shader::Ampere::LowerToMaxwellUpstream(reordered);
+            CHECK(static_cast<bool>(swapped) == static_cast<bool>(fallback));
+            const Instruction alt_opener =
+                fixture.boundary == 214 ? RegisterToUniform(29) : uniform_move;
+            const std::array alt_program{fixture.program[0], alt_opener, EXIT};
+            const auto alt = Shader::Ampere::LowerToMaxwellUpstream(alt_program);
+            CHECK(static_cast<bool>(alt) == static_cast<bool>(fallback));
+        } else if (fixture.boundary == 246) {
+            const std::array shifted{fadd_imm, fixture.program[0], EXIT};
+            const auto alt = Shader::Ampere::LowerToMaxwellUpstream(shifted);
+            CHECK(static_cast<bool>(alt) == static_cast<bool>(fallback));
+            CHECK(alt.error == fallback.error);
+        } else if (fixture.boundary == 216) {
+            const std::array opened{RegisterToUniform(1), fixture.program[0], EXIT};
+            const auto alt = Shader::Ampere::LowerToMaxwellUpstream(opened);
+            CHECK(static_cast<bool>(alt) == static_cast<bool>(fallback));
+            CHECK(alt.error == fallback.error);
+        } else {
+            const std::array split_opener{RegisterToUniform(28),
+                                          with_uniform_handle(fixture.program[0], 0), EXIT};
+            const auto via_opener = Shader::Ampere::LowerToMaxwellUpstream(split_opener);
+            CHECK(static_cast<bool>(via_opener) == static_cast<bool>(fallback));
+            const std::array odd_handle{with_uniform_handle(fixture.program[0], 29), EXIT};
+            const auto odd = Shader::Ampere::LowerToMaxwellUpstream(odd_handle);
+            CHECK(static_cast<bool>(odd) == static_cast<bool>(fallback));
+        }
     }
 }
 
