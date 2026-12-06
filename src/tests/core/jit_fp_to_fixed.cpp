@@ -202,6 +202,31 @@ TEST_CASE("FPToFixed scales by the fraction bits before it rounds a negative val
     }
 }
 
+TEST_CASE("FPToFixed does not take a negative value rounded up for an overflow",
+          "[jit][fp_to_fixed]") {
+    const FPCR fpcr;
+    for (const auto mode : {RoundingMode::TowardsZero, RoundingMode::TowardsPlusInfinity}) {
+        FPSR fpsr;
+        CHECK(Dynarmic::FP::FPToFixed<u64>(32, 0xC1DFFFFFFFE00000, 0, false, fpcr, mode, fpsr) ==
+              0x80000001);
+        CHECK(fpsr.Value() == IXC);
+        FPSR fpsr16;
+        CHECK(Dynarmic::FP::FPToFixed<u32>(16, 0xC6FFFF00, 0, false, fpcr, mode, fpsr16) ==
+              0x8001);
+        CHECK(fpsr16.Value() == IXC);
+    }
+    FPSR overflow_neg;
+    CHECK(Dynarmic::FP::FPToFixed<u64>(32, 0xC1E0000000200000, 0, false, fpcr,
+                                       RoundingMode::TowardsPlusInfinity,
+                                       overflow_neg) == 0x80000000);
+    CHECK(overflow_neg.Value() == IOC);
+    FPSR overflow_pos;
+    CHECK(Dynarmic::FP::FPToFixed<u64>(32, 0x41DFFFFFFFE00000, 0, false, fpcr,
+                                       RoundingMode::TowardsPlusInfinity,
+                                       overflow_pos) == 0x7FFFFFFF);
+    CHECK(overflow_pos.Value() == IOC);
+}
+
 TEST_CASE("The JIT converts a negative value that rounds to zero to unsigned with Inexact",
           "[jit][fp_to_fixed]") {
     const auto reference = RunConversion(FcvtU(3, 0), 0x83FF, 0x04C00000);
