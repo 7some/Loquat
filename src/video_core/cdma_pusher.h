@@ -118,6 +118,8 @@ public:
 protected:
     explicit CDmaPusher(Host1x::Host1x& host1x, s32 id);
 
+    void StopThread();
+
     virtual void ProcessMethod(u32 method, u32 arg) = 0;
 
 private:
