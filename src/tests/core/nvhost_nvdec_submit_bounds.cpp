@@ -1,0 +1,145 @@
+// SPDX-FileCopyrightText: Copyright 2026 Orchid Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include <array>
+#include <cstring>
+#include <optional>
+#include <span>
+#include <stdexcept>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "common/scope_exit.h"
+#include "core/core.h"
+#include "core/core_timing.h"
+#include "core/hle/kernel/k_process.h"
+#include "core/hle/kernel/k_thread.h"
+#include "core/hle/kernel/kernel.h"
+#include "core/hle/service/nvdrv/core/container.h"
+#include "core/hle/service/nvdrv/core/syncpoint_manager.h"
+#include "core/hle/service/nvdrv/devices/nvhost_nvdec.h"
+#include "core/hle/service/nvdrv/nvdrv.h"
+#include "tests/core/system_test_context.h"
+#include "video_core/host1x/host1x.h"
+
+namespace {
+
+struct SubmitHeader {
+    u32 cmd_buffer_count{};
+    u32 relocation_count{};
+    u32 syncpoint_count{};
+    u32 fence_count{};
+};
+static_assert(sizeof(SubmitHeader) == 0x10);
+
+struct SubmitSyncptIncr {
+    u32 id{};
+    u32 increments{};
+    u32 unk0{};
+    u32 unk1{};
+    u32 unk2{};
+};
+static_assert(sizeof(SubmitSyncptIncr) == 0x14);
+
+struct NvdecSubmitHarness {
+    ScopedSystemTestContext environment;
+    Core::System system;
+    std::optional<Kernel::KThread> bootstrap;
+    std::optional<Service::Nvidia::Module> module;
+    std::optional<Kernel::KProcess> process;
+    std::optional<Kernel::KThread> client;
+    Service::Nvidia::NvCore::SessionId session{};
+    Service::Nvidia::DeviceFD fd{};
+
+    NvdecSubmitHarness() {
+        system.Initialize();
+        system.InitializeHost1x();
+        auto& kernel = system.Kernel();
+        bootstrap.emplace(kernel);
+        REQUIRE(Kernel::KThread::InitializeDummyThread(system, &*bootstrap, nullptr).IsSuccess());
+        kernel.SetCurrentEmuThread(&*bootstrap);
+        kernel.Initialize();
+
+        module.emplace(system);
+        process.emplace(kernel);
+        Kernel::KAutoObject::Create(&*process);
+        client.emplace(kernel);
+        Kernel::KAutoObject::Create(&*client);
+        REQUIRE(Kernel::KThread::InitializeDummyThread(system, &*client, &*process).IsSuccess());
+        kernel.SetCurrentEmuThread(&*client);
+
+        session = module->GetContainer().OpenSession(&*process);
+        fd = module->Open("/dev/nvhost-nvdec", session);
+    }
+
+    ~NvdecSubmitHarness() {
+        module->Close(fd);
+        module.reset();
+        auto& kernel = system.Kernel();
+        process->UnregisterThread(kernel, &*client);
+        process->Close(kernel);
+        kernel.SetCurrentEmuThread(&*bootstrap);
+        kernel.UnregisterKernelObject(&*client);
+        client.reset();
+        kernel.UnregisterKernelObject(&*process);
+        process.reset();
+        system.CoreTiming().ClearPendingEvents();
+        kernel.Shutdown();
+        kernel.SetCurrentEmuThread(nullptr);
+        kernel.UnregisterKernelObject(&*bootstrap);
+        bootstrap.reset();
+    }
+
+    Service::Nvidia::NvResult Submit(Service::Nvidia::DeviceFD target_fd,
+                                     const SubmitHeader& header,
+                                     std::span<const u8> variable,
+                                     std::vector<u8>& output) {
+        auto device = module->GetDevice<Service::Nvidia::Devices::nvhost_nvdec>(fd);
+        REQUIRE(device != nullptr);
+        std::vector<u8> input(sizeof(SubmitHeader) + variable.size());
+        std::memcpy(input.data(), &header, sizeof(header));
+        if (!variable.empty()) {
+            std::memcpy(input.data() + sizeof(header), variable.data(), variable.size());
+        }
+        output.resize(input.size());
+        Service::Nvidia::Ioctl command{};
+        command.group.Assign(0);
+        command.cmd.Assign(0x01);
+        return device->Ioctl1(target_fd, command, input, output);
+    }
+};
+
+}
+
+TEST_CASE("nvdec submit refuses fd past Host1x devices without advancing syncpoints",
+          "[nvdec_submit][nvdec_fd_bounds]") {
+    NvdecSubmitHarness h;
+    auto& core = h.module->GetContainer();
+    auto& syncpoints = core.GetSyncpointManager();
+    const u32 syncpoint = syncpoints.AllocateSyncpoint(false);
+    const u32 before = syncpoints.GetSyncpointFence(syncpoint).value;
+
+    auto device = h.module->GetDevice<Service::Nvidia::Devices::nvhost_nvdec>(h.fd);
+    constexpr Service::Nvidia::DeviceFD oob_fd = 1024;
+    device->OnOpen(h.session, oob_fd);
+    SCOPE_EXIT {
+        device->OnClose(oob_fd);
+    };
+
+    SubmitHeader header{};
+    header.syncpoint_count = 1;
+    header.fence_count = 1;
+    std::vector<u8> payload(sizeof(SubmitSyncptIncr) + sizeof(u32), 0);
+    SubmitSyncptIncr incr{};
+    incr.id = syncpoint;
+    incr.increments = 2;
+    std::memcpy(payload.data(), &incr, sizeof(incr));
+
+    std::vector<u8> out;
+    CHECK(h.Submit(oob_fd, header, payload, out) == Service::Nvidia::NvResult::BadParameter);
+    CHECK(syncpoints.GetSyncpointFence(syncpoint).value == before);
+
+    CHECK(h.Submit(-1, header, payload, out) == Service::Nvidia::NvResult::BadParameter);
+    CHECK(syncpoints.GetSyncpointFence(syncpoint).value == before);
+}
