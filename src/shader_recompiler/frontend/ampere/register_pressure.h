@@ -31,6 +31,15 @@ struct RegisterOperand {
     u32 bit, count;
 };
 
+constexpr u32 TmmlCoordinateCount(u32 dimension) {
+    constexpr std::array<u32, 4> counts{1, 2, 3, 3};
+    return dimension < counts.size() ? counts[dimension] : 0;
+}
+
+constexpr u32 TmmlSourceACount(u32 opcode, u32 coordinates, u32 source_b) {
+    return opcode == 0x36a || source_b == 255 ? coordinates : (coordinates + 1) / 2;
+}
+
 inline std::optional<std::vector<RegisterOperand>> RegisterOperands(const Instruction& input) {
     std::vector<RegisterOperand> operands;
     const auto operand = [&](u32 bit, u32 count = 1) { operands.push_back({bit, count}); };
@@ -352,10 +361,12 @@ inline std::optional<std::vector<RegisterOperand>> RegisterOperands(const Instru
     case 0xb69:
     case 0xf69:
     case 0x36a: {
+        const u32 coordinates = TmmlCoordinateCount(input.Bits(61, 3));
+        if (coordinates == 0)
+            return std::nullopt;
         const u32 channels = static_cast<u32>(std::popcount(input.Bits(72, 4)));
         const bool split = input.Bits(64, 8) != 255;
-        const u32 coordinates = std::min(input.Bits(61, 3), 2U) + 1;
-        const u32 in_a = opcode == 0x36a || input.Bits(32, 8) == 255 ? coordinates : (coordinates + 1) / 2;
+        const u32 in_a = TmmlSourceACount(opcode, coordinates, input.Bits(32, 8));
         operand(16, split ? std::min(channels, 2U) : channels);
         operand(24, in_a);
         operand(32);

@@ -393,6 +393,16 @@ TEST_CASE("Ampere register shadowing covers the texture LOD and size queries",
     CheckSpan(With(With(size, 64, 8), 72, 15, 4), 16, 2);
     CheckSpan(With(With(size, 64, 8), 72, 15, 4), 64, 2);
     CheckShadowed(With(With(With(size, 16, 4), 64, 216), 72, 15, 4), {{16, 2}, {24, 2}, {64, 2}});
+
+    for (const u32 opcode : {0xb69U, 0xf69U, 0x36aU}) {
+        const auto base = With(With(With(lod, 0, opcode, 12), 16, 20), 24, 220);
+        for (const u32 dimension : {4U, 5U, 6U, 7U}) {
+            const auto unsupported = With(base, 61, dimension, 3);
+            CAPTURE(opcode, dimension);
+            CHECK_FALSE(Shader::Ampere::RegisterOperands(unsupported).has_value());
+            CHECK_FALSE(PrepareRegisterPressure(unsupported, 216, 180).valid);
+        }
+    }
 }
 
 TEST_CASE("Ampere IMAD negates a constant buffer addend", "[video_core][ampere]") {

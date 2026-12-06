@@ -513,6 +513,42 @@ TEST_CASE("The fallback lowering rejects every implicit span reaching its reserv
     CHECK(static_cast<bool>(Shader::Ampere::LowerToMaxwellUpstream(std::array{fadd_imm, EXIT})));
 }
 
+TEST_CASE("TMML dimensions 4 and above are rejected without a fabricated coordinate span",
+          "[video_core][ampere][xenoblade]") {
+    for (const u32 opcode : {0xb69U, 0xf69U, 0x36aU}) {
+        for (const u32 dimension : {4U, 5U, 6U, 7U}) {
+            const u32 valid_rb = opcode == 0x36a ? 3U : 255U;
+            const auto low = LodQuery(20, 1, 255, 2, valid_rb, opcode, dimension);
+            const auto near_scratch = LodQuery(20, 1, 255, 244, valid_rb, opcode, dimension);
+            const auto near_bank = LodQuery(20, 1, 255, 214, valid_rb, opcode, dimension);
+            const auto high_rb = LodQuery(20, 1, 255, 2, 246, opcode, dimension);
+            const auto bank_rb = LodQuery(20, 1, 255, 2, 216, opcode, dimension);
+            INFO("opcode " << std::hex << opcode << std::dec << " dim " << dimension);
+            CHECK_FALSE(static_cast<bool>(LowerToMaxwell(std::array{low, EXIT})));
+            CHECK_FALSE(static_cast<bool>(LowerToMaxwell(std::array{near_scratch, EXIT})));
+            CHECK_FALSE(static_cast<bool>(LowerToMaxwell(std::array{near_bank, RegisterToUniform(1), EXIT})));
+            CHECK_FALSE(static_cast<bool>(LowerToMaxwell(std::array{high_rb, EXIT})));
+            CHECK_FALSE(static_cast<bool>(LowerToMaxwell(std::array{bank_rb, RegisterToUniform(1), EXIT})));
+            const auto fallback_low = Shader::Ampere::LowerToMaxwellUpstream(std::array{low, EXIT});
+            const auto fallback_near = Shader::Ampere::LowerToMaxwellUpstream(std::array{near_scratch, EXIT});
+            const auto fallback_bank =
+                Shader::Ampere::LowerToMaxwellUpstream(std::array{near_bank, RegisterToUniform(1), EXIT});
+            const auto fallback_high_rb = Shader::Ampere::LowerToMaxwellUpstream(std::array{high_rb, EXIT});
+            const auto fallback_bank_rb =
+                Shader::Ampere::LowerToMaxwellUpstream(std::array{bank_rb, RegisterToUniform(1), EXIT});
+            CHECK_FALSE(static_cast<bool>(fallback_low));
+            CHECK_FALSE(static_cast<bool>(fallback_near));
+            CHECK_FALSE(static_cast<bool>(fallback_bank));
+            CHECK_FALSE(static_cast<bool>(fallback_high_rb));
+            CHECK_FALSE(static_cast<bool>(fallback_bank_rb));
+            CHECK(fallback_low.error == "native texture LOD query mode");
+            if (opcode != 0xf69)
+                CHECK(fallback_near.error == "native texture LOD query mode");
+            CHECK(fallback_bank.error == "native texture LOD query mode");
+        }
+    }
+}
+
 TEST_CASE("Both lowerings agree on implicit spans below the reserved registers",
           "[video_core][ampere][xenoblade]") {
     for (const auto& fixture : FallbackSpanFixtures()) {
