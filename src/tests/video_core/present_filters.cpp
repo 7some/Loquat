@@ -17,10 +17,13 @@
 #include "common/math_util.h"
 #include "common/settings.h"
 #include "video_core/fsr.h"
+#include "video_core/host_shaders/present_lanczos_frag_spv.h"
 #include "video_core/host_shaders/vulkan_fidelityfx_fsr_rcas_fp16_frag_spv.h"
 #include "video_core/host_shaders/vulkan_fidelityfx_fsr_rcas_fp32_frag_spv.h"
 #include "video_core/host_shaders/vulkan_fidelityfx_fsr_vert_spv.h"
+#include "video_core/host_shaders/vulkan_present_vert_spv.h"
 #include "video_core/renderer_vulkan/present/fsr.h"
+#include "video_core/renderer_vulkan/present/present_push_constants.h"
 #include "video_core/renderer_vulkan/present/util.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
@@ -185,6 +188,100 @@ void RunRcasPass(const Device& device, MemoryAllocator& allocator, Scheduler& sc
     out_pixels = ReadRgba32f(allocator, scheduler, *output_image, extent);
 }
 
+void RunLanczosPass(const Device& device, MemoryAllocator& allocator, Scheduler& scheduler,
+                    VkExtent2D input_extent, VkExtent2D output_extent,
+                    const std::vector<std::array<f32, 4>>& input_pixels,
+                    std::vector<std::array<f32, 4>>& out_pixels) {
+    vk::Image input_image = CreateRgba32fImage(allocator, input_extent);
+    vk::Image output_image = CreateTransferSrcRgba32fImage(allocator, output_extent);
+    vk::ImageView input_view =
+        CreateWrappedImageView(device, input_image, VK_FORMAT_R32G32B32A32_SFLOAT);
+    vk::ImageView output_view =
+        CreateWrappedImageView(device, output_image, VK_FORMAT_R32G32B32A32_SFLOAT);
+
+    const std::span<const u8> input_bytes(reinterpret_cast<const u8*>(input_pixels.data()),
+                                          input_pixels.size() * sizeof(std::array<f32, 4>));
+    UploadImage(device, allocator, scheduler, input_image, input_extent,
+                VK_FORMAT_R32G32B32A32_SFLOAT, input_bytes);
+
+    vk::RenderPass renderpass =
+        CreateWrappedRenderPass(device, VK_FORMAT_R32G32B32A32_SFLOAT, VK_IMAGE_LAYOUT_UNDEFINED);
+    vk::Framebuffer framebuffer =
+        CreateWrappedFramebuffer(device, renderpass, output_view, output_extent);
+    vk::Sampler sampler = CreateBilinearSampler(device);
+    vk::ShaderModule vert = BuildShader(device, VULKAN_PRESENT_VERT_SPV);
+    vk::ShaderModule frag = BuildShader(device, PRESENT_LANCZOS_FRAG_SPV);
+    vk::DescriptorPool pool = CreateWrappedDescriptorPool(device, 1, 1);
+    vk::DescriptorSetLayout set_layout =
+        CreateWrappedDescriptorSetLayout(device, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER});
+    std::array<VkDescriptorSetLayout, 1> layouts{*set_layout};
+    vk::DescriptorSets sets = CreateWrappedDescriptorSets(pool, layouts);
+
+    std::vector<VkDescriptorImageInfo> infos;
+    infos.reserve(1);
+    std::vector<VkWriteDescriptorSet> writes{
+        CreateWriteDescriptorSet(infos, *sampler, *input_view, sets[0], 0),
+    };
+    device.GetLogical().UpdateDescriptorSets(writes, {});
+
+    const f32 w = static_cast<f32>(output_extent.width);
+    const f32 h = static_cast<f32>(output_extent.height);
+    const PresentPushConstants push{
+        .modelview_matrix = MakeOrthographicMatrix(w, h),
+        .vertices =
+            {
+                ScreenRectVertex(0.0f, 0.0f, 0.0f, 0.0f),
+                ScreenRectVertex(w, 0.0f, 1.0f, 0.0f),
+                ScreenRectVertex(0.0f, h, 0.0f, 1.0f),
+                ScreenRectVertex(w, h, 1.0f, 1.0f),
+            },
+    };
+    const VkPushConstantRange range{
+        .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
+        .offset = 0,
+        .size = sizeof(PresentPushConstants),
+    };
+    vk::PipelineLayout pipeline_layout =
+        device.GetLogical().CreatePipelineLayout(VkPipelineLayoutCreateInfo{
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .setLayoutCount = 1,
+            .pSetLayouts = set_layout.address(),
+            .pushConstantRangeCount = 1,
+            .pPushConstantRanges = &range,
+        });
+    vk::Pipeline pipeline =
+        CreateWrappedPipeline(device, renderpass, pipeline_layout, std::tie(vert, frag));
+
+    scheduler.RequestOutsideRenderPassOperationContext();
+    scheduler.Record([&](vk::CommandBuffer cmdbuf) {
+        TransitionImageLayout(cmdbuf, *input_image, VK_IMAGE_LAYOUT_GENERAL);
+        BeginRenderPass(cmdbuf, *renderpass, *framebuffer, output_extent);
+        cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, *pipeline);
+        cmdbuf.PushConstants(*pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT, push);
+        cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_GRAPHICS, *pipeline_layout, 0, sets[0],
+                                  {});
+        cmdbuf.Draw(4, 1, 0, 0);
+        cmdbuf.EndRenderPass();
+        TransitionImageLayout(cmdbuf, *output_image, VK_IMAGE_LAYOUT_GENERAL);
+    });
+    scheduler.Finish();
+
+    out_pixels = ReadRgba32f(allocator, scheduler, *output_image, output_extent);
+}
+
+f32 Lanczos3Weight(f32 x) {
+    constexpr f32 pi = 3.14159265358979323846f;
+    if (std::abs(x) >= 3.0f) {
+        return 0.0f;
+    }
+    auto sinc = [](f32 t) -> f32 {
+        return t == 0.0f ? 1.0f : std::sin(pi * t) / (pi * t);
+    };
+    return sinc(x) * sinc(x / 3.0f);
+}
+
 }
 
 TEST_CASE("Vulkan FSR RCAS clamps sharpening taps at all four image edges",
@@ -230,4 +327,65 @@ TEST_CASE("Vulkan FSR RCAS clamps sharpening taps at all four image edges",
     if (ctx.device->IsFloat16Supported()) {
         verify_rcas(VULKAN_FIDELITYFX_FSR_RCAS_FP16_FRAG_SPV);
     }
+}
+
+TEST_CASE("Lanczos present filter is an identity at 1:1 and matches separable Lanczos-3 at 2x",
+          "[video_core][present_filters][lanczos]") {
+    PresentFilterContext ctx;
+    if (!ctx.Ready()) {
+        SKIP("No CPU Vulkan (Lavapipe) physical device available");
+    }
+
+    constexpr VkExtent2D src_extent{16, 16};
+    std::vector<std::array<f32, 4>> impulse(
+        static_cast<size_t>(src_extent.width) * src_extent.height, {0.0f, 0.0f, 0.0f, 1.0f});
+    impulse[8 * src_extent.width + 8] = {1.0f, 0.5f, 0.25f, 1.0f};
+
+    std::vector<std::array<f32, 4>> out_1x;
+    RunLanczosPass(*ctx.device, *ctx.allocator, *ctx.scheduler, src_extent, src_extent, impulse,
+                   out_1x);
+
+    const auto& center = out_1x[8 * src_extent.width + 8];
+    REQUIRE(std::abs(center[0] - 1.0f) < 1e-3f);
+    REQUIRE(std::abs(center[1] - 0.5f) < 1e-3f);
+    REQUIRE(std::abs(center[2] - 0.25f) < 1e-3f);
+    REQUIRE(out_1x[8 * src_extent.width + 7][0] < 1e-3f);
+    REQUIRE(out_1x[8 * src_extent.width + 9][0] < 1e-3f);
+    REQUIRE(out_1x[7 * src_extent.width + 8][0] < 1e-3f);
+    REQUIRE(out_1x[9 * src_extent.width + 8][0] < 1e-3f);
+
+    std::vector<std::array<f32, 4>> step_input(
+        static_cast<size_t>(src_extent.width) * src_extent.height, {0.0f, 0.0f, 0.0f, 1.0f});
+    for (u32 y = 0; y < src_extent.height; ++y) {
+        for (u32 x = 8; x < src_extent.width; ++x) {
+            step_input[y * src_extent.width + x] = {1.0f, 1.0f, 1.0f, 1.0f};
+        }
+    }
+
+    constexpr VkExtent2D dst_extent{32, 32};
+    std::vector<std::array<f32, 4>> out_2x;
+    RunLanczosPass(*ctx.device, *ctx.allocator, *ctx.scheduler, src_extent, dst_extent, step_input,
+                   out_2x);
+
+    for (const auto& px : out_2x) {
+        REQUIRE(px[0] >= 0.0f);
+    }
+
+    const f32 p_x = (15.0f + 0.5f) / static_cast<f32>(dst_extent.width);
+    const f32 pos_x = p_x * static_cast<f32>(src_extent.width) - 0.5f;
+    const f32 base_x = std::floor(pos_x);
+    const f32 frac_x = pos_x - base_x;
+    f32 expected_sum = 0.0f;
+    f32 expected_w = 0.0f;
+    for (int dx = -2; dx <= 3; ++dx) {
+        const f32 w = Lanczos3Weight(static_cast<f32>(dx) - frac_x);
+        const int sx = std::clamp(static_cast<int>(base_x) + dx, 0,
+                                  static_cast<int>(src_extent.width) - 1);
+        expected_sum += w * (sx >= 8 ? 1.0f : 0.0f);
+        expected_w += w;
+    }
+    const f32 expected = std::max(expected_sum / expected_w, 0.0f);
+    const f32 actual = out_2x[16 * dst_extent.width + 15][0];
+    INFO("2x step edge actual=" << actual << " expected=" << expected);
+    REQUIRE(std::abs(actual - expected) < 2e-3f);
 }
