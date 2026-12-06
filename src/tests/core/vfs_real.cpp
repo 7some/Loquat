@@ -11,6 +11,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "core/file_sys/errors.h"
 #include "core/file_sys/vfs/vfs.h"
 #include "core/file_sys/vfs/vfs_real.h"
 #include "core/file_sys/vfs/vfs_vector.h"
@@ -189,4 +190,93 @@ TEST_CASE("A file opened for reading stays read-only", "[core][vfs_real]") {
 #ifdef __linux__
     REQUIRE(OpenAccessModes(t.path / "in" / "data.bin") == std::vector<int>{O_RDONLY});
 #endif
+}
+
+TEST_CASE("Real VFS can replace a file while its old reference is live", "[core][vfs_real]") {
+    TempDir t;
+    const auto path = (t.path / "trial.ghost").string();
+    FileSys::RealVfsFilesystem vfs;
+    const auto ghost = vfs.CreateFile(path);
+    REQUIRE(ghost);
+    REQUIRE(ghost->WriteByte(0x42));
+    REQUIRE(ghost->ReadByte(0) == 0x42);
+
+    REQUIRE(vfs.DeleteFile(path));
+    REQUIRE_FALSE(vfs.OpenFile(path));
+    const auto replacement = vfs.CreateFile(path);
+    REQUIRE(replacement);
+    REQUIRE(replacement->WriteByte(0x24));
+    CHECK(replacement->ReadByte(0) == 0x24);
+#ifdef _WIN32
+    CHECK_FALSE(ghost->ReadByte(0));
+    CHECK_FALSE(ghost->WriteByte(0x55));
+#else
+    CHECK(ghost->ReadByte(0) == 0x42);
+    REQUIRE(ghost->WriteByte(0x55));
+#endif
+    CHECK(replacement->ReadByte(0) == 0x24);
+
+    const auto unopened_path = (t.path / "unopened.ghost").string();
+    Put(t.path / "unopened.ghost", "A");
+    const auto detached = vfs.OpenFile(unopened_path);
+    REQUIRE(detached);
+    REQUIRE(vfs.DeleteFile(unopened_path));
+    Put(t.path / "unopened.ghost", "BB");
+    CHECK_FALSE(detached->ReadByte(0).has_value());
+    CHECK(detached->GetSize() == 0);
+    CHECK_FALSE(detached->Rename("should_fail.ghost"));
+    const auto replaced = vfs.OpenFile(unopened_path);
+    REQUIRE(replaced);
+    CHECK(replaced->GetSize() == 2);
+    CHECK(replaced->ReadByte(0) == 'B');
+}
+
+TEST_CASE("Real VFS DeleteFileWithResult maps directory, escape and normal deletion",
+          "[core][vfs_real]") {
+    TempDir t;
+    FileSys::RealVfsFilesystem vfs;
+    fs::create_directories(t.path / "out" / "subdir");
+    Put(t.path / "out" / "file.bin", "xyz");
+    const auto dir = vfs.OpenDirectory((t.path / "out").string(), FileSys::OpenMode::ReadWrite);
+    REQUIRE(dir != nullptr);
+
+    CHECK(dir->DeleteFileWithResult("../escape.bin") == FileSys::ResultInvalidPath);
+    CHECK(dir->DeleteFileWithResult("subdir") == FileSys::ResultInvalidPath);
+    CHECK(fs::is_directory(t.path / "out" / "subdir"));
+    CHECK(dir->DeleteFileWithResult("missing.bin") == ResultSuccess);
+    CHECK(dir->DeleteFileWithResult("file.bin") == ResultSuccess);
+    CHECK_FALSE(fs::exists(t.path / "out" / "file.bin"));
+}
+
+TEST_CASE("Real VFS can rename a file while its reference is live", "[core][vfs_real]") {
+    TempDir t;
+    const auto old_path = (t.path / "old.ghost").string();
+    const auto new_path = (t.path / "new.ghost").string();
+    FileSys::RealVfsFilesystem vfs;
+    const auto ghost = vfs.CreateFile(old_path);
+    REQUIRE(ghost);
+    REQUIRE(ghost->WriteByte(0x42));
+
+    {
+        const auto other = vfs.CreateFile(new_path);
+        REQUIRE(other);
+        REQUIRE(other->WriteByte(0x24));
+        CHECK_FALSE(ghost->Rename("new.ghost"));
+        CHECK(ghost->ReadByte(0) == 0x42);
+        CHECK(other->ReadByte(0) == 0x24);
+        REQUIRE(vfs.DeleteFile(new_path));
+    }
+    REQUIRE(ghost->Rename("new.ghost"));
+    CHECK(ghost->GetName() == "new.ghost");
+    REQUIRE_FALSE(vfs.OpenFile(old_path));
+    const auto renamed = vfs.OpenFile(new_path);
+    REQUIRE(renamed);
+    CHECK(renamed == ghost);
+    CHECK(renamed->GetSize() == 1);
+    CHECK(renamed->ReadAllBytes() == std::vector<u8>{0x42});
+    const auto replacement = vfs.CreateFile(old_path);
+    REQUIRE(replacement);
+    REQUIRE(replacement->Resize(2));
+    CHECK(renamed->GetSize() == 1);
+    CHECK(renamed->ReadByte(0) == 0x42);
 }
