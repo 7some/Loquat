@@ -544,6 +544,21 @@ struct TextureCacheTestAccess {
         }
         return count;
     }
+
+    static void SetCachedImageTableId(Cache& cache, u32 index, bool compute, ImageViewId id) {
+        auto& table =
+            compute ? cache.channel_state->compute_image_table : cache.channel_state->graphics_image_table;
+        table.ids[index] = id.index;
+    }
+
+    static ImageViewId InsertAndEraseView(Cache& cache, ImageId image_id) {
+        ImageBase& image = cache.slot_images[image_id];
+        const ImageViewInfo info{ImageViewType::e2D, image.info.format};
+        const ImageViewId id =
+            cache.slot_image_views.insert(cache.runtime, info, image_id, image, cache.slot_images);
+        cache.slot_image_views.erase(id);
+        return id;
+    }
 };
 
 }
@@ -3911,4 +3926,126 @@ TEST_CASE("Sampled descriptors without a matching image subresource bind the nul
     CHECK(True(image.flags & ImageFlagBits::Strong));
     CHECK(Access::CreateImageView(cache, config, id) == valid);
     CHECK(image.image_view_ids.size() == 1);
+}
+
+TEST_CASE("FillImageViews normalizes invalid cached view ids to the null view",
+          "[video_core][vulkan_crash_guards][texture_cache_view_guards]") {
+    using namespace Tegra::Texture;
+    using namespace VideoCommon;
+    const bool old_multi_core = Settings::values.use_multi_core.GetValue();
+    SCOPE_EXIT {
+        Settings::values.use_multi_core.SetValue(old_multi_core);
+    };
+    Settings::values.use_multi_core.SetValue(false);
+    Core::System system;
+    system.Initialize();
+    Kernel::KProcess process(system.Kernel());
+    SCOPE_EXIT {
+        system.Kernel().UnregisterKernelObject(&process);
+    };
+    auto& cpu = process.GetMemory();
+    auto& table = process.GetPageTable().GetImpl();
+    table.Resize(32, 12);
+    cpu.SetCurrentPageTable(process);
+    constexpr u64 phys = 0x80000, guest = 0x200000, extent = 0x20000;
+    constexpr DAddr device_base = 0x100000, tic_dev = device_base;
+    constexpr GPUVAddr tic_gpu = 0x400000, image_gpu = 0x500000;
+    system.DeviceMemory().buffer.ClearBackingRegion(phys, extent, 0);
+    cpu.MapMemoryRegion(table, Common::ProcessAddress{guest}, extent,
+                        Common::PhysicalAddress{Core::DramMemoryMap::Base + phys},
+                        Common::MemoryPermission::ReadWrite, false);
+    Tegra::MaxwellDeviceMemoryManager device(system.DeviceMemory());
+    device.Map(device_base, guest, extent, device.RegisterProcess(&cpu));
+    Tegra::GPU gpu{system, false, false};
+    BindingRasterizer rasterizer{gpu};
+    auto memory = std::make_shared<Tegra::MemoryManager>(system, device);
+    memory->BindRasterizer(&rasterizer);
+    memory->Map(tic_gpu, tic_dev, 0x1000, Tegra::PTEKind::PITCH, false);
+    memory->Map(image_gpu, device_base + 0x10000, 0x10000, Tegra::PTEKind::PITCH, false);
+
+    TICEntry tic{};
+    tic.format.Assign(TextureFormat::R8);
+    tic.r_type.Assign(ComponentType::UNORM);
+    tic.g_type.Assign(ComponentType::UNORM);
+    tic.b_type.Assign(ComponentType::UNORM);
+    tic.a_type.Assign(ComponentType::UNORM);
+    tic.header_version.Assign(TICHeaderVersion::BlockLinear);
+    tic.texture_type.Assign(TextureType::Texture2D);
+    tic.block_height.Assign(1);
+    tic.width_minus_one.Assign(63);
+    tic.height_minus_1.Assign(15);
+    tic.address_low = static_cast<u32>(image_gpu);
+    tic.address_high.Assign(static_cast<u32>(image_gpu >> 32));
+    device.WriteBlockUnsafe(tic_dev, &tic, sizeof(tic));
+
+    TestRuntime runtime;
+    Cache cache{runtime, device};
+    Tegra::Control::ChannelState channel{1};
+    channel.memory_manager = memory.get();
+    channel.Init(system, 0);
+    cache.CreateChannel(channel);
+    cache.BindToChannel(1);
+
+    const bool compute = GENERATE(false, true);
+    CAPTURE(compute);
+    auto& regs = channel.payload->maxwell_3d.regs;
+    regs.tex_header.address_high = static_cast<u32>(tic_gpu >> 32);
+    regs.tex_header.address_low = static_cast<u32>(tic_gpu);
+    regs.tex_header.limit = 0;
+    auto& kepler = channel.payload->kepler_compute.regs;
+    kepler.tic.address_high = static_cast<u32>(tic_gpu >> 32);
+    kepler.tic.address_low = static_cast<u32>(tic_gpu);
+    kepler.tic.limit = 0;
+
+    std::array<ImageViewInOut, 1> views{ImageViewInOut{.index = 0, .blacklist = false}};
+    cache.SynchronizeDescriptors(compute);
+    cache.FillImageViews(views, compute);
+    REQUIRE(views[0].id != NULL_IMAGE_VIEW_ID);
+
+    TextureCacheTestAccess::SetCachedImageTableId(cache, 0, compute, ImageViewId{});
+    cache.FillImageViews(views, compute);
+    CHECK(views[0].id == NULL_IMAGE_VIEW_ID);
+}
+
+TEST_CASE("ReplaceColorFeedbackViews normalizes missing and freed view ids to the null view",
+          "[video_core][vulkan_crash_guards][texture_cache_view_guards]") {
+    using namespace Tegra::Texture;
+    using namespace VideoCommon;
+    using Access = TextureCacheTestAccess;
+    Fixture fixture;
+    fixture.CreateChannels();
+    fixture.cache.BindToChannel(1);
+    auto& cache = fixture.cache;
+
+    constexpr GPUVAddr gpu_addr = 0x200000;
+    constexpr DAddr cpu_addr = 0x20000;
+    TICEntry config{};
+    config.address_low = static_cast<u32>(gpu_addr);
+    config.header_version.Assign(TICHeaderVersion::BlockLinear);
+    config.texture_type.Assign(TextureType::Texture2D);
+    config.format.Assign(TextureFormat::A8B8G8R8);
+    config.r_type.Assign(ComponentType::UNORM);
+    config.g_type.Assign(ComponentType::UNORM);
+    config.b_type.Assign(ComponentType::UNORM);
+    config.a_type.Assign(ComponentType::UNORM);
+    config.width_minus_one.Assign(15);
+    config.height_minus_1.Assign(15);
+
+    const ImageId image_id = Access::Register(cache, ImageInfo{config}, gpu_addr, cpu_addr);
+    const ImageViewId freed_id = Access::InsertAndEraseView(cache, image_id);
+    REQUIRE(freed_id != NULL_IMAGE_VIEW_ID);
+
+    auto& regs = fixture.channel.payload->maxwell_3d.regs;
+    regs.rt_control.count.Assign(1);
+    regs.rt[0].format = Tegra::RenderTargetFormat::A8B8G8R8_UNORM;
+    regs.rt[0].address_high = static_cast<u32>(gpu_addr >> 32);
+    regs.rt[0].address_low = static_cast<u32>(gpu_addr);
+
+    std::array<ImageViewInOut, 2> views{
+        ImageViewInOut{.index = 0, .blacklist = false, .id = freed_id},
+        ImageViewInOut{.index = 1, .blacklist = false, .id = ImageViewId{9999}},
+    };
+    cache.CommitImageViews(views, false);
+    CHECK(views[0].id == NULL_IMAGE_VIEW_ID);
+    CHECK(views[1].id == NULL_IMAGE_VIEW_ID);
 }

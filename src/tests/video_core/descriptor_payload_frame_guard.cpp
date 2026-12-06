@@ -78,6 +78,13 @@ TEST_CASE("UpdateDescriptorQueue waits only when reusing a frame whose tick is n
     CHECK(queue.AdvanceFrame(100, 29));
     CHECK_FALSE(queue.AdvanceFrame(110, 40));
 
+    Vulkan::UpdateDescriptorQueue low_ticks(*gpu.device, 64, false);
+    for (u64 tick = 5; tick <= 11; ++tick) {
+        CHECK_FALSE(low_ticks.AdvanceFrame(tick, 0));
+    }
+    CHECK(low_ticks.AdvanceFrame(12, 4));
+    CHECK_FALSE(low_ticks.AdvanceFrame(13, 6));
+
     for (int i = 0; i < 10; ++i) {
         queue.TickFrame(*gpu.scheduler);
     }

@@ -9,7 +9,7 @@ recording, descriptor updates, query pools, texture-cache lifetimes, shader IR p
 cache serialization, screenshot capture and real-VFS file caching, plus one indirect-dispatch row
 already covered on `main`.
 
-Eden reference (`~/xerj-ref/eden/src`) lacks these guards: `spirv_emit_context.cpp:31` picks
+Upstream Eden lacks these guards: `spirv_emit_context.cpp:31` picks
 `U32[1]` for integer-typed depth images; `vulkan_wrapper.h:1361,1482` dispatches null Vulkan
 buffers straight to the driver; `bank_base.h:80`, `query_stream.h:125` and
 `present/layer.cpp:212` mutate query pools without locks and swap anti-aliasing passes without
@@ -34,11 +34,11 @@ erases cached paths without detaching or closing handles.
 
 2. **Null Vulkan buffer, descriptor and DMA guards (`c371cee623`, `vulkan_wrapper.{h,cpp}`,
    `vk_update_descriptor.h`, `pipeline_helper.h`, `vk_rasterizer.{h,cpp}`).**
-   `vk::CommandBuffer` skips null-handle `BindIndexBuffer`, `BindVertexBuffer`,
-   `BindVertexBuffers`, `CopyBuffer`, `CopyBufferToImage`, `CopyImageToBuffer`, `FillBuffer`,
-   `UpdateBuffer`, `DrawIndirect`, `DrawIndexedIndirect`, `DrawIndirectCount`,
-   `DrawIndexedIndirectCount` and `DispatchIndirect`, logging the first occurrence per call site
-   via `vk::detail::NoteNullTarget`. `UpdateDescriptorQueue::AddBuffer` normalizes a null buffer
+   `vk::CommandBuffer` skips null-handle `DrawIndirect`, `DrawIndexedIndirect`,
+   `DrawIndirectCount`, `DrawIndexedIndirectCount`, `DispatchIndirect`, `CopyBufferToImage`,
+   `CopyBuffer`, `CopyImageToBuffer`, `CopyQueryPoolResults`, `FillBuffer` and
+   `BindTransformFeedbackBuffersEXT`, logging the first 16 global occurrences and every 1024th
+   thereafter (`count <= 16 || count % 1024 == 0`) via `vk::NoteNullTarget`. `UpdateDescriptorQueue::AddBuffer` normalizes a null buffer
    to `(0, VK_WHOLE_SIZE)`, `SanitizeDescriptorBufferAddress` clears null buffer descriptor
    addresses to `VK_WHOLE_SIZE`, and `AccelerateDMA::ShouldSkipNullDmaBuffer` drops null-buffer
    DMA image copies.
@@ -65,7 +65,7 @@ erases cached paths without detaching or closing handles.
      damaged cache instead of crashing.
    - `TextureCache::GetImageView` checks `slot_image_views.contains(id)` (const and non-const);
      `FillImageViews` skips `!view.id`; `ReplaceColorFeedbackViews` checks `contains(view.id)`;
-     `ImageView::IsRescaled` checks `slot_images != nullptr && slot_images->contains(image_id)`;
+     `ImageView::IsRescaled` checks `slot_images == nullptr || !image_id`;
      `RasterizerVulkan::DrawTexture` skips null framebuffers.
    - `ImageInfo` converts 3D depth targets (`DefineDepthSize`) into layered 2D images
      (`ImageType::e2D`, `resources.layers = std::max(depth, 1)`).
@@ -87,9 +87,10 @@ erases cached paths without detaching or closing handles.
 6. **Retired image retention through delete tick and unswizzle cancellation (`136b9a60d7`,
    `pending_download.h`, `texture_cache_base.h`, `texture_cache.h`).**
    `DeleteImage` cancels queued unswizzle jobs for the image and records a `RetainedImageKeeper`
-   holding `std::shared_ptr<Image>` until `frame_tick >= delete_tick` (and past any pending async
-   download via `RetainPendingImageDownloads`). `TickFrame` and `PopAsyncFlushes` release expired
-   keepers, preventing use-after-free on retired GPU images.
+   holding `std::shared_ptr<Image>` until `runtime.IsFree(retained_image_keepers.front().tick)`
+   (and retains pending async downloads via `RetainPendingImageDownloads`). `TickFrame` pops
+   expired entries from `retained_image_keepers`, while `PopAsyncFlushes` releases each download's
+   `shared_ptr` and updates `free_guard` counters, preventing use-after-free on retired GPU images.
    Ported from `zortos293/Eglantine` `136b9a60d7` (Zortos, conongnang, Frizti #2485).
 
 7. **Scheduler worker wait before descriptor payload frame reuse (`e7e33fde54`,
@@ -97,8 +98,8 @@ erases cached paths without detaching or closing handles.
    `MasterSemaphore` updates `queue_submitted_tick` unconditionally with a monotonic CAS after
    `VK_SUCCESS` queue submits (`QueueSubmittedTick()`, with `DiagnosticSubmittedTick()` delegating
    to it). `UpdateDescriptorQueue::TickFrame(Scheduler&)` records the ending tick of the outgoing
-   payload frame and calls `scheduler.WaitWorker(target_tick)` before reusing a slot whose commands
-   have not yet been submitted by the worker thread.
+   payload frame and calls parameterless `scheduler.WaitWorker()` (draining the worker queue)
+   before reusing a slot whose commands have not yet been submitted by the worker thread.
    Ported from `pavelgajdo/Hokkaido` `e7e33fde54` (DahBard, from `Frizti/Fritchii` `eef0fd2f7b`).
 
 8. **Compute shared-memory clamp on any device and IR bounds pass (`e2ede4c6da` + `c67d2febaa`,
@@ -107,8 +108,10 @@ erases cached paths without detaching or closing handles.
    `ClampComputeSharedMemory` runs unconditionally on any Vulkan device whenever
    `max_shared_memory != 0 && program.shared_memory_size > max_shared_memory`, invoking
    `Shader::Optimization::SharedMemoryBoundsPass` (covering all shared load/store/atomic opcodes
-   including `SharedAtomicCompareExchange32`) to clamp offsets into `[0, limit - 16]` with a
-   16-byte sink before clamping `program.shared_memory_size`.
+   including `SharedAtomicCompareExchange32`) so valid offsets up to
+   `shared_memory_size - access_bytes` stay untouched and out-of-bounds accesses redirect to the
+   16-byte-aligned sink `(shared_memory_size - 16) & ~15U` before clamping
+   `program.shared_memory_size`.
    Ported from `joske/Lichii` `e2ede4c6da` and `c67d2febaa` (Jos Dehaes).
 
 9. **Post-processing uniform buffer usage flag (`c3a4f9fba8`, `present/post_process.{h,cpp}`).**
