@@ -160,19 +160,19 @@ private:
 
     Core::Frontend::SoftwareKeyboardApplet& frontend;
 
-    SwkbdAppletVersion swkbd_applet_version;
+    SwkbdAppletVersion swkbd_applet_version{};
 
-    SwkbdConfigCommon swkbd_config_common;
-    SwkbdConfigOld swkbd_config_old;
-    SwkbdConfigOld2 swkbd_config_old2;
-    SwkbdConfigNew swkbd_config_new;
+    SwkbdConfigCommon swkbd_config_common{};
+    SwkbdConfigOld swkbd_config_old{};
+    SwkbdConfigOld2 swkbd_config_old2{};
+    SwkbdConfigNew swkbd_config_new{};
     std::u16string initial_text;
 
     SwkbdState swkbd_state{SwkbdState::NotInitialized};
-    SwkbdInitializeArg swkbd_initialize_arg;
-    SwkbdCalcArgCommon swkbd_calc_arg_common;
-    SwkbdCalcArgOld swkbd_calc_arg_old;
-    SwkbdCalcArgNew swkbd_calc_arg_new;
+    SwkbdInitializeArg swkbd_initialize_arg{};
+    SwkbdCalcArgCommon swkbd_calc_arg_common{};
+    SwkbdCalcArgOld swkbd_calc_arg_old{};
+    SwkbdCalcArgNew swkbd_calc_arg_new{};
     bool use_changed_string_v2{false};
     bool use_moved_cursor_v2{false};
     bool inline_use_utf8{false};

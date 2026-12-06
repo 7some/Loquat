@@ -191,27 +191,39 @@ void SoftwareKeyboard::InitializeForeground() {
     const auto& swkbd_config_data = swkbd_config_storage->GetData();
     ASSERT(swkbd_config_data.size() >= sizeof(SwkbdConfigCommon));
 
-    std::memcpy(&swkbd_config_common, swkbd_config_data.data(), sizeof(SwkbdConfigCommon));
+    const std::size_t swkbd_common_len =
+        (std::min)(swkbd_config_data.size(), sizeof(SwkbdConfigCommon));
+    if (swkbd_common_len > 0) {
+        std::memcpy(&swkbd_config_common, swkbd_config_data.data(), swkbd_common_len);
+    }
+    const u8* const swkbd_config_rest = swkbd_config_data.data() + swkbd_common_len;
+    const std::size_t swkbd_config_rest_size = swkbd_config_data.size() - swkbd_common_len;
 
     switch (swkbd_applet_version) {
     case SwkbdAppletVersion::Version5:
     case SwkbdAppletVersion::Version65542:
         ASSERT(swkbd_config_data.size() == sizeof(SwkbdConfigCommon) + sizeof(SwkbdConfigOld));
-        std::memcpy(&swkbd_config_old, swkbd_config_data.data() + sizeof(SwkbdConfigCommon),
-                    sizeof(SwkbdConfigOld));
+        if (const std::size_t len = (std::min)(sizeof(SwkbdConfigOld), swkbd_config_rest_size);
+            len > 0) {
+            std::memcpy(&swkbd_config_old, swkbd_config_rest, len);
+        }
         break;
     case SwkbdAppletVersion::Version196615:
     case SwkbdAppletVersion::Version262152:
     case SwkbdAppletVersion::Version327689:
         ASSERT(swkbd_config_data.size() == sizeof(SwkbdConfigCommon) + sizeof(SwkbdConfigOld2));
-        std::memcpy(&swkbd_config_old2, swkbd_config_data.data() + sizeof(SwkbdConfigCommon),
-                    sizeof(SwkbdConfigOld2));
+        if (const std::size_t len = (std::min)(sizeof(SwkbdConfigOld2), swkbd_config_rest_size);
+            len > 0) {
+            std::memcpy(&swkbd_config_old2, swkbd_config_rest, len);
+        }
         break;
     case SwkbdAppletVersion::Version393227:
     case SwkbdAppletVersion::Version524301:
         ASSERT(swkbd_config_data.size() == sizeof(SwkbdConfigCommon) + sizeof(SwkbdConfigNew));
-        std::memcpy(&swkbd_config_new, swkbd_config_data.data() + sizeof(SwkbdConfigCommon),
-                    sizeof(SwkbdConfigNew));
+        if (const std::size_t len = (std::min)(sizeof(SwkbdConfigNew), swkbd_config_rest_size);
+            len > 0) {
+            std::memcpy(&swkbd_config_new, swkbd_config_rest, len);
+        }
         break;
     case SwkbdAppletVersion::Version1310736:
         // The full native layout decodes field by field; otherwise the common and 8.0.0 parts keep
@@ -222,8 +234,10 @@ void SoftwareKeyboard::InitializeForeground() {
             break;
         }
         ASSERT(swkbd_config_data.size() >= sizeof(SwkbdConfigCommon) + sizeof(SwkbdConfigNew));
-        std::memcpy(&swkbd_config_new, swkbd_config_data.data() + sizeof(SwkbdConfigCommon),
-                    sizeof(SwkbdConfigNew));
+        if (const std::size_t len = (std::min)(sizeof(SwkbdConfigNew), swkbd_config_rest_size);
+            len > 0) {
+            std::memcpy(&swkbd_config_new, swkbd_config_rest, len);
+        }
         swkbd_config_common.use_utf8 = true;
         break;
     case SwkbdAppletVersion::Version1441810: {
@@ -238,8 +252,10 @@ void SoftwareKeyboard::InitializeForeground() {
         UNIMPLEMENTED_MSG("Unknown SwkbdConfig revision={} with size={}", swkbd_applet_version,
                           swkbd_config_data.size());
         ASSERT(swkbd_config_data.size() >= sizeof(SwkbdConfigCommon) + sizeof(SwkbdConfigNew));
-        std::memcpy(&swkbd_config_new, swkbd_config_data.data() + sizeof(SwkbdConfigCommon),
-                    sizeof(SwkbdConfigNew));
+        if (const std::size_t len = (std::min)(sizeof(SwkbdConfigNew), swkbd_config_rest_size);
+            len > 0) {
+            std::memcpy(&swkbd_config_new, swkbd_config_rest, len);
+        }
         break;
     }
 
@@ -253,11 +269,17 @@ void SoftwareKeyboard::InitializeForeground() {
 
     const auto& work_buffer = work_buffer_storage->GetData();
 
-    std::vector<char16_t> initial_string(swkbd_config_common.initial_string_length);
+    const std::size_t initial_string_offset =
+        (std::min)(std::size_t{swkbd_config_common.initial_string_offset}, work_buffer.size());
+    const std::size_t initial_string_chars =
+        (std::min)(std::size_t{swkbd_config_common.initial_string_length},
+                   (work_buffer.size() - initial_string_offset) / sizeof(char16_t));
 
-    std::memcpy(initial_string.data(),
-                work_buffer.data() + swkbd_config_common.initial_string_offset,
-                swkbd_config_common.initial_string_length * sizeof(char16_t));
+    std::vector<char16_t> initial_string(initial_string_chars);
+    if (initial_string_chars > 0) {
+        std::memcpy(initial_string.data(), work_buffer.data() + initial_string_offset,
+                    initial_string_chars * sizeof(char16_t));
+    }
 
     initial_text = Common::UTF16StringFromFixedZeroTerminatedBuffer(initial_string.data(),
                                                                     initial_string.size());
@@ -278,8 +300,11 @@ void SoftwareKeyboard::InitializePartialForeground(LibraryAppletMode library_app
     const auto& swkbd_inline_initialize_arg = swkbd_inline_initialize_arg_storage->GetData();
     ASSERT(swkbd_inline_initialize_arg.size() == sizeof(SwkbdInitializeArg));
 
-    std::memcpy(&swkbd_initialize_arg, swkbd_inline_initialize_arg.data(),
-                swkbd_inline_initialize_arg.size());
+    if (const std::size_t len =
+            (std::min)(swkbd_inline_initialize_arg.size(), sizeof(swkbd_initialize_arg));
+        len > 0) {
+        std::memcpy(&swkbd_initialize_arg, swkbd_inline_initialize_arg.data(), len);
+    }
 
     if (swkbd_initialize_arg.library_applet_mode_flag) {
         ASSERT(library_applet_mode == LibraryAppletMode::PartialForeground);
@@ -295,9 +320,12 @@ void SoftwareKeyboard::ProcessTextCheck() {
     const auto& text_check_data = text_check_storage->GetData();
     ASSERT(text_check_data.size() == sizeof(SwkbdTextCheck));
 
-    SwkbdTextCheck swkbd_text_check;
+    SwkbdTextCheck swkbd_text_check{};
 
-    std::memcpy(&swkbd_text_check, text_check_data.data(), sizeof(SwkbdTextCheck));
+    if (const std::size_t len = (std::min)(text_check_data.size(), sizeof(SwkbdTextCheck));
+        len > 0) {
+        std::memcpy(&swkbd_text_check, text_check_data.data(), len);
+    }
 
     std::u16string text_check_message = [this, &swkbd_text_check]() -> std::u16string {
         if (swkbd_text_check.text_check_result == SwkbdTextCheckResult::Failure ||
@@ -342,9 +370,12 @@ void SoftwareKeyboard::ProcessInlineKeyboardRequest() {
     const auto& request_data = request_data_storage->GetData();
     ASSERT(request_data.size() >= sizeof(SwkbdRequestCommand));
 
-    SwkbdRequestCommand request_command;
+    SwkbdRequestCommand request_command{};
 
-    std::memcpy(&request_command, request_data.data(), sizeof(SwkbdRequestCommand));
+    if (const std::size_t len = (std::min)(request_data.size(), sizeof(SwkbdRequestCommand));
+        len > 0) {
+        std::memcpy(&request_command, request_data.data(), len);
+    }
 
     switch (request_command) {
     case SwkbdRequestCommand::Finalize:
@@ -822,33 +853,43 @@ void SoftwareKeyboard::RequestCalc(std::span<const u8> request_data) {
 
     ASSERT(request_data.size() >= sizeof(SwkbdRequestCommand) + sizeof(SwkbdCalcArgCommon));
 
-    std::memcpy(&swkbd_calc_arg_common, request_data.data() + sizeof(SwkbdRequestCommand),
-                sizeof(SwkbdCalcArgCommon));
+    const std::size_t calc_command_len =
+        (std::min)(request_data.size(), sizeof(SwkbdRequestCommand));
+    const u8* const calc_rest = request_data.data() + calc_command_len;
+    const std::size_t calc_rest_size = request_data.size() - calc_command_len;
+    const std::size_t calc_common_len = (std::min)(sizeof(SwkbdCalcArgCommon), calc_rest_size);
+
+    if (calc_common_len > 0) {
+        std::memcpy(&swkbd_calc_arg_common, calc_rest, calc_common_len);
+    }
+
+    const u8* const calc_tail = calc_rest + calc_common_len;
+    const std::size_t calc_tail_size = calc_rest_size - calc_common_len;
 
     switch (swkbd_calc_arg_common.calc_arg_size) {
     case sizeof(SwkbdCalcArgCommon) + sizeof(SwkbdCalcArgOld):
         ASSERT(request_data.size() ==
                sizeof(SwkbdRequestCommand) + sizeof(SwkbdCalcArgCommon) + sizeof(SwkbdCalcArgOld));
-        std::memcpy(&swkbd_calc_arg_old,
-                    request_data.data() + sizeof(SwkbdRequestCommand) + sizeof(SwkbdCalcArgCommon),
-                    sizeof(SwkbdCalcArgOld));
+        if (const std::size_t len = (std::min)(sizeof(SwkbdCalcArgOld), calc_tail_size); len > 0) {
+            std::memcpy(&swkbd_calc_arg_old, calc_tail, len);
+        }
         RequestCalcOld();
         break;
     case sizeof(SwkbdCalcArgCommon) + sizeof(SwkbdCalcArgNew):
         ASSERT(request_data.size() ==
                sizeof(SwkbdRequestCommand) + sizeof(SwkbdCalcArgCommon) + sizeof(SwkbdCalcArgNew));
-        std::memcpy(&swkbd_calc_arg_new,
-                    request_data.data() + sizeof(SwkbdRequestCommand) + sizeof(SwkbdCalcArgCommon),
-                    sizeof(SwkbdCalcArgNew));
+        if (const std::size_t len = (std::min)(sizeof(SwkbdCalcArgNew), calc_tail_size); len > 0) {
+            std::memcpy(&swkbd_calc_arg_new, calc_tail, len);
+        }
         RequestCalcNew();
         break;
     default:
         UNIMPLEMENTED_MSG("Unknown SwkbdCalcArg size={}", swkbd_calc_arg_common.calc_arg_size);
         ASSERT(request_data.size() >=
                sizeof(SwkbdRequestCommand) + sizeof(SwkbdCalcArgCommon) + sizeof(SwkbdCalcArgNew));
-        std::memcpy(&swkbd_calc_arg_new,
-                    request_data.data() + sizeof(SwkbdRequestCommand) + sizeof(SwkbdCalcArgCommon),
-                    sizeof(SwkbdCalcArgNew));
+        if (const std::size_t len = (std::min)(sizeof(SwkbdCalcArgNew), calc_tail_size); len > 0) {
+            std::memcpy(&swkbd_calc_arg_new, calc_tail, len);
+        }
         RequestCalcNew();
         break;
     }
@@ -969,7 +1010,9 @@ void SoftwareKeyboard::RequestSetChangedStringV2Flag(std::span<const u8> request
 
     ASSERT(request_data.size() == sizeof(SwkbdRequestCommand) + 1);
 
-    std::memcpy(&use_changed_string_v2, request_data.data() + sizeof(SwkbdRequestCommand), 1);
+    if (request_data.size() > sizeof(SwkbdRequestCommand)) {
+        std::memcpy(&use_changed_string_v2, request_data.data() + sizeof(SwkbdRequestCommand), 1);
+    }
 }
 
 void SoftwareKeyboard::RequestSetMovedCursorV2Flag(std::span<const u8> request_data) {
@@ -977,7 +1020,9 @@ void SoftwareKeyboard::RequestSetMovedCursorV2Flag(std::span<const u8> request_d
 
     ASSERT(request_data.size() == sizeof(SwkbdRequestCommand) + 1);
 
-    std::memcpy(&use_moved_cursor_v2, request_data.data() + sizeof(SwkbdRequestCommand), 1);
+    if (request_data.size() > sizeof(SwkbdRequestCommand)) {
+        std::memcpy(&use_moved_cursor_v2, request_data.data() + sizeof(SwkbdRequestCommand), 1);
+    }
 }
 
 // Inline Software Keyboard Replies
