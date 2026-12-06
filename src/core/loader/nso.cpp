@@ -11,6 +11,7 @@
 #include <span>
 #include <vector>
 
+#include "common/alignment.h"
 #include "common/common_funcs.h"
 #include "common/hex_util.h"
 #include "common/logging.h"
@@ -97,9 +98,24 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
         return 0;
     }();
 
+    const auto& arg_data = Settings::values.program_args.GetValue();
+    const bool pass_arguments = should_pass_arguments && !arg_data.empty();
+    if (pass_arguments && arg_data.size() >= NSO_ARGUMENT_BUFFER_SIZE) {
+        LOG_ERROR(Loader,
+                  "{}: program arguments are {:#x} bytes, the console accepts less than {:#x}",
+                  nso_file.GetName(), arg_data.size(), NSO_ARGUMENT_BUFFER_SIZE);
+        return std::nullopt;
+    }
+    const u32 argument_block_size =
+        pass_arguments
+            ? static_cast<u32>(Common::AlignUp(2 * sizeof(u32) + 2 * arg_data.size() +
+                                                   NSO_ARGUMENT_BUFFER_SIZE,
+                                               Core::Memory::YUZU_PAGESIZE))
+            : 0;
+
     const auto& last_segment = nso_header.segments.back();
     const u64 segment_end = u64{last_segment.location} + last_segment.size;
-    if (segment_end + last_segment.bss_size + module_start >
+    if (segment_end + argument_block_size + last_segment.bss_size + module_start >
         std::numeric_limits<u32>::max() - Core::Memory::YUZU_PAGEMASK) {
         LOG_ERROR(Loader, "NSO {} has an invalid image size", nso_file.GetName());
         return std::nullopt;
@@ -157,15 +173,15 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
         }
     }
 
-    if (should_pass_arguments && !Settings::values.program_args.GetValue().empty()) {
-        const auto arg_data{Settings::values.program_args.GetValue()};
-
-        codeset.DataSegment().size += NSO_ARGUMENT_DATA_ALLOCATION_SIZE;
-        NSOArgumentHeader args_header{NSO_ARGUMENT_DATA_ALLOCATION_SIZE, static_cast<u32_le>(arg_data.size()), {}};
+    if (pass_arguments) {
+        codeset.DataSegment().size += argument_block_size;
+        NSOArgumentHeader args_header{argument_block_size, static_cast<u32_le>(arg_data.size()),
+                                      {}};
         const auto end_offset = codeset.memory.size();
-        codeset.memory.resize(u32(codeset.memory.size()) + NSO_ARGUMENT_DATA_ALLOCATION_SIZE);
+        codeset.memory.resize(u32(codeset.memory.size()) + argument_block_size);
         std::memcpy(codeset.memory.data() + end_offset, &args_header, sizeof(NSOArgumentHeader));
-        std::memcpy(codeset.memory.data() + end_offset + sizeof(NSOArgumentHeader), arg_data.data(), arg_data.size());
+        std::memcpy(codeset.memory.data() + end_offset + sizeof(NSOArgumentHeader), arg_data.data(),
+                    arg_data.size());
     }
 
     codeset.DataSegment().size += nso_header.segments[2].bss_size;
