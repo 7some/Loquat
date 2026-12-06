@@ -7,12 +7,19 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <optional>
 #include <span>
+#include <stop_token>
+#include <string_view>
+#include <thread>
 #include <vector>
 
 #include "common/common_types.h"
 #include "common/settings_enums.h"
+#include "video_core/renderer_vulkan/vk_present_recovery.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
 namespace Layout {
@@ -65,6 +72,27 @@ public:
     /// acquired (out of date) and the swapchain has to be recreated first.
     /// `may_flush`: false on the async present thread (see Scheduler::Wait).
     bool AcquireNextImage(bool may_flush = true, u32 game_frame_presents = 1);
+
+    bool SurfaceExtentChanged() const;
+
+    void ReportRecovery(VkResult result, std::string_view what,
+                        std::chrono::steady_clock::duration took);
+
+    class WaitScope {
+    public:
+        WaitScope(Swapchain& swapchain_, const char* what, u64 index, u64 tick)
+            : swapchain{swapchain_} {
+            swapchain.BeginWait(what, index, tick);
+        }
+        ~WaitScope() {
+            swapchain.EndWait();
+        }
+        WaitScope(const WaitScope&) = delete;
+        WaitScope& operator=(const WaitScope&) = delete;
+
+    private:
+        Swapchain& swapchain;
+    };
 
     /// Presents the rendered image to the swapchain.
     void Present(VkSemaphore render_semaphore);
@@ -181,6 +209,10 @@ private:
 
     bool NeedsPresentModeUpdate() const;
 
+    void BeginWait(const char* what, u64 index, u64 tick);
+    void EndWait();
+    void WatchWaits(std::stop_token token);
+
     VkSurfaceKHR_T* surface;
 
     const Device& device;
@@ -215,6 +247,13 @@ private:
 
     bool is_outdated{};
     bool is_suboptimal{};
+
+    PresentRecovery recovery;
+
+    WaitWatch wait_watch;
+    std::mutex watchdog_mutex;
+    std::condition_variable_any watchdog_cv;
+    std::jthread watchdog;
 };
 
 } // namespace Vulkan
