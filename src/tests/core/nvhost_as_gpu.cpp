@@ -155,7 +155,15 @@ struct ParkedRasterizer : Null::RasterizerNull {
     bool park{};
     std::promise<void> entered;
     std::promise<void> release;
+    u64 unmapped_bytes{};
+    std::function<void()> on_modify_gpu_memory;
+    void UnmapMemory(DAddr, u64 size) override {
+        unmapped_bytes += size;
+    }
     void ModifyGPUMemory(size_t, GPUVAddr, u64) override {
+        if (on_modify_gpu_memory) {
+            on_modify_gpu_memory();
+        }
         if (park) {
             entered.set_value();
             release.get_future().wait();
@@ -1049,4 +1057,82 @@ TEST_CASE("NVDRV session HeapMapper and SMMU region outlive CloseSession while N
         smmu.Free(after_drain, region_size);
         CHECK(after_drain == region_start);
     }
+}
+
+TEST_CASE("nvhost-as-gpu unmaps full aligned big-page buffer and unpins only after GMMU unmap",
+          "[nvhost_as_gpu][nvhost_as_gpu_unaligned]") {
+    using namespace Service::Nvidia;
+    using Access = Devices::NvhostAsGpuTestAccess;
+    ScopedSystemTestContext environment;
+    Core::System system;
+    system.Initialize();
+    system.InitializeHost1x();
+    auto& kernel = system.Kernel();
+    Kernel::KThread bootstrap{kernel};
+    REQUIRE(Kernel::KThread::InitializeDummyThread(system, &bootstrap, nullptr).IsSuccess());
+    kernel.SetCurrentEmuThread(&bootstrap);
+    SCOPE_EXIT {
+        kernel.SetCurrentEmuThread(nullptr);
+        kernel.UnregisterKernelObject(&bootstrap);
+    };
+    Kernel::KProcess process{kernel};
+    Kernel::KAutoObject::Create(&process);
+    SCOPE_EXIT {
+        kernel.UnregisterKernelObject(&process);
+    };
+    Kernel::KThread client{kernel};
+    Kernel::KAutoObject::Create(&client);
+    REQUIRE(Kernel::KThread::InitializeDummyThread(system, &client, &process).IsSuccess());
+    kernel.SetCurrentEmuThread(&client);
+    SCOPE_EXIT {
+        process.UnregisterThread(kernel, &client);
+        process.Close(kernel);
+        kernel.SetCurrentEmuThread(&bootstrap);
+        kernel.UnregisterKernelObject(&client);
+    };
+
+    Module module{system};
+    auto& core = module.GetContainer();
+    const auto session = core.OpenSession(&process);
+    const auto fd = module.Open("/dev/nvhost-as-gpu", session);
+    const auto device = module.GetDevice<Devices::nvhost_as_gpu>(fd);
+    Tegra::GPU gpu{system, false, false};
+    ParkedRasterizer recorder{gpu};
+    auto memory = std::make_shared<Tegra::MemoryManager>(system, 32, 1ULL << 31, 17);
+    memory->BindRasterizer(&recorder);
+    Access::Initialize(*device, memory);
+    Access::ResetAllocators(*device, 0x100, 0x104, 0x4000, 0x4008);
+
+    std::shared_ptr<NvCore::NvMap::Handle> handle;
+    REQUIRE(core.GetNvMapFile().CreateHandle(0x20000, handle) == NvResult::Success);
+    handle->align = 0x20000;
+    handle->pins = 1;
+    handle->d_address = 0x40000;
+
+    Access::Map map_params{};
+    map_params.handle = handle->id;
+    map_params.mapping_size = 0x1000;
+    std::span<u8> map_bytes{reinterpret_cast<u8*>(&map_params), sizeof(map_params)};
+    Ioctl map_cmd{};
+    map_cmd.raw = 0xc0284106;
+    REQUIRE(module.Ioctl1(fd, map_cmd, map_bytes, map_bytes) == NvResult::Success);
+    REQUIRE(handle->pins == 2);
+    REQUIRE(memory->GpuToCpuAddress(map_params.offset) == handle->d_address);
+    REQUIRE(memory->GpuToCpuAddress(map_params.offset + 0x10000) == handle->d_address + 0x10000);
+
+    s32 pins_during_unmap = -1;
+    recorder.on_modify_gpu_memory = [&] { pins_during_unmap = handle->pins; };
+
+    Access::UnmapBuffer unmap_params{};
+    unmap_params.offset = map_params.offset;
+    std::span<u8> unmap_bytes{reinterpret_cast<u8*>(&unmap_params), sizeof(unmap_params)};
+    Ioctl unmap_cmd{};
+    unmap_cmd.raw = 0xc0084105;
+    REQUIRE(module.Ioctl1(fd, unmap_cmd, unmap_bytes, unmap_bytes) == NvResult::Success);
+
+    CHECK(pins_during_unmap == 2);
+    CHECK(handle->pins == 1);
+    CHECK(recorder.unmapped_bytes == 0x20000);
+    CHECK_FALSE(memory->GpuToCpuAddress(map_params.offset).has_value());
+    CHECK_FALSE(memory->GpuToCpuAddress(map_params.offset + 0x10000).has_value());
 }

@@ -598,7 +598,6 @@ void nvhost_as_gpu::FreeMappingLocked(u64 offset) noexcept {
             u64 aligned_size{Common::AlignUp(mapping.size, page_size)};
             allocator.Free(u32(mapping.offset >> page_size_bits), u32(aligned_size >> page_size_bits));
         }
-        nvmap.UnpinHandle(mapping.handle);
         // Sparse mappings shouldn't be fully unmapped, just returned to their sparse state
         // Only FreeSpace can unmap them fully
         if (mapping.sparse_alloc) {
@@ -606,6 +605,7 @@ void nvhost_as_gpu::FreeMappingLocked(u64 offset) noexcept {
         } else {
             gmmu->Unmap(offset, mapping.size);
         }
+        nvmap.UnpinHandle(mapping.handle);
         mapping_map.erase(offset);
         map_buffer_offsets.erase(static_cast<s64>(offset));
     }
@@ -786,19 +786,34 @@ NvResult nvhost_as_gpu::MapBufferEx(IoctlMapBufferEx& params) {
         if (size == 0 || size > (u64{std::numeric_limits<u32>::max()} << page_size_bits)) {
             return NvResult::BadValue;
         }
-        const u32 pages = static_cast<u32>(Common::AlignUp(size, page_size) >> page_size_bits);
+        const u64 aligned_size{Common::AlignUp(size, page_size)};
+        const u32 pages = static_cast<u32>(aligned_size >> page_size_bits);
         const auto reservation = allocator.Reserve(pages);
         if (!reservation.address) {
+            u64 buffers{};
+            u64 buffer_bytes{};
+            for (const auto& [offset, mapping] : mapping_map) {
+                if (!mapping.fixed && mapping.big_page == big_page) {
+                    ++buffers;
+                    buffer_bytes += mapping.size;
+                }
+            }
+            LOG_ERROR(Service_NVDRV,
+                      "No free {} page range of {:#x} bytes; {} buffers hold {} MiB of it",
+                      big_page ? "big" : "small", aligned_size, buffers, buffer_bytes >> 20);
             return NvResult::InsufficientMemory;
         }
         const u64 address = u64{reservation.address} << page_size_bits;
-        if (!gmmu->Map(address, device_address, u64{pages} << page_size_bits,
-                       Tegra::PTEKind(params.kind), big_page)) {
+        if (!gmmu->Map(address, device_address, aligned_size, Tegra::PTEKind(params.kind),
+                       big_page)) {
             allocator.CancelAllocation(reservation);
             return NvResult::BadValue;
         }
         params.offset = address;
-        mapping_map.insert_or_assign(params.offset, Mapping(params.handle, device_address, params.offset, size, false, big_page, false));
+        mapping_map.insert_or_assign(
+            params.offset,
+            Mapping(params.handle, device_address, params.offset, aligned_size, false, big_page,
+                    false));
     }
 
     map_buffer_offsets.insert(params.offset);
