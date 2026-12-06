@@ -637,3 +637,76 @@ TEST_CASE("ASTC decode waits only past the pending budget", "[video_core][astc_b
     CHECK_FALSE(AstcDecodeNeedsWait(0, oversized));
     CHECK(AstcDecodeNeedsWait(1, oversized));
 }
+
+TEST_CASE("CopyBufferToImage publishes uploaded mips to following transfer reads and writes",
+          "[video_core][vulkan][astc_batches][copy_barrier]") {
+    LavapipeTextures gpu(true);
+    if (!gpu.runtime) {
+        SKIP("lavapipe or the Vulkan validation layer is not available");
+    }
+    const ImageInfo astc_info = AstcArray(64, 64, 1, 1);
+    Image astc_image(*gpu.runtime, astc_info, 0x10000000, 0);
+    ImageInfo rgba_info{};
+    rgba_info.format = VideoCore::Surface::PixelFormat::A8B8G8R8_UNORM;
+    rgba_info.type = VideoCommon::ImageType::e2D;
+    rgba_info.size = {16, 16, 1};
+    rgba_info.resources = {.levels = 1, .layers = 1};
+    Image rgba_image(*gpu.runtime, rgba_info, 0x20000000, 0);
+
+    gpu.validation_errors.clear();
+    Upload(gpu, astc_image, 0);
+    const auto read_buffer = gpu.runtime->DownloadStagingBuffer(64 * 64);
+    const VkImage astc_handle = astc_image.Handle();
+    gpu.scheduler->RequestOutsideRenderPassOperationContext();
+    gpu.scheduler->Record([astc_handle, dst = read_buffer.buffer,
+                           offset = read_buffer.offset](vk::CommandBuffer cmdbuf) {
+        const VkBufferImageCopy region{
+            .bufferOffset = offset,
+            .bufferRowLength = 64,
+            .bufferImageHeight = 64,
+            .imageSubresource{
+                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                .mipLevel = 0,
+                .baseArrayLayer = 0,
+                .layerCount = 1,
+            },
+            .imageOffset = {0, 0, 0},
+            .imageExtent = {64, 64, 1},
+        };
+        cmdbuf.CopyImageToBuffer(astc_handle, VK_IMAGE_LAYOUT_GENERAL, dst, region);
+    });
+
+    const auto rgba_upload = gpu.runtime->UploadStagingBuffer(16 * 16 * 4);
+    std::fill(rgba_upload.mapped_span.begin(), rgba_upload.mapped_span.end(), u8{0x7F});
+    const std::array<VideoCommon::BufferImageCopy, 1> rgba_copies{{
+        {
+            .buffer_offset = 0,
+            .buffer_size = 16 * 16 * 4,
+            .buffer_row_length = 16,
+            .buffer_image_height = 16,
+            .image_subresource{
+                .base_level = 0,
+                .base_layer = 0,
+                .num_layers = 1,
+            },
+            .image_offset = {0, 0, 0},
+            .image_extent = {16, 16, 1},
+        },
+    }};
+    rgba_image.UploadMemory(rgba_upload, rgba_copies);
+    const VkImage rgba_handle = rgba_image.Handle();
+    gpu.scheduler->RequestOutsideRenderPassOperationContext();
+    gpu.scheduler->Record([rgba_handle](vk::CommandBuffer cmdbuf) {
+        const VkImageSubresourceRange range{
+            .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+            .baseMipLevel = 0,
+            .levelCount = 1,
+            .baseArrayLayer = 0,
+            .layerCount = 1,
+        };
+        cmdbuf.ClearColorImage(rgba_handle, VK_IMAGE_LAYOUT_GENERAL, VkClearColorValue{}, range);
+    });
+
+    gpu.scheduler->Finish();
+    CHECK(gpu.validation_errors == std::vector<std::string>{});
+}
