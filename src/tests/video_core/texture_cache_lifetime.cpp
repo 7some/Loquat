@@ -395,6 +395,11 @@ struct TextureCacheTestAccess {
             image_id, ImageViewInfo{type, cache.slot_images[image_id].info.format});
     }
 
+    static ImageViewId CreateImageView(Cache& cache, const Tegra::Texture::TICEntry& config,
+                                       ImageId image_id) {
+        return cache.CreateImageViewForImage(config, image_id);
+    }
+
     static void ClearBound(Cache& cache, const std::array<ImageViewId, NUM_RT>& colors,
                            ImageViewId depth, u32 layers) {
         cache.render_targets.color_buffer_ids = colors;
@@ -3856,4 +3861,54 @@ TEST_CASE("Texture cache: committing views after a scale-down looks the views up
     CHECK(image.scale_downs_without_views == 0);
     CHECK(cache.GetImageView(views[0].id).image_id == image_id);
     CHECK(cache.GetImageView(views[1].id).image_id == image_id);
+}
+
+TEST_CASE("Sampled descriptors without a matching image subresource bind the null view",
+          "[video_core][sampled_subresource_guard]") {
+    using namespace Tegra::Texture;
+    using namespace VideoCommon;
+    using Access = TextureCacheTestAccess;
+    Fixture fixture;
+    fixture.CreateChannels();
+    fixture.cache.BindToChannel(1);
+    auto& cache = fixture.cache;
+    constexpr GPUVAddr gpu_addr = 0x200000;
+    constexpr DAddr cpu_addr = 0x20000;
+
+    TICEntry config{};
+    config.address_low = static_cast<u32>(gpu_addr);
+    config.header_version.Assign(TICHeaderVersion::BlockLinear);
+    config.texture_type.Assign(TextureType::Texture2DArray);
+    config.format.Assign(TextureFormat::A8B8G8R8);
+    config.r_type.Assign(ComponentType::UNORM);
+    config.g_type.Assign(ComponentType::UNORM);
+    config.b_type.Assign(ComponentType::UNORM);
+    config.a_type.Assign(ComponentType::UNORM);
+    config.width_minus_one.Assign(31);
+    config.height_minus_1.Assign(7);
+    config.depth_minus_1.Assign(1);
+
+    const ImageInfo info{config};
+    const auto id = Access::Register(cache, info, gpu_addr, cpu_addr);
+    const auto& image = Access::GetImage(cache, id);
+    REQUIRE(info.layer_stride > 64);
+    config.address_low += 64;
+    REQUIRE_FALSE(image.TryFindBase(config.Address()).has_value());
+    CHECK(Access::CreateImageView(cache, config, id) == NULL_IMAGE_VIEW_ID);
+    CHECK(image.image_view_ids.empty());
+    CHECK_FALSE(True(image.flags & ImageFlagBits::Strong));
+
+    config.address_low = static_cast<u32>(gpu_addr + info.layer_stride);
+    config.depth_minus_1.Assign(0);
+    const auto valid = Access::CreateImageView(cache, config, id);
+    REQUIRE(valid != NULL_IMAGE_VIEW_ID);
+    const auto& view = cache.GetImageView(valid);
+    CHECK(view.image_id == id);
+    CHECK(view.range.base.level == 0);
+    CHECK(view.range.base.layer == 1);
+    CHECK(view.range.extent.layers == 1);
+    CHECK(True(view.flags & ImageViewFlagBits::Strong));
+    CHECK(True(image.flags & ImageFlagBits::Strong));
+    CHECK(Access::CreateImageView(cache, config, id) == valid);
+    CHECK(image.image_view_ids.size() == 1);
 }

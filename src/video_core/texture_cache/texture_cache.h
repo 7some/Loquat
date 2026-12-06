@@ -2720,10 +2720,20 @@ ImageViewId TextureCache<P>::CreateImageView(const TICEntry& raw_config) {
     if (!image_id) {
         return NULL_IMAGE_VIEW_ID;
     }
+    return CreateImageViewForImage(config, image_id);
+}
+
+template <class P>
+ImageViewId TextureCache<P>::CreateImageViewForImage(const TICEntry& config, ImageId image_id) {
     ImageBase& image = slot_images[image_id];
-    const SubresourceBase base = image.TryFindBase(config.Address()).value();
-    ASSERT(base.level == 0);
-    const ImageViewInfo view_info(config, base.layer);
+    const std::optional<SubresourceBase> base = image.TryFindBase(config.Address());
+    if (!base) {
+        LOG_WARNING(HW_GPU, "No subresource of image {:#x} at {:#x}, dropping the view",
+                    image.gpu_addr, config.Address());
+        return NULL_IMAGE_VIEW_ID;
+    }
+    ASSERT(base->level == 0);
+    const ImageViewInfo view_info(config, base->layer);
     const ImageViewId image_view_id = FindOrEmplaceImageView(image_id, view_info);
     ImageViewBase& image_view = slot_image_views[image_view_id];
     image_view.flags |= ImageViewFlagBits::Strong;
