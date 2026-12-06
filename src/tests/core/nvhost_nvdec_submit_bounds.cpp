@@ -200,3 +200,43 @@ TEST_CASE("nvdec submit refuses out-of-range syncpoint id before raising any syn
     CHECK(result == Service::Nvidia::NvResult::BadParameter);
     CHECK(syncpoints.GetSyncpointFence(valid_sp).value == before);
 }
+
+TEST_CASE("nvdec submit writes fence thresholds only within fence_count",
+          "[nvdec_submit][nvdec_fence_bounds]") {
+    NvdecSubmitHarness h;
+    auto& syncpoints = h.module->GetContainer().GetSyncpointManager();
+    const u32 sp_a = syncpoints.AllocateSyncpoint(false);
+    const u32 sp_b = syncpoints.AllocateSyncpoint(false);
+    const u32 before_a = syncpoints.GetSyncpointFence(sp_a).value;
+    const u32 before_b = syncpoints.GetSyncpointFence(sp_b).value;
+
+    SubmitHeader header{};
+    header.syncpoint_count = 2;
+    header.fence_count = 1;
+    std::vector<u8> payload(2 * sizeof(SubmitSyncptIncr) + sizeof(u32), 0);
+    SubmitSyncptIncr incr_a{};
+    incr_a.id = sp_a;
+    incr_a.increments = 2;
+    SubmitSyncptIncr incr_b{};
+    incr_b.id = sp_b;
+    incr_b.increments = 5;
+    std::memcpy(payload.data(), &incr_a, sizeof(incr_a));
+    std::memcpy(payload.data() + sizeof(incr_a), &incr_b, sizeof(incr_b));
+
+    std::vector<u8> out;
+    CHECK(h.Submit(h.fd, header, payload, out) == Service::Nvidia::NvResult::Success);
+    CHECK(syncpoints.GetSyncpointFence(sp_a).value == before_a + 2);
+    CHECK(syncpoints.GetSyncpointFence(sp_b).value == before_b + 5);
+    u32 written_threshold = 0;
+    std::memcpy(&written_threshold, out.data() + sizeof(SubmitHeader) + 2 * sizeof(SubmitSyncptIncr),
+                sizeof(written_threshold));
+    CHECK(written_threshold == before_a + 2);
+
+    SubmitHeader zero_fences{};
+    zero_fences.syncpoint_count = 1;
+    zero_fences.fence_count = 0;
+    std::vector<u8> no_fence_payload(sizeof(SubmitSyncptIncr), 0);
+    std::memcpy(no_fence_payload.data(), &incr_a, sizeof(incr_a));
+    CHECK(h.Submit(h.fd, zero_fences, no_fence_payload, out) == Service::Nvidia::NvResult::Success);
+    CHECK(syncpoints.GetSyncpointFence(sp_a).value == before_a + 4);
+}
