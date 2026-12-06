@@ -4,6 +4,8 @@
 // SPDX-FileCopyrightText: Copyright 2020 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <exception>
+
 #include "common/logging.h"
 #include "core/core.h"
 #include "core/hle/service/caps/caps_manager.h"
@@ -14,6 +16,19 @@
 #include "video_core/renderer_base.h"
 
 namespace Service::Capture {
+
+bool SaveScreenShotSafely(const std::function<void()>& save_action) {
+    try {
+        save_action();
+        return true;
+    } catch (const std::exception& e) {
+        LOG_ERROR(Service_Capture, "Saving the screenshot failed: {}", e.what());
+        return false;
+    } catch (...) {
+        LOG_ERROR(Service_Capture, "Saving the screenshot failed with an unknown error");
+        return false;
+    }
+}
 
 IScreenShotApplicationService::IScreenShotApplicationService(
     Core::System& system_, std::shared_ptr<AlbumManager> album_manager)
@@ -88,7 +103,9 @@ void IScreenShotApplicationService::CaptureAndSaveScreenshot(AlbumReportOption r
 
             Capture::ApplicationAlbumEntry entry{};
             manager->FlipVerticallyOnWrite(invert_y);
-            manager->SaveScreenShot(entry, attribute, report_option, image_data, {});
+            SaveScreenShotSafely([&] {
+                manager->SaveScreenShot(entry, attribute, report_option, image_data, {});
+            });
         },
         layout,
         Nvnflinger::LayerStackId::Screenshot);

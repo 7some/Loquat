@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include <functional>
+
 #include "core/hle/service/caps/caps_types.h"
 #include "core/hle/service/cmif_types.h"
 #include "core/hle/service/service.h"
@@ -17,6 +19,8 @@ class System;
 namespace Service::Capture {
 enum class AlbumReportOption : s32;
 class AlbumManager;
+
+bool SaveScreenShotSafely(const std::function<void()>& save_action);
 
 class IScreenShotApplicationService final : public ServiceFramework<IScreenShotApplicationService> {
 public:
