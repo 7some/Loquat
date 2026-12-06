@@ -530,6 +530,16 @@ source and author in its message.
   `e2ede4c6da`, `c67d2febaa`), [danieljesus/Lichii](https://github.com/danieljesus/Lichii)
   (danieljesus: `4f08998d5c`) and [atmanli/Lichii](https://github.com/atmanli/Lichii) (Luke Evanson,
   GoatTech-42: `8ff810699d`).
+- ASTC memory reaping, copy synchronization and BCn quality fixes of the fork-scan item 24
+  (transfer access masks in `CopyBufferToImage`, 64 MiB prefix-first transcode reaper and
+  `DeviceLocal` staging drain, sticky BC3 alpha addresses, un-inset `bc_encoder` endpoints,
+  size-class and in-flight decode image reuse):
+  [zortos293/Eglantine](https://github.com/zortos293/Eglantine) (zortos293, capy-ai[bot]:
+  `0835396e2e`), [atmanli/Lichii](https://github.com/atmanli/Lichii) (moonzzeyy: `2600ab3c75`,
+  `ee625ef14d`, `2d8a5fed33`), [liubowwen/Lichii](https://github.com/liubowwen/Lichii) (lbw:
+  `8e6e2280a2`, twin `2b37484503`),
+  [Takoroka/Eglantine](https://github.com/Takoroka/Eglantine) (Takoroka: `2989d5a938`) and
+  [Reiixan/Lichii](https://github.com/Reiixan/Lichii) (Hugo: `2fecf9b944`).
 
 ## License
 
