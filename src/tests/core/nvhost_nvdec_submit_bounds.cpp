@@ -173,3 +173,30 @@ TEST_CASE("nvdec submit validates variable input size before allocating or runni
     CHECK(h.Submit(h.fd, header, exact_payload, out) == Service::Nvidia::NvResult::Success);
     CHECK(syncpoints.GetSyncpointFence(syncpoint).value == before + 3);
 }
+
+TEST_CASE("nvdec submit refuses out-of-range syncpoint id before raising any syncpoint",
+          "[nvdec_submit][nvdec_syncpoint_id]") {
+    NvdecSubmitHarness h;
+    auto& syncpoints = h.module->GetContainer().GetSyncpointManager();
+    const u32 valid_sp = syncpoints.AllocateSyncpoint(false);
+    const u32 before = syncpoints.GetSyncpointFence(valid_sp).value;
+
+    SubmitHeader header{};
+    header.syncpoint_count = 2;
+    header.fence_count = 2;
+    std::vector<u8> payload(2 * sizeof(SubmitSyncptIncr) + 2 * sizeof(u32), 0);
+    SubmitSyncptIncr first{};
+    first.id = valid_sp;
+    first.increments = 4;
+    SubmitSyncptIncr bad{};
+    bad.id = Service::Nvidia::MaxSyncPoints;
+    bad.increments = 1;
+    std::memcpy(payload.data(), &first, sizeof(first));
+    std::memcpy(payload.data() + sizeof(first), &bad, sizeof(bad));
+
+    std::vector<u8> out;
+    Service::Nvidia::NvResult result = Service::Nvidia::NvResult::Success;
+    REQUIRE_NOTHROW(result = h.Submit(h.fd, header, payload, out));
+    CHECK(result == Service::Nvidia::NvResult::BadParameter);
+    CHECK(syncpoints.GetSyncpointFence(valid_sp).value == before);
+}

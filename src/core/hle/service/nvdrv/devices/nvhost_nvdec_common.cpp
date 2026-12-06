@@ -115,6 +115,14 @@ NvResult nvhost_nvdec_common::Submit(IoctlSubmit& params, std::span<u8> data, De
 
     auto* session = core.GetSession(sessions[fd]);
 
+    for (const SyncptIncr& syncpt_incr : syncpt_increments) {
+        if (syncpt_incr.id >= MaxSyncPoints) {
+            LOG_ERROR(Service_NVDRV, "Submit refused: syncpoint {} past the syncpoints",
+                      syncpt_incr.id);
+            return NvResult::BadParameter;
+        }
+    }
+
     for (std::size_t i = 0; i < syncpt_increments.size(); i++) {
         const SyncptIncr& syncpt_incr = syncpt_increments[i];
         fence_thresholds[i] =
