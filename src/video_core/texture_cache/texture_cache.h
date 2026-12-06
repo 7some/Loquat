@@ -3321,14 +3321,22 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
     }
 
     if constexpr (requires { runtime.UseOpaqueAstcFormat(); }) {
-        // Opaque ASTC goes to BC1 rather than BC3 when it is re-compressed (the Vulkan runtime
-        // decides). The guest data is already there when an image is first used.
         constexpr size_t MaxScanBytes = 64_MiB;
         if (IsPixelFormatASTC(new_info.format) && runtime.UseOpaqueAstcFormat()) {
             const size_t scan_bytes = CalculateGuestSizeInBytes(new_info);
             if (scan_bytes <= MaxScanBytes) {
-                new_info.astc_opaque =
-                    AstcDataLooksOpaque(*gpu_memory, gpu_addr, scan_bytes, astc_scan_buffer);
+                if (astc_alpha_addrs.contains(gpu_addr)) {
+                    new_info.astc_opaque = false;
+                } else {
+                    new_info.astc_opaque =
+                        AstcDataLooksOpaque(*gpu_memory, gpu_addr, scan_bytes, astc_scan_buffer);
+                    if (!new_info.astc_opaque) {
+                        if (astc_alpha_addrs.size() >= MaxAstcAlphaAddrs) {
+                            astc_alpha_addrs.clear();
+                        }
+                        astc_alpha_addrs.insert(gpu_addr);
+                    }
+                }
                 ++(new_info.astc_opaque ? astc_opaque_images : astc_alpha_images);
             }
         }

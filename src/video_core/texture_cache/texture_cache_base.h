@@ -150,6 +150,8 @@ class TextureCache : public VideoCommon::ChannelSetupCaches<TextureCacheChannelI
     u64 astc_opaque_images{};
     u64 astc_alpha_images{};
     Common::ScratchBuffer<u8> astc_scan_buffer;
+    static constexpr size_t MaxAstcAlphaAddrs = 65536;
+    ::Common::unordered_set<GPUVAddr> astc_alpha_addrs;
     u64 images_deleted{};
     std::map<u64, std::pair<u32, GPUVAddr>> created_shapes;
 

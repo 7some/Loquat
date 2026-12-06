@@ -140,7 +140,11 @@ struct TestRuntime {
     u32 created_level_offset{};
     u32 created_host_format{};
     bool host_formats_compatible{true};
+    bool use_opaque_astc{false};
     size_t copied_regions{};
+    bool UseOpaqueAstcFormat() const {
+        return use_opaque_astc;
+    }
     bool CanCopyHostFormats(const TestImage& dst, const TestImage& src) const {
         return host_formats_compatible && dst.host_format == src.host_format;
     }
@@ -427,6 +431,38 @@ struct TextureCacheTestAccess {
 
     static u64 AliasModificationTick(Cache& cache, ImageId image_id) {
         return cache.slot_images[image_id].alias_modification_tick;
+    }
+
+    static ImageId Join(Cache& cache, const ImageInfo& info, GPUVAddr gpu_addr, DAddr cpu_addr) {
+        return cache.JoinImages(info, gpu_addr, cpu_addr);
+    }
+
+    static bool IsAstcOpaque(const Cache& cache, ImageId image_id) {
+        return cache.slot_images[image_id].info.astc_opaque;
+    }
+
+    static u64 AstcOpaqueCount(const Cache& cache) {
+        return cache.astc_opaque_images;
+    }
+
+    static u64 AstcAlphaCount(const Cache& cache) {
+        return cache.astc_alpha_images;
+    }
+
+    static size_t AstcAlphaAddrCap() {
+        return Cache::MaxAstcAlphaAddrs;
+    }
+
+    static size_t AstcAlphaAddrCount(const Cache& cache) {
+        return cache.astc_alpha_addrs.size();
+    }
+
+    static void SeedAstcAlphaAddrs(Cache& cache, size_t count) {
+        cache.astc_alpha_addrs.clear();
+        cache.astc_alpha_addrs.reserve(count);
+        for (size_t i = 0; i < count; ++i) {
+            cache.astc_alpha_addrs.insert(0x80000000ULL + i * 0x1000ULL);
+        }
     }
 
     static void SetFlag(Cache& cache, ImageId image_id, ImageFlagBits flag) {
@@ -4048,4 +4084,103 @@ TEST_CASE("ReplaceColorFeedbackViews normalizes missing and freed view ids to th
     cache.CommitImageViews(views, false);
     CHECK(views[0].id == NULL_IMAGE_VIEW_ID);
     CHECK(views[1].id == NULL_IMAGE_VIEW_ID);
+}
+
+TEST_CASE("ASTC addresses that ever scanned with alpha stay BC3 on later recreations",
+          "[video_core][astc_alpha_addrs]") {
+    using namespace VideoCommon;
+    using Access = TextureCacheTestAccess;
+    const bool old_multi_core = Settings::values.use_multi_core.GetValue();
+    SCOPE_EXIT {
+        Settings::values.use_multi_core.SetValue(old_multi_core);
+    };
+    Settings::values.use_multi_core.SetValue(false);
+    Core::System system;
+    system.Initialize();
+    Kernel::KProcess process(system.Kernel());
+    SCOPE_EXIT {
+        system.Kernel().UnregisterKernelObject(&process);
+    };
+    auto& cpu = process.GetMemory();
+    auto& table = process.GetPageTable().GetImpl();
+    table.Resize(32, 12);
+    cpu.SetCurrentPageTable(process);
+    constexpr u64 phys = 0x80000, guest = 0x200000, extent = 0x20000;
+    constexpr DAddr device_base = 0x100000;
+    constexpr GPUVAddr addr_a = 0x400000;
+    constexpr DAddr cpu_a = device_base;
+    constexpr GPUVAddr addr_b = 0x410000;
+    constexpr DAddr cpu_b = device_base + 0x10000;
+    system.DeviceMemory().buffer.ClearBackingRegion(phys, extent, 0);
+    cpu.MapMemoryRegion(table, Common::ProcessAddress{guest}, extent,
+                        Common::PhysicalAddress{Core::DramMemoryMap::Base + phys},
+                        Common::MemoryPermission::ReadWrite, false);
+    Tegra::MaxwellDeviceMemoryManager device(system.DeviceMemory());
+    device.Map(device_base, guest, extent, device.RegisterProcess(&cpu));
+    Tegra::GPU gpu{system, false, false};
+    Null::RasterizerNull rasterizer{gpu};
+    auto memory = std::make_shared<Tegra::MemoryManager>(system, device);
+    memory->BindRasterizer(&rasterizer);
+    memory->Map(addr_a, cpu_a, 0x10000, Tegra::PTEKind::PITCH, false);
+    memory->Map(addr_b, cpu_b, 0x10000, Tegra::PTEKind::PITCH, false);
+
+    TestRuntime runtime;
+    runtime.use_opaque_astc = true;
+    Cache cache{runtime, device};
+    Tegra::Control::ChannelState channel{1};
+    channel.memory_manager = memory.get();
+    channel.Init(system, 0);
+    cache.CreateChannel(channel);
+    cache.BindToChannel(1);
+
+    ImageInfo astc_info{};
+    astc_info.type = ImageType::e2D;
+    astc_info.format = VideoCore::Surface::PixelFormat::ASTC_2D_4X4_UNORM;
+    astc_info.size = {4, 4, 1};
+    astc_info.resources = {.levels = 1, .layers = 1};
+    astc_info.block = {0, 0, 0};
+    astc_info.layer_stride = CalculateLayerStride(astc_info);
+    astc_info.maybe_unaligned_layer_stride = astc_info.layer_stride;
+    const size_t guest_bytes = CalculateGuestSizeInBytes(astc_info);
+    REQUIRE(guest_bytes >= 16);
+
+    std::vector<u8> opaque_bytes(guest_bytes, 0);
+    opaque_bytes[0] = 0xfc;
+    opaque_bytes[1] = 0x0d;
+    opaque_bytes[14] = 0xff;
+    opaque_bytes[15] = 0xff;
+
+    std::vector<u8> alpha_bytes = opaque_bytes;
+    alpha_bytes[14] = 0x00;
+    alpha_bytes[15] = 0x00;
+
+    memory->WriteBlockUnsafe(addr_a, opaque_bytes.data(), opaque_bytes.size());
+    memory->WriteBlockUnsafe(addr_b, opaque_bytes.data(), opaque_bytes.size());
+
+    const ImageId first_a = Access::Join(cache, astc_info, addr_a, cpu_a);
+    CHECK(Access::IsAstcOpaque(cache, first_a));
+    CHECK(Access::AstcOpaqueCount(cache) == 1);
+    CHECK(Access::AstcAlphaCount(cache) == 0);
+
+    memory->WriteBlockUnsafe(addr_a, alpha_bytes.data(), alpha_bytes.size());
+    const ImageId second_a = Access::Join(cache, astc_info, addr_a, cpu_a);
+    CHECK_FALSE(Access::IsAstcOpaque(cache, second_a));
+    CHECK(Access::AstcAlphaCount(cache) == 1);
+
+    std::vector<u8> zero_bytes(guest_bytes, 0);
+    memory->WriteBlockUnsafe(addr_a, zero_bytes.data(), zero_bytes.size());
+    const ImageId third_a = Access::Join(cache, astc_info, addr_a, cpu_a);
+    CHECK_FALSE(Access::IsAstcOpaque(cache, third_a));
+    CHECK(Access::AstcAlphaCount(cache) == 2);
+
+    const ImageId first_b = Access::Join(cache, astc_info, addr_b, cpu_b);
+    CHECK(Access::IsAstcOpaque(cache, first_b));
+    CHECK(Access::AstcOpaqueCount(cache) == 2);
+
+    Access::SeedAstcAlphaAddrs(cache, Access::AstcAlphaAddrCap());
+    REQUIRE(Access::AstcAlphaAddrCount(cache) == Access::AstcAlphaAddrCap());
+    memory->WriteBlockUnsafe(addr_b, alpha_bytes.data(), alpha_bytes.size());
+    const ImageId second_b = Access::Join(cache, astc_info, addr_b, cpu_b);
+    CHECK_FALSE(Access::IsAstcOpaque(cache, second_b));
+    CHECK(Access::AstcAlphaAddrCount(cache) == 1);
 }
