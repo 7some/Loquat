@@ -199,8 +199,7 @@ public:
 //     }
 // #endif
 
-    /// Closes the file if it is opened.
-    void Close();
+    bool Close();
 
     /**
      * Checks whether the file is open.

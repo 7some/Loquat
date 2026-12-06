@@ -3,6 +3,10 @@
 
 #include <filesystem>
 #include <random>
+#ifndef _WIN32
+#include <csignal>
+#include <sys/resource.h>
+#endif
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
@@ -52,5 +56,42 @@ TEST_CASE("A play time manager that changed nothing does not save over newer pla
     const PlayTime::PlayTimeManager reader;
     CHECK(reader.GetPlayTime(program_id) == 2400);
 }
+
+#ifndef _WIN32
+TEST_CASE("PlayTimeManager keeps previous playtime.bin if writing the replacement fails",
+          "[frontend_common][play_time]") {
+    const auto original = Common::FS::GetEdenPath(Common::FS::EdenPath::PlayTimeDir);
+    std::error_code make_error;
+    std::filesystem::create_directories(original, make_error);
+    REQUIRE(std::filesystem::is_directory(original));
+    const auto directory = std::filesystem::temp_directory_path() /
+                           fmt::format("orchid-play-time-atomic-{}", std::random_device{}());
+    REQUIRE(std::filesystem::create_directories(directory));
+    Common::FS::SetEdenPath(Common::FS::EdenPath::PlayTimeDir, directory);
+    SCOPE_EXIT {
+        Common::FS::SetEdenPath(Common::FS::EdenPath::PlayTimeDir, original);
+        std::error_code error;
+        std::filesystem::remove_all(directory, error);
+    };
+
+    constexpr u64 program_id = 0x0400486024DEC001;
+    PlayTime::PlayTimeManager manager;
+    manager.SetPlayTime(program_id, 600);
+
+    rlimit previous{};
+    REQUIRE(getrlimit(RLIMIT_FSIZE, &previous) == 0);
+    const auto previous_handler = std::signal(SIGXFSZ, SIG_IGN);
+    rlimit limit = previous;
+    limit.rlim_cur = 4;
+    REQUIRE(setrlimit(RLIMIT_FSIZE, &limit) == 0);
+    manager.SetPlayTime(program_id, 999);
+    setrlimit(RLIMIT_FSIZE, &previous);
+    std::signal(SIGXFSZ, previous_handler);
+
+    const PlayTime::PlayTimeManager reader;
+    CHECK(reader.GetPlayTime(program_id) == 600);
+    CHECK_FALSE(std::filesystem::exists(directory / "playtime.bin.tmp"));
+}
+#endif
 
 }

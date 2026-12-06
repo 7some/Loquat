@@ -8,4 +8,9 @@
 TEST_CASE("Frontend emulation thread stop timeout allows 30 seconds for long teardowns",
           "[yuzu][emu_thread_stop_timeout]") {
     CHECK(EmuThreadStopTimeoutMs == 30'000);
+    CHECK(StuckStopSaveGraceMs == 5'000);
+    CHECK_FALSE(IsStuckExitDeadlineReached(0, 100));
+    CHECK_FALSE(IsStuckExitDeadlineReached(100, 99));
+    CHECK(IsStuckExitDeadlineReached(100, 100));
+    CHECK(IsStuckExitDeadlineReached(100, 101));
 }

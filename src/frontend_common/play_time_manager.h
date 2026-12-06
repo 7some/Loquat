@@ -48,7 +48,7 @@ private:
     void AutoTimestamp(std::stop_token stop_token);
     void Save();
 
-    // The play time thread writes it while the game list worker reads it.
+    std::mutex save_mutex;
     mutable std::mutex database_mutex;
     PlayTimeDatabase database;
     u64 running_program_id{};

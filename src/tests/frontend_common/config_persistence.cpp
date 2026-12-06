@@ -162,3 +162,37 @@ TEST_CASE("Config leaves a read-only INI as it is", "[config_persistence]") {
     CHECK(std::distance(std::filesystem::directory_iterator(root),
                         std::filesystem::directory_iterator{}) == 1);
 }
+
+TEST_CASE("Config skips leftover temporary files and writes through symlinks",
+          "[config_persistence]") {
+    const auto root = std::filesystem::temp_directory_path() /
+                      ("orchid-config-collision-" + std::to_string(
+                          std::chrono::steady_clock::now().time_since_epoch().count()));
+    REQUIRE(std::filesystem::create_directory(root));
+    SCOPE_EXIT {
+        std::error_code error;
+        std::filesystem::remove_all(root, error);
+    };
+    const auto target = root / "target.ini";
+    const auto link = root / "qt-config.ini";
+    {
+        std::ofstream seed(target, std::ios::binary);
+        seed << "[Test]\nValue=before\n";
+    }
+    std::filesystem::create_symlink("target.ini", link);
+    const auto pid = getpid();
+    for (int i = 0; i <= 10; ++i) {
+        std::ofstream blocker(target.string() + ".tmp." + std::to_string(pid) + "." +
+                              std::to_string(i));
+        blocker << "leftover";
+    }
+
+    TestConfig config{link};
+    config.SetValue("after");
+
+    CHECK(std::filesystem::is_symlink(link));
+    std::ifstream input(target, std::ios::binary);
+    const std::string stored{std::istreambuf_iterator<char>{input}, {}};
+    CHECK(stored.find("after") != std::string::npos);
+    CHECK(std::filesystem::exists(target.string() + ".tmp." + std::to_string(pid) + ".0"));
+}

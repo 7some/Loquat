@@ -1,7 +1,11 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <atomic>
 #include <chrono>
+#include <cstdlib>
+#include <mutex>
+#include <thread>
 #include "common/game_fps.h"
 
 #include "core/launch_params.h"
@@ -2411,8 +2415,39 @@ void MainWindow::OnShutdownBeginDialog() {
     shutdown_dialog->open();
 }
 
+[[noreturn]] static void EndProcessNow(int exit_code) {
+#ifdef _WIN32
+    TerminateProcess(GetCurrentProcess(), static_cast<UINT>(exit_code));
+#endif
+    std::_Exit(exit_code);
+}
+
+static s64 SteadyNowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+static std::atomic<s64> exit_deadline_ms{0};
+
+static void StartExitWatchdog() {
+    static std::once_flag started;
+    std::call_once(started, [] {
+        std::thread([] {
+            for (;;) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                const s64 deadline = exit_deadline_ms.load(std::memory_order_relaxed);
+                if (IsStuckExitDeadlineReached(deadline, SteadyNowMs())) {
+                    EndProcessNow(1);
+                }
+            }
+        }).detach();
+    });
+}
+
 void MainWindow::OnEmulationStopTimeExpired() {
     if (QtCommon::emu_thread) {
+        StartExitWatchdog();
         QtCommon::emu_thread->ForceStop();
         emu_terminate_timer.setSingleShot(true);
         emu_terminate_timer.start(EmuThreadStopTimeoutMs);
@@ -2422,7 +2457,7 @@ void MainWindow::OnEmulationStopTimeExpired() {
 }
 
 void MainWindow::OnEmulationStopTimeout() {
-    TerminateEmulationThread();
+    ExitIfEmulationThreadStuck();
     OnEmulationStopped();
 }
 
@@ -2435,14 +2470,23 @@ void MainWindow::ConnectEmulationFinished() {
             });
 }
 
-void MainWindow::TerminateEmulationThread() {
-    if (QtCommon::emu_thread && QtCommon::emu_thread->isRunning()) {
-        LOG_ERROR(Frontend, "Emulation thread failed to stop, terminating it");
-        // Both callers finalize after terminate(); a queued finished() would finalize again.
-        disconnect(QtCommon::emu_thread.get(), &QThread::finished, this, nullptr);
-        QtCommon::emu_thread->terminate();
-        QtCommon::emu_thread->wait();
+void MainWindow::ExitIfEmulationThreadStuck() {
+    if (!QtCommon::emu_thread || !QtCommon::emu_thread->isRunning()) {
+        return;
     }
+    exit_deadline_ms.store(SteadyNowMs() + StuckStopSaveGraceMs, std::memory_order_relaxed);
+    LOG_ERROR(Frontend,
+              "Emulation thread failed to stop after {} ms; saving settings and exiting",
+              EmuThreadStopTimeoutMs);
+    play_time_manager->Stop();
+    UpdateUISettings();
+    game_list->SaveInterfaceLayout();
+    UISettings::SaveWindowState();
+    hotkey_registry.SaveHotkeys();
+    config->SaveAllValues();
+    LOG_INFO(Frontend, "Settings saved; exiting without emulation cleanup");
+    Common::Log::Stop();
+    EndProcessNow(0);
 }
 
 void MainWindow::OnEmulationStopped() {
@@ -2565,7 +2609,7 @@ void MainWindow::ShutdownGame() {
     if (!emu_session.IsCurrent(session)) {
         return;
     }
-    TerminateEmulationThread();
+    ExitIfEmulationThreadStuck();
     OnEmulationStopped();
 }
 

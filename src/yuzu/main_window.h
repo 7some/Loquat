@@ -287,7 +287,7 @@ private:
     void ShutdownGame();
     void FallBackToHomeMenu();
     void ConnectEmulationFinished();
-    void TerminateEmulationThread();
+    void ExitIfEmulationThreadStuck();
 
     void LoadAmiibo(const QString& filename);
 
