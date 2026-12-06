@@ -18,6 +18,8 @@ namespace Vulkan {
 class Device;
 class Scheduler;
 
+[[nodiscard]] VkBufferCreateInfo PostProcessUniformBufferCreateInfo(u32 uniform_size) noexcept;
+
 class PostProcessChain {
 public:
     explicit PostProcessChain(const Device& device, MemoryAllocator& allocator, Scheduler& scheduler,
