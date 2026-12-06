@@ -504,6 +504,13 @@ source and author in its message.
   (logicdelos: `67cf19a1c2`), [QuincyForbes/Lichii](https://github.com/QuincyForbes/Lichii)
   (Quincy Forbes: `5e77fe37f6`) and [myshadowww/Lichii](https://github.com/myshadowww/Lichii)
   (JohnsGoated: `3bf4580248`, from zortos293/Lichii#1534; myshadowww: `5140c8f25d`).
+- Switch 2 Edition boot inputs and misc correctness fixes of the fork-scan item 24 (NUP Switch 2
+  Edition upgrade pack RomFS layering, Vulkan discrete GPU pick saved by name, BSD TCP loopback
+  sockets and unbound listeners in airplane mode):
+  [Schnurzel700/Lichii](https://github.com/Schnurzel700/Lichii) (Janek: `347666841a`),
+  [Amnesia1000/Fritchii](https://github.com/Amnesia1000/Fritchii) (Frizti: `574ab9475a`),
+  [zortos293/Eglantine](https://github.com/zortos293/Eglantine) (Zortos: `948b6d4e4f`) and
+  [OSTADJ2F/Lichii](https://github.com/OSTADJ2F/Lichii) (zortos293: `ecfa1674fe`).
 
 ## License
 

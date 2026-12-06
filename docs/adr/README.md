@@ -39,3 +39,4 @@ Decisions and facts the code cannot show. Code in `src/` carries no comments ([0
 | [0035](0035-vulkan-only-renderer.md) | Vulkan is the only renderer; legacy `backend` values map to Vulkan or Null |
 | [0036](0036-workgroup-barriers-in-divergent-compute-flow.md) | Barriers in divergent compute control flow: uniform reach with predicated work, bail-outs, Mario Kart World replay |
 | [0037](0037-xenoblade-fire-emblem-yoshi-wonder-correctness-fork-fixes.md) | Xenoblade, Fire Emblem, Yoshi and Wonder correctness fixes from the fork scan (Ampere lowerings, capture end, cube-array hint, feedback-loop key, large buffer cuts, indirect argument retry) |
+| [0038](0038-switch2-edition-upgrade-pack-vulkan-pick-and-bsd-loopback.md) | Switch 2 Edition upgrade pack RomFS layering, Vulkan discrete GPU pick saved by name, and BSD TCP loopback in airplane mode |
