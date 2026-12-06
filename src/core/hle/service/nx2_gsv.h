@@ -1215,14 +1215,23 @@ struct Nx2NativeObjects {
     }
 
     template <class Predicate>
-    void ReleaseMappings(Predicate predicate) {
+    std::vector<u64> TakeMappingLeases(Predicate predicate) {
+        std::vector<u64> leases;
         std::erase_if(mappings, [&](const Mapping& mapping) {
             if (!predicate(mapping)) {
                 return false;
             }
-            Nvidia::Devices::Nx2GpuMemoryRegistry::Get().ReleaseNative(mapping.lease);
+            leases.push_back(mapping.lease);
             return true;
         });
+        return leases;
+    }
+
+    template <class Predicate>
+    void ReleaseMappings(Predicate predicate) {
+        for (const u64 lease : TakeMappingLeases(predicate)) {
+            Nvidia::Devices::Nx2GpuMemoryRegistry::Get().ReleaseNative(lease);
+        }
     }
 
     ~Nx2NativeObjects() {
@@ -2856,8 +2865,11 @@ private:
 
 class INx2GraphicsSystemSession final : public ServiceFramework<INx2GraphicsSystemSession> {
 public:
-    explicit INx2GraphicsSystemSession(Core::System& system_)
-        : ServiceFramework{system_, "nx2:gsv"}, m_context{system_, "nx2:gsv"} {
+    explicit INx2GraphicsSystemSession(
+        Core::System& system_,
+        std::shared_ptr<Nx2NativeObjects> objects_ = std::make_shared<Nx2NativeObjects>())
+        : ServiceFramework{system_, "nx2:gsv"}, m_objects{std::move(objects_)},
+          m_context{system_, "nx2:gsv"} {
         RegisterHandlersTipc({
             {4, &INx2GraphicsSystemSession::Stub, "Boot (Switch 2, guessed)"},
             {5, &INx2GraphicsSystemSession::Stub, "Unknown5"},
@@ -3232,9 +3244,31 @@ private:
 
     void DestroyNativeMemory(HLERequestContext& ctx) {
         const u32 id = ctx.CommandBuffer()[2];
-        std::scoped_lock lk{m_objects->mutex};
-        m_objects->ReleaseMappings([id](const auto& mapping) { return mapping.memory == id; });
-        m_objects->memories.erase(id);
+        std::vector<std::shared_ptr<std::mutex>> image_mutexes;
+        {
+            std::scoped_lock lk{m_objects->mutex};
+            for (const auto& [image_id, image] : m_objects->images) {
+                if (image.memory == id && image.decoder_mutex) {
+                    image_mutexes.push_back(image.decoder_mutex);
+                }
+            }
+        }
+        std::vector<std::unique_lock<std::mutex>> image_locks;
+        image_locks.reserve(image_mutexes.size());
+        for (const auto& image_mutex : image_mutexes) {
+            image_locks.emplace_back(*image_mutex);
+        }
+        std::vector<u64> leases;
+        {
+            std::scoped_lock lk{m_objects->mutex};
+            leases = m_objects->TakeMappingLeases(
+                [id](const auto& mapping) { return mapping.memory == id; });
+            m_objects->memories.erase(id);
+        }
+        image_locks.clear();
+        for (const u64 lease : leases) {
+            Nvidia::Devices::Nx2GpuMemoryRegistry::Get().ReleaseNative(lease);
+        }
         LOG_DEBUG(Service, "nx2:gsv 112 DestroyNativeMemory id {}", id);
         TipcReplyWords(ctx, {});
     }
@@ -3502,14 +3536,28 @@ private:
 
     void DestroyNativeImage(HLERequestContext& ctx) {
         const u32 id = ctx.CommandBuffer()[2];
-        std::scoped_lock lk{m_objects->mutex};
-        if (const auto it = m_objects->images.find(id); it != m_objects->images.end()) {
-            const u32 count = it->second.count;
-            m_objects->ReleaseMappings([id, count](const auto& mapping) {
-                return mapping.image >= id && mapping.image - id < count;
-            });
+        const auto image_mutex = m_objects->DecoderMutex(id);
+        std::unique_lock<std::mutex> image_lock;
+        if (image_mutex) {
+            image_lock = std::unique_lock{*image_mutex};
         }
-        m_objects->images.erase(id);
+        std::vector<u64> leases;
+        {
+            std::scoped_lock lk{m_objects->mutex};
+            if (const auto it = m_objects->images.find(id); it != m_objects->images.end()) {
+                const u32 count = it->second.count;
+                leases = m_objects->TakeMappingLeases([id, count](const auto& mapping) {
+                    return mapping.image >= id && mapping.image - id < count;
+                });
+            }
+            m_objects->images.erase(id);
+        }
+        if (image_lock.owns_lock()) {
+            image_lock.unlock();
+        }
+        for (const u64 lease : leases) {
+            Nvidia::Devices::Nx2GpuMemoryRegistry::Get().ReleaseNative(lease);
+        }
         TipcReplyWords(ctx, {});
     }
 
@@ -3550,7 +3598,7 @@ private:
 
     static constexpr std::chrono::nanoseconds SyncptPollInterval{std::chrono::microseconds{500}};
 
-    std::shared_ptr<Nx2NativeObjects> m_objects{std::make_shared<Nx2NativeObjects>()};
+    std::shared_ptr<Nx2NativeObjects> m_objects;
     KernelHelpers::ServiceContext m_context;
     std::array<Kernel::KEvent*, 2> m_syncpt_events{};
     std::mutex m_syncpt_mutex;

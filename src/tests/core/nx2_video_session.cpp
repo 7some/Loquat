@@ -406,3 +406,81 @@ TEST_CASE("NX2 gsv bounds decoder image pools, memory binds, and decoder-only vi
     CHECK(h.Invoke(vdec, 314, {native_id, 0, 0, 0, 0, 0}).result ==
           Kernel::ResultInvalidHandle.raw);
 }
+
+TEST_CASE("NX2 gsv DestroyNativeMemory and DestroyNativeImage wait for in-flight frame writes",
+          "[nx2_destroy_memory_wait]") {
+    VideoSessionHarness h;
+    auto objects = std::make_shared<Service::Nx2NativeObjects>();
+    Service::INx2GraphicsSystemSession gsv{h.system, objects};
+
+    std::vector<u32> pref(16, 0);
+    pref[1] = 4;
+    pref[2] = (64 - 1) | ((64 - 1) << 16);
+    auto calc = pref;
+    calc.push_back(2);
+    const auto pool = h.Invoke(gsv, 991, calc);
+    REQUIRE(pool.result == ResultSuccess.raw);
+    const u64 pool_bytes = u64{pool.payload[0]} | (u64{pool.payload[1]} << 32);
+
+    const auto mem = h.Invoke(gsv, 111, {0, static_cast<u32>(pool_bytes),
+                                         static_cast<u32>(pool_bytes >> 32)});
+    REQUIRE(mem.result == ResultSuccess.raw);
+    const u32 mem_id = mem.payload[0];
+    REQUIRE(h.Invoke(gsv, 114,
+                     {mem_id, 0x10000, 0, static_cast<u32>(pool_bytes),
+                      static_cast<u32>(pool_bytes >> 32)})
+                .result == ResultSuccess.raw);
+
+    auto create = pref;
+    create.push_back(2);
+    create.push_back(mem_id);
+    const auto imgs = h.Invoke(gsv, 911, create);
+    REQUIRE(imgs.result == ResultSuccess.raw);
+    const u32 img0 = imgs.payload[0];
+    const u32 img1 = img0 + 1;
+
+    const auto mutex0 = objects->DecoderMutex(img0);
+    const auto mutex1 = objects->DecoderMutex(img1);
+    REQUIRE(mutex0 != nullptr);
+    REQUIRE(mutex1 != nullptr);
+
+    {
+        std::unique_lock in_flight{*mutex0};
+        std::atomic<bool> img_destroyed{false};
+        std::thread destroyer{[&] {
+            REQUIRE(h.Invoke(gsv, 912, {img0}).result == ResultSuccess.raw);
+            img_destroyed.store(true, std::memory_order_release);
+        }};
+        std::this_thread::sleep_for(std::chrono::milliseconds{30});
+        CHECK_FALSE(img_destroyed.load(std::memory_order_acquire));
+        {
+            std::scoped_lock lk{objects->mutex};
+            CHECK(objects->images.contains(img0));
+        }
+        in_flight.unlock();
+        destroyer.join();
+        CHECK(img_destroyed.load(std::memory_order_acquire));
+        std::scoped_lock lk{objects->mutex};
+        CHECK_FALSE(objects->images.contains(img0));
+    }
+
+    {
+        std::unique_lock in_flight{*mutex1};
+        std::atomic<bool> mem_destroyed{false};
+        std::thread destroyer{[&] {
+            REQUIRE(h.Invoke(gsv, 112, {mem_id}).result == ResultSuccess.raw);
+            mem_destroyed.store(true, std::memory_order_release);
+        }};
+        std::this_thread::sleep_for(std::chrono::milliseconds{30});
+        CHECK_FALSE(mem_destroyed.load(std::memory_order_acquire));
+        {
+            std::scoped_lock lk{objects->mutex};
+            CHECK(objects->memories.contains(mem_id));
+        }
+        in_flight.unlock();
+        destroyer.join();
+        CHECK(mem_destroyed.load(std::memory_order_acquire));
+        std::scoped_lock lk{objects->mutex};
+        CHECK_FALSE(objects->memories.contains(mem_id));
+    }
+}
