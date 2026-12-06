@@ -924,13 +924,13 @@ boost::container::small_vector<BufferImageCopy, 16> UnswizzleImage(
 
     if (info.type == ImageType::Linear) {
         const size_t guest_size_bytes = CalculateGuestSizeInBytes(info);
-        ASSERT(output.size_bytes() >= guest_size_bytes);
-        read(gpu_addr, output.first(guest_size_bytes));
+        const size_t copy_size = (std::min)(output.size_bytes(), guest_size_bytes);
+        read(gpu_addr, output.first(copy_size));
 
         ASSERT((info.pitch >> bpp_log2) << bpp_log2 == info.pitch);
         return {{
             .buffer_offset = 0,
-            .buffer_size = guest_size_bytes,
+            .buffer_size = copy_size,
             .buffer_row_length = info.pitch * tile_size.width >> bpp_log2,
             .buffer_image_height = size.height,
             .image_subresource =
