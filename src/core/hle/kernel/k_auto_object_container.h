@@ -8,6 +8,7 @@
 #include "common/common_funcs.h"
 #include "core/hle/kernel/k_auto_object.h"
 #include "core/hle/kernel/k_spin_lock.h"
+#include "core/test_seam_config.h"
 
 namespace Kernel {
 
@@ -29,6 +30,12 @@ public:
     void Register(KAutoObjectWithList* obj);
     void Unregister(KAutoObjectWithList* obj);
     size_t GetOwnedCount(KProcess* owner);
+#if ORCHID_TEST_SEAMS
+    size_t SizeForTest() {
+        KScopedSpinLock lk(m_lock);
+        return m_object_list.size();
+    }
+#endif
 
 private:
     KSpinLock m_lock;
