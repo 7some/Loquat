@@ -22,6 +22,14 @@ Host1x::Host1x(Core::System& system_)
 Host1x::~Host1x() = default;
 
 void Host1x::StartDevice(s32 fd, ChannelType type, u32 syncpt) {
+    if (!ValidFd(fd)) {
+        LOG_ERROR(HW_GPU, "No host1x device for fd {} past the {} devices", fd, devices.size());
+        return;
+    }
+    std::scoped_lock lock{devices_mutex};
+    if (devices_stopped) {
+        return;
+    }
     switch (type) {
     case ChannelType::NvDec:
 #ifdef YUZU_LEGACY
@@ -42,7 +50,19 @@ void Host1x::StartDevice(s32 fd, ChannelType type, u32 syncpt) {
 }
 
 void Host1x::StopDevice(s32 fd, ChannelType type) {
+    if (!ValidFd(fd)) {
+        return;
+    }
+    std::scoped_lock lock{devices_mutex};
     devices[fd].emplace<std::monostate>();
+}
+
+void Host1x::StopDevices() {
+    std::scoped_lock lock{devices_mutex};
+    devices_stopped = true;
+    for (auto& device : devices) {
+        device.emplace<std::monostate>();
+    }
 }
 
 } // namespace Tegra::Host1x

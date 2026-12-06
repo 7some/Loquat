@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include <mutex>
+
 #include "common/container/unordered_map.h"
 #include <unordered_map>
 #include <variant>
@@ -171,7 +173,17 @@ public:
     void StartDevice(s32 fd, ChannelType type, u32 syncpt);
     void StopDevice(s32 fd, ChannelType type);
 
+    bool ValidFd(s32 fd) const {
+        return fd >= 0 && static_cast<size_t>(fd) < devices.size();
+    }
+
+    void StopDevices();
+
     void PushEntries(s32 fd, ChCommandHeaderList&& entries) {
+        if (!ValidFd(fd)) {
+            return;
+        }
+        std::scoped_lock lock{devices_mutex};
         if (auto const nvdec = std::get_if<Tegra::Host1x::Nvdec>(&devices[fd])) {
             nvdec->PushEntries(std::move(entries));
         } else if (auto const vic = std::get_if<Tegra::Host1x::Vic>(&devices[fd])) {
@@ -190,6 +202,8 @@ public:
         Tegra::Host1x::Nvdec,
         Tegra::Host1x::Vic
     >, 1024> devices;
+    std::mutex devices_mutex;
+    bool devices_stopped{};
 #ifdef YUZU_LEGACY
     std::once_flag nvdec_first_init;
     std::once_flag vic_first_init;

@@ -498,6 +498,9 @@ struct System::Impl {
         // service manager, and the timer thread keeps running during shutdown.
         cheat_engine.reset();
         kernel.SuspendEmulation(true);
+        if (host1x_core) {
+            host1x_core->StopDevices();
+        }
         services.reset();
         kernel.ShutdownCores();
         service_manager.reset();
