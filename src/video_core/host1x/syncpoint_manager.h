@@ -11,6 +11,7 @@
 #include <list>
 #include <optional>
 #include <mutex>
+#include <stop_token>
 #include <vector>
 
 #include "common/common_types.h"
@@ -91,6 +92,8 @@ public:
     void WaitGuest(u32 syncpoint_id, u32 expected_value);
 
     void WaitHost(u32 syncpoint_id, u32 expected_value);
+
+    bool WaitHost(u32 syncpoint_id, u32 expected_value, const std::stop_token& stop_token);
 
     bool WaitHostFor(u32 syncpoint_id, u32 expected_value, std::chrono::milliseconds timeout);
 

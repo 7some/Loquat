@@ -143,6 +143,27 @@ void SyncpointManager::WaitHost(u32 syncpoint_id, u32 expected_value) {
     Wait(syncpoints_host[syncpoint_id], wait_host_cv, expected_value);
 }
 
+bool SyncpointManager::WaitHost(u32 syncpoint_id, u32 expected_value,
+                                const std::stop_token& stop_token) {
+    if (!IsValidSyncpoint(syncpoint_id)) {
+        return true;
+    }
+    std::atomic<u32>& syncpoint = syncpoints_host[syncpoint_id];
+    const auto reached = [&] {
+        return syncpoint.load(std::memory_order_acquire) >= expected_value;
+    };
+    if (reached()) {
+        return true;
+    }
+    const std::stop_callback wake{stop_token, [this] {
+        std::scoped_lock lk(guard);
+        wait_host_cv.notify_all();
+    }};
+    std::unique_lock lk(guard);
+    wait_host_cv.wait(lk, [&] { return reached() || stop_token.stop_requested(); });
+    return reached();
+}
+
 bool SyncpointManager::WaitHostFor(u32 syncpoint_id, u32 expected_value,
                                    std::chrono::milliseconds timeout) {
     if (!IsValidSyncpoint(syncpoint_id)) {

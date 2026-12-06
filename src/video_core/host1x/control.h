@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include <stop_token>
+
 #include "common/common_types.h"
 
 namespace Tegra::Host1x {
@@ -22,10 +24,9 @@ public:
         WaitSyncpt32 = 0x50,
     };
 
-    /// Writes the method into the state, Invoke Execute() if encountered
-    void ProcessMethod(Host1x& host1x, Method method, u32 argument);
-    /// For Host1x, execute is waiting on a syncpoint previously written into the state
-    void Execute(Host1x& host1x, u32 data);
+    void ProcessMethod(Host1x& host1x, Method method, u32 argument,
+                       const std::stop_token& stop_token);
+    void Execute(Host1x& host1x, u32 data, const std::stop_token& stop_token);
 
     u32 syncpoint_value{};
 };

@@ -51,11 +51,11 @@ CDmaPusher::CDmaPusher(Host1x::Host1x& host1x_, s32 id)
                 if (mask != 0) {
                     const auto lbs = static_cast<u32>(std::countr_zero(mask));
                     mask &= ~(1U << lbs);
-                    ExecuteCommand(method_offset + lbs, value.raw);
+                    ExecuteCommand(method_offset + lbs, value.raw, stop_token);
                     continue;
                 } else if (count != 0) {
                     --count;
-                    ExecuteCommand(method_offset, value.raw);
+                    ExecuteCommand(method_offset, value.raw, stop_token);
                     if (incrementing) {
                         ++method_offset;
                     }
@@ -82,7 +82,7 @@ CDmaPusher::CDmaPusher(Host1x::Host1x& host1x_, s32 id)
                 case ChSubmissionMode::Immediate: {
                     const u32 data = value.value & 0xfff;
                     method_offset = value.method_offset;
-                    ExecuteCommand(method_offset, data);
+                    ExecuteCommand(method_offset, data, stop_token);
                     break;
                 }
                 default:
@@ -110,11 +110,11 @@ void CDmaPusher::StopThread() {
     }
 }
 
-void CDmaPusher::ExecuteCommand(u32 method, u32 arg) {
+void CDmaPusher::ExecuteCommand(u32 method, u32 arg, const std::stop_token& stop_token) {
     switch (current_class) {
     case ChClassId::Control:
         LOG_TRACE(Service_NVDRV, "Class {} method {:#x} arg {:#x}", u32(current_class), method, arg);
-        host_processor.ProcessMethod(host1x, Host1x::Control::Method(method), arg);
+        host_processor.ProcessMethod(host1x, Host1x::Control::Method(method), arg, stop_token);
         break;
     default:
         if (method < ThiRegisters::NUM_REGS) {
