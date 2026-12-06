@@ -581,6 +581,21 @@ source and author in its message.
   [Hydro74000/Edlws](https://github.com/Hydro74000/Edlws) (Hydro74000: `53ac6f38db`),
   [javocsoft/Kaichii](https://github.com/javocsoft/Kaichii) (JavocSoft: `503bedf36a`) and
   [Diriande/Fritchii](https://github.com/Diriande/Fritchii) (Diriande: `0794dd12e0`).
+- Audio stop hangs and settings/cache persistence fixes of the fork-scan item 24 (stop-aware
+  `AudioRenderer::Wait`/`Stop` and restart cleanup, `SinkStream::WaitingForSpace` test hook,
+  `IOFile::Close` status, `EEXIST`-safe atomic config writes, serialized atomic play-time saves,
+  watchdog-guarded stuck-stop exit, `PipelineCache` shutdown serialization drain, 10 GiB
+  Mesa/NVIDIA shader disk cache defaults, and crash-safe NUP spill unlinking and cleanup):
+  [danieljesus/Lichii](https://github.com/danieljesus/Lichii) (danieljesus: `05370fb4b6`,
+  `ba0849b64c`, `dd4b3ffc3c`),
+  [myshadowww/Lichii](https://github.com/myshadowww/Lichii) (Zortos: `10695b0822`, port of
+  zortos293/Eglantine `269be4bda0` by Pablo, capy-ai[bot]),
+  [Hydro74000/Edlws](https://github.com/Hydro74000/Edlws) (Hydro74000: `2781492861`),
+  [liomaroliveira/Lichii](https://github.com/liomaroliveira/Lichii) (liomaroliveira:
+  `2fb1ba80db`) and
+  [zortos293/Eglantine](https://github.com/zortos293/Eglantine) (Zortos: `ccac4aca3a`, port of
+  Eglantine-Community/Eglantine `66194ad24c` by kraibse, capy-ai[bot]; twins
+  pavelgajdo/Hokkaido `080256ef1e`, kelvenlaw/Eglantine `66194ad24c`).
 
 ## License
 
