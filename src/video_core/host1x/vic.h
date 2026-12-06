@@ -621,10 +621,18 @@ private:
 
     VicRegisters regs{};
 
+    bool FitsSurface(u32 width, u32 height) noexcept;
+
     bool ValidBlockHeight(u32 block_height) noexcept;
 
     Common::ScratchBuffer<u8> swizzle_scratch;
     Common::ScratchBuffer<u8> chroma_swizzle_scratch;
+    size_t output_cleared{};
+    size_t slot_cleared{};
+    size_t luma_cleared{};
+    size_t chroma_cleared{};
+    size_t swizzle_cleared{};
+    size_t chroma_swizzle_cleared{};
     Common::ScratchBuffer<Tegra::Host1x::Pixel> output_surface;
     Common::ScratchBuffer<Tegra::Host1x::Pixel> slot_surface;
     Common::ScratchBuffer<u8> luma_scratch;
@@ -635,6 +643,7 @@ private:
     bool has_decoded_frame{};
     bool logged_block_height{};
     bool logged_block_kind{};
+    bool logged_large_surface{};
     u32 syncpoint;
 };
 

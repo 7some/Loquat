@@ -10,6 +10,8 @@
 
 namespace Tegra::Host1x::VicGeometry {
 
+inline constexpr u32 MaxSurfaceDimension = 4096;
+
 inline constexpr u32 MaxBlockHeight = 5;
 
 void SwizzleSurface(std::span<u8> output, u32 out_stride, std::span<const u8> input, u32 in_stride,
