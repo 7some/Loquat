@@ -1,16 +1,20 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <latch>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "common/thread_worker.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 
 namespace {
@@ -142,4 +146,37 @@ TEST_CASE("SerializeVulkanPipelineCacheData keeps existing file intact on incomp
     REQUIRE(written.size() == 8 + sizeof(u32) + 4);
     CHECK(written.substr(written.size() - 4) == std::string({'A', 'B', 'C', 3}));
     CHECK_FALSE(std::filesystem::exists(cache_path.string() + ".tmp"));
+}
+
+TEST_CASE("PipelineCache shutdown drains queued serialization tasks before finalizing",
+          "[video_core][vulkan_pipeline_cache_data][pipeline_cache_shutdown_flush]") {
+    std::atomic<int> serialized{0};
+    int serialized_at_finalize = -1;
+    std::latch first_started{1};
+    std::latch release_first{1};
+    std::jthread releaser;
+    {
+        Common::ThreadWorker serialization_thread{1, "TestVkPipelineSerialization"};
+        serialization_thread.QueueWork([&] {
+            first_started.count_down();
+            release_first.wait();
+            serialized.fetch_add(1, std::memory_order_relaxed);
+        });
+        serialization_thread.QueueWork([&] {
+            serialized.fetch_add(1, std::memory_order_relaxed);
+        });
+        first_started.wait();
+        releaser = std::jthread([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds{25});
+            release_first.count_down();
+        });
+        Vulkan::FlushPipelineSerializationForShutdown(serialization_thread, [&] {
+            serialized_at_finalize = serialized.load(std::memory_order_relaxed);
+        });
+    }
+    CHECK(serialized.load() == 2);
+    CHECK(serialized_at_finalize == 2);
+
+    Common::ThreadWorker empty_worker{1, "TestVkPipelineSerializationEmpty"};
+    Vulkan::FlushPipelineSerializationForShutdown(empty_worker, {});
 }

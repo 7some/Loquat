@@ -827,12 +827,22 @@ bool PreloadAllPipelines() {
 }
 } // Anonymous namespace
 
-PipelineCache::~PipelineCache() {
-    SaveUsedPipelines();
-    if (use_vulkan_pipeline_cache && !vulkan_pipeline_cache_filename.empty()) {
-        SerializeVulkanPipelineCache(vulkan_pipeline_cache_filename, vulkan_pipeline_cache,
-                                     CACHE_VERSION);
+void FlushPipelineSerializationForShutdown(Common::ThreadWorker& serialization_thread,
+                                           const std::function<void()>& finalize) {
+    serialization_thread.WaitForRequests();
+    if (finalize) {
+        finalize();
     }
+}
+
+PipelineCache::~PipelineCache() {
+    FlushPipelineSerializationForShutdown(serialization_thread, [this] {
+        SaveUsedPipelines();
+        if (use_vulkan_pipeline_cache && !vulkan_pipeline_cache_filename.empty()) {
+            SerializeVulkanPipelineCache(vulkan_pipeline_cache_filename, vulkan_pipeline_cache,
+                                         CACHE_VERSION);
+        }
+    });
 }
 
 void PipelineCache::SaveUsedPipelines() {

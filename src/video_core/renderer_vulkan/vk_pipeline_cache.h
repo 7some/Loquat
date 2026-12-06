@@ -113,6 +113,9 @@ bool SerializeVulkanPipelineCacheData(
     const std::function<VkResult(size_t* size, void* data)>& read, u32 cache_version,
     int attempts = 4);
 
+void FlushPipelineSerializationForShutdown(Common::ThreadWorker& serialization_thread,
+                                           const std::function<void()>& finalize);
+
 using VideoCommon::GraphicsEnvironment;
 using VideoCommon::ShaderInfo;
 
