@@ -15,6 +15,7 @@ list(REMOVE_ITEM test_sources
     frontend_common/config_persistence.cpp
     input_common/gc_adapter_libusb.cpp
     input_common/silent_controller.cpp
+    qt_common/emu_thread_stop.cpp
     qt_common/game_list_patch_cache.cpp
     qt_common/qt_config_ban_list.cpp
     qt_common/session_transitions.cpp
@@ -90,11 +91,12 @@ endforeach()
 target_include_directories(tests PRIVATE ${PERMUTED_SHADER_DIR})
 
 if (ENABLE_QT)
-    target_sources(tests PRIVATE qt_common/qt_config_ban_list.cpp
+    target_sources(tests PRIVATE qt_common/emu_thread_stop.cpp
+                                 qt_common/qt_config_ban_list.cpp
                                  qt_common/game_list_patch_cache.cpp
                                  qt_common/session_transitions.cpp
                                  yuzu/input_update_timer.cpp)
-    target_link_libraries(tests PRIVATE qt_common input_common Qt6::Core Qt6::Gui SimpleIni::SimpleIni)
+    target_link_libraries(tests PRIVATE qt_common input_common Qt6::Core Qt6::Gui Qt6::Widgets SimpleIni::SimpleIni)
     # QtConfig rewrites global Settings/UISettings, so it runs in its own process.
     add_test(NAME qt_config_ban_list COMMAND tests "[qt_config]")
 endif()

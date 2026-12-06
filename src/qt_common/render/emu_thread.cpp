@@ -39,7 +39,9 @@ void EmuThread::run() {
     gpu.ReleaseContext();
     gpu.Start();
 
-    QtCommon::system->GetCpuManager().OnGpuReady();
+    if (!stop_token.stop_requested()) {
+        QtCommon::system->GetCpuManager().OnGpuReady();
+    }
 
     if (QtCommon::system->DebuggerEnabled()) {
         QtCommon::system->InitializeDebugger();

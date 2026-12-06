@@ -16,6 +16,7 @@
 #include "core/hle/kernel/k_thread.h"
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/kernel/physical_core.h"
+#include "core/test_seam.h"
 #include "video_core/gpu.h"
 
 namespace Core {
@@ -186,6 +187,7 @@ void CpuManager::RunThread(std::stop_token token, std::size_t core) {
     if (!gpu_barrier->Sync(token)) {
         return;
     }
+    ORCHID_TEST_SEAM("cpu_manager:core-started");
 
     if (!is_async_gpu && !is_multicore) {
         system.GPU().ObtainContext();
