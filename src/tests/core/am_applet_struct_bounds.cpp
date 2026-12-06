@@ -10,12 +10,14 @@
 
 #include "core/core.h"
 #include "core/core_timing.h"
+#include "core/frontend/applets/general.h"
 #include "core/frontend/applets/mii_edit.h"
 #include "core/hle/kernel/k_port.h"
 #include "core/hle/kernel/k_thread.h"
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/service/am/applet.h"
 #include "core/hle/service/am/applet_data_broker.h"
+#include "core/hle/service/am/frontend/applet_general.h"
 #include "core/hle/service/am/frontend/applet_mii_edit.h"
 #include "core/hle/service/am/service/storage.h"
 #include "core/hle/service/mii/mii.h"
@@ -51,7 +53,7 @@ struct AppletStructHarness {
         auto manager = std::make_shared<Service::Mii::MiiManager>();
         mii_service = std::make_shared<Service::Mii::IStaticService>(system, "mii:e", manager,
                                                                      false);
-        REQUIRE(system.ServiceManager()
+        REQUIRE(system.InitializeServiceManagerForTest()
                     .RegisterService(&mii_port, "mii:e", 4,
                                      [this] { return mii_service; })
                     .IsSuccess());
@@ -60,8 +62,9 @@ struct AppletStructHarness {
     ~AppletStructHarness() {
         if (mii_port != nullptr) {
             system.ServiceManager().UnregisterService("mii:e");
-            mii_port->Close();
+            mii_port->Close(system.Kernel());
             mii_port = nullptr;
+            system.ResetServiceManagerForTest();
         }
         mii_service.reset();
         applet.reset();
@@ -86,6 +89,44 @@ struct AppletStructHarness {
         REQUIRE(storage != nullptr);
         return storage->GetData();
     }
+};
+
+std::vector<u8> MakeCommonArgsStorage() {
+    Service::AM::CommonArguments args{};
+    args.arguments_version = Service::AM::CommonArgumentVersion::Version3;
+    args.size = Service::AM::CommonArgumentSize::Version3;
+    args.library_version = 1;
+    std::vector<u8> out(sizeof(args));
+    std::memcpy(out.data(), &args, sizeof(args));
+    return out;
+}
+
+class RecordingParentalControlsFrontend final : public Core::Frontend::ParentalControlsApplet {
+public:
+    void Close() const override {}
+    void VerifyPIN(std::function<void(bool)> finished, bool suspend) override {
+        verify_pin_calls++;
+        last_suspend = suspend;
+        finished(true);
+    }
+    void VerifyPINForSettings(std::function<void(bool)> finished) override {
+        verify_pin_settings_calls++;
+        finished(true);
+    }
+    void RegisterPIN(std::function<void()> finished) override {
+        register_pin_calls++;
+        finished();
+    }
+    void ChangePIN(std::function<void()> finished) override {
+        change_pin_calls++;
+        finished();
+    }
+
+    int verify_pin_calls{};
+    int verify_pin_settings_calls{};
+    int register_pin_calls{};
+    int change_pin_calls{};
+    bool last_suspend{};
 };
 
 }
@@ -147,5 +188,44 @@ TEST_CASE("MiiEdit bounds guest storage copies for common and versioned inputs",
         MiiEditAppletOutput parsed{};
         std::memcpy(&parsed, out.data(), sizeof(parsed));
         CHECK(parsed.result == MiiEditResult::Success);
+    }
+}
+
+TEST_CASE("Auth bounds guest storage copy for Arg struct",
+          "[am][am_applet_struct_bounds][auth_bounds]") {
+    using namespace Service::AM;
+    using namespace Service::AM::Frontend;
+
+    SECTION("handles empty and short storages with remaining fields zeroed") {
+        for (const std::vector<u8>& payload : std::vector<std::vector<u8>>{
+                 {},
+                 {0, 0, 0, 0, 0, 0, 0, 0},
+             }) {
+            AppletStructHarness h;
+            RecordingParentalControlsFrontend frontend;
+            h.PushIn(MakeCommonArgsStorage());
+            h.PushIn(payload);
+            Auth auth{h.system, h.applet, LibraryAppletMode::AllForeground, frontend};
+            auth.Initialize();
+            auth.Execute();
+            CHECK(frontend.verify_pin_calls == 1);
+            CHECK(frontend.last_suspend == false);
+            CHECK(auth.GetStatus().IsSuccess());
+        }
+    }
+
+    SECTION("preserves well-formed 12-byte Arg storage") {
+        AppletStructHarness h;
+        RecordingParentalControlsFrontend frontend;
+        h.PushIn(MakeCommonArgsStorage());
+        std::vector<u8> full_arg(0xC, 0);
+        full_arg[8] = 1;
+        full_arg[10] = 1;
+        h.PushIn(std::move(full_arg));
+        Auth auth{h.system, h.applet, LibraryAppletMode::AllForeground, frontend};
+        auth.Initialize();
+        auth.Execute();
+        CHECK(frontend.verify_pin_settings_calls == 1);
+        CHECK(auth.GetStatus().IsSuccess());
     }
 }

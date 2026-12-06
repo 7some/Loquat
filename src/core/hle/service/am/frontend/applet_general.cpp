@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include "common/assert.h"
 #include "common/hex_util.h"
 #include "common/logging.h"
@@ -63,7 +64,9 @@ void Auth::Initialize() {
     static_assert(sizeof(Arg) == 0xC, "Arg (AuthApplet) has incorrect size.");
 
     Arg arg{};
-    std::memcpy(&arg, data.data(), sizeof(Arg));
+    if (const std::size_t len = (std::min)(data.size(), sizeof(Arg)); len > 0) {
+        std::memcpy(&arg, data.data(), len);
+    }
 
     type = arg.type;
     arg0 = arg.arg0;
