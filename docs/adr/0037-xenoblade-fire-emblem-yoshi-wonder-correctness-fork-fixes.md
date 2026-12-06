@@ -97,10 +97,10 @@ that file.
   instead of clamping to 3 coordinates (which over-counted dimension 4/6 and under-counted 7 in
   `RegisterOperands`/`PrepareRegisterPressure` and reported a span error before the mode check,
   though both lowerings already rejected every dimension `>= 4`);
-  (2) TMML's inner register bounds in `lower_to_maxwell_upstream.h` and `lower_to_maxwell.h` no
-  longer hardcode `246` — guest register and span bounds come from the shared table against
-  `reserved` via `TmmlCoordinateCount`/`TmmlSourceACount`, leaving only explicit RZ (`255`) and
-  uniform-handle (`~0U` / `255`) rejections inside the opcode cases;
+  (2) TMML's inner register bounds in `lower_to_maxwell_upstream.h` no longer hardcode `246` —
+  guest register and span bounds come from the shared table against `reserved` via
+  `TmmlCoordinateCount`/`TmmlSourceACount`, leaving only explicit RZ (`255`) and uniform-handle
+  (`~0U` / `255`) rejections inside the opcode case;
   (3) the parity test covers every fixture including fallback-only forms (`TMML.B`, `TMML.U`,
   `TMML` 1D/3D/cube, and `UR28+` boundary `214`), checking cross-lowering span-error parity,
   two-stage primary-then-fallback dispatch, and equivalent fallback request forms (opener order,
