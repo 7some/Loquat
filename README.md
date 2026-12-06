@@ -540,6 +540,24 @@ source and author in its message.
   `8e6e2280a2`, twin `2b37484503`),
   [Takoroka/Eglantine](https://github.com/Takoroka/Eglantine) (Takoroka: `2989d5a938`) and
   [Reiixan/Lichii](https://github.com/Reiixan/Lichii) (Hugo: `2fecf9b944`).
+- NX2 video decoder and session lifetime fixes of the fork-scan item 24 (RGBA/BGRA output row-pitch
+  check, VP9 range encoder carries and frame-gen pacing, Host1x syncpoint mirror order, per-stream
+  EOS frame, output-ready wakeup on full input queue, bounded decoder image pools and memory
+  extents, in-flight frame write serialization on destroy, guest-closed raw session ref release,
+  shared NVDRV `HeapMapper` SMMU lifetime, `FlatAllocator` wrap-around/cursor rollback and
+  `nvhost_as_gpu` aligned unmap/unpin ordering):
+  [swizardlv/Eglantine](https://github.com/swizardlv/Eglantine) (swizard: `46b4192e23`),
+  [javocsoft/Kaichii](https://github.com/javocsoft/Kaichii) (JavocSoft: `489c9aa45f`),
+  [Djihads80/Eglantine](https://github.com/Djihads80/Eglantine) (Rhys Denno: `3c1a072b42`),
+  [Takoroka/Eglantine](https://github.com/Takoroka/Eglantine) (Takoroka: `989886e33f`),
+  [Dranlion/Lichii](https://github.com/Dranlion/Lichii) (pavelgajdo: `f4aa8e2944`),
+  [atmanli/Lichii](https://github.com/atmanli/Lichii) (danieljesus: `5b7329ac22`, `c18fc74b14`,
+  `deeeb244a3`, `ca82ae5d01`),
+  [joebenberry-afk/Eglantine](https://github.com/joebenberry-afk/Eglantine) (joebenberry-afk:
+  `9f7a3d7f48`),
+  [Amnesia1000/Fritchii](https://github.com/Amnesia1000/Fritchii) (Frizti: `1769f3a272`, port of
+  zortos293/Lichii #1218 by Nanoc6 and PantACRO4life) and
+  [Hengle/Lichii](https://github.com/Hengle/Lichii) (zortos293, capy-ai[bot]: `328ffe82d7`).
 
 ## License
 
