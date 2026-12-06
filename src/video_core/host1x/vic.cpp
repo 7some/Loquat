@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2020 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <array>
 #include <tuple>
 #include <stdint.h>
@@ -35,8 +36,8 @@ extern "C" {
 #include "video_core/host1x/host1x.h"
 #include "video_core/host1x/nvdec.h"
 #include "video_core/host1x/vic.h"
+#include "video_core/host1x/vic_geometry.h"
 #include "video_core/memory_manager.h"
-#include "video_core/textures/decoders.h"
 
 #if defined(ARCHITECTURE_x86_64)
 #include "common/cpu_features.h"
@@ -60,26 +61,6 @@ static bool HasSSE41() {
 #else
     return false;
 #endif
-}
-
-void SwizzleSurface(std::span<u8> output, u32 out_stride, std::span<const u8> input, u32 in_stride, u32 height) noexcept {
-    //// Taken from https://github.com/averne/FFmpeg/blob/nvtegra/libavutil/hwcontext_nvtegra.c#L949
-    /// Can only handle block height == 1.
-    u32 const x_mask = 0xFFFFFFD2u, y_mask = 0x2Cu;
-    u32 offs_x = 0, offs_y = 0;
-    for (size_t y = 0; y < height; y += 2) {
-        auto dst_line = output.data() + offs_y * 16;
-        auto const src_line = input.data() + u32(y) * (in_stride / 16) * 16;
-
-        auto offs_line = offs_x;
-        for (u32 x = 0; x < in_stride; x += 16) {
-            std::memcpy(&dst_line[offs_line * 16], &src_line[x], 16);
-            std::memcpy(&dst_line[offs_line * 16 + 16], &src_line[x + in_stride], 16);
-            offs_line = (offs_line - x_mask) & x_mask;
-        }
-        offs_y = (offs_y - y_mask) & y_mask;
-        offs_x += offs_y ? 0 : out_stride; // Wrap into next tile row
-    }
 }
 
 } // namespace
@@ -695,6 +676,18 @@ void Vic::Blend(const ConfigStruct& config, const SlotStruct& slot, VideoPixelFo
     }
 }
 
+bool Vic::ValidBlockHeight(u32 block_height) noexcept {
+    if (block_height <= VicGeometry::MaxBlockHeight) {
+        return true;
+    }
+    if (!logged_block_height) {
+        logged_block_height = true;
+        LOG_ERROR(HW_GPU, "Vic {} has an output block height {} past {}: not written", id,
+                  block_height, VicGeometry::MaxBlockHeight);
+    }
+    return false;
+}
+
 void Vic::WriteY8__V8U8_N420(const OutputSurfaceConfig& output_surface_config) noexcept {
     constexpr u32 BytesPerPixel = 1;
 
@@ -876,8 +869,11 @@ void Vic::WriteY8__V8U8_N420(const OutputSurfaceConfig& output_surface_config) n
     switch (output_surface_config.out_block_kind) {
     case BlkKind::Generic_16Bx2: {
         u32 const block_height = u32(output_surface_config.out_block_height);
-        auto const out_luma_swizzle_size = Texture::CalculateSize(true, BytesPerPixel, out_luma_width, out_luma_height, 1, block_height, 0);
-        auto const out_chroma_swizzle_size = Texture::CalculateSize(true, BytesPerPixel * 2, out_chroma_width, out_chroma_height, 1, block_height, 0);
+        if (!ValidBlockHeight(block_height)) {
+            break;
+        }
+        auto const out_luma_swizzle_size = VicGeometry::BlockLinearSize(out_luma_stride, out_luma_height, block_height);
+        auto const out_chroma_swizzle_size = VicGeometry::BlockLinearSize(out_chroma_stride, out_chroma_height, block_height);
 
         LOG_TRACE(HW_GPU, "Writing Y8__V8U8_N420 swizzled frame\n"
             "\tinput surface {}x{} stride {} size {:#x}\n"
@@ -893,14 +889,17 @@ void Vic::WriteY8__V8U8_N420(const OutputSurfaceConfig& output_surface_config) n
         chroma_scratch.resize_destructive(out_chroma_size);
         Decode(luma_scratch.data(), chroma_scratch.data());
 
-        Tegra::Memory::GpuGuestMemoryScoped<u8, Core::Memory::GuestMemoryFlags::SafeWrite> out_luma(host1x.gmmu_manager, regs.output_surface.luma.Address(), out_luma_swizzle_size, &swizzle_scratch);
-        Tegra::Memory::GpuGuestMemoryScoped<u8, Core::Memory::GuestMemoryFlags::SafeWrite> out_chroma(host1x.gmmu_manager, regs.output_surface.chroma_u.Address(), out_chroma_swizzle_size, &swizzle_scratch);
-        if (block_height == 1) {
-            SwizzleSurface(out_luma, out_luma_stride, luma_scratch, out_luma_stride, out_luma_height);
-            SwizzleSurface(out_chroma, out_chroma_stride, chroma_scratch, out_chroma_stride, out_chroma_height);
-        } else {
-            Texture::SwizzleTexture(out_luma, luma_scratch, BytesPerPixel, out_luma_width, out_luma_height, 1, block_height, 0, 1);
-            Texture::SwizzleTexture(out_chroma, chroma_scratch, BytesPerPixel, out_chroma_width, out_chroma_height, 1, block_height, 0, 1);
+        bool swizzled;
+        {
+            Tegra::Memory::GpuGuestMemoryScoped<u8, Core::Memory::GuestMemoryFlags::SafeWrite> out_luma(host1x.gmmu_manager, regs.output_surface.luma.Address(), out_luma_swizzle_size, &swizzle_scratch);
+            swizzled = VicGeometry::SwizzleBlockLinear(out_luma, luma_scratch, out_luma_stride, out_luma_height, block_height);
+        }
+        if (swizzled) {
+            Tegra::Memory::GpuGuestMemoryScoped<u8, Core::Memory::GuestMemoryFlags::SafeWrite> out_chroma(host1x.gmmu_manager, regs.output_surface.chroma_u.Address(), out_chroma_swizzle_size, &chroma_swizzle_scratch);
+            swizzled = VicGeometry::SwizzleBlockLinear(out_chroma, chroma_scratch, out_chroma_stride, out_chroma_height, block_height);
+        }
+        if (!swizzled) {
+            LOG_ERROR(HW_GPU, "Vic {} could not swizzle its Y8/V8U8 output", id);
         }
     } break;
     case BlkKind::Pitch: {
@@ -926,7 +925,11 @@ void Vic::WriteY8__V8U8_N420(const OutputSurfaceConfig& output_surface_config) n
         host1x.gmmu_manager.WriteBlock(regs.output_surface.chroma_u.Address(), chroma_scratch.data(), out_chroma_size);
     } break;
     default:
-        UNREACHABLE();
+        if (!logged_block_kind) {
+            logged_block_kind = true;
+            LOG_ERROR(HW_GPU, "Vic {} has an output block kind {} it cannot write", id,
+                      u32(output_surface_config.out_block_kind.Value()));
+        }
         break;
     }
 }
@@ -1048,7 +1051,10 @@ void Vic::WriteABGR(const OutputSurfaceConfig& output_surface_config, VideoPixel
     switch (output_surface_config.out_block_kind) {
     case BlkKind::Generic_16Bx2: {
         const u32 block_height = u32(output_surface_config.out_block_height);
-        auto const out_swizzle_size = Texture::CalculateSize(true, BytesPerPixel, out_luma_width, out_luma_height, 1, block_height, 0);
+        if (!ValidBlockHeight(block_height)) {
+            break;
+        }
+        auto const out_swizzle_size = VicGeometry::BlockLinearSize(out_luma_stride, out_luma_height, block_height);
         LOG_TRACE(HW_GPU, "Writing ABGR swizzled frame\n"
             "\tinput surface {}x{} stride {} size {:#x}\n"
             "\toutput surface {}x{} stride {} size {:#x} block height {} swizzled size {:#x}",
@@ -1059,10 +1065,8 @@ void Vic::WriteABGR(const OutputSurfaceConfig& output_surface_config, VideoPixel
         Decode(luma_scratch.data(), output_surface.data());
 
         Tegra::Memory::GpuGuestMemoryScoped<u8, Core::Memory::GuestMemoryFlags::SafeWrite> out_luma(host1x.gmmu_manager, regs.output_surface.luma.Address(), out_swizzle_size, &swizzle_scratch);
-        if (block_height == 1) {
-            SwizzleSurface(out_luma, out_luma_stride, luma_scratch, out_luma_stride, out_luma_height);
-        } else {
-            Texture::SwizzleTexture(out_luma, luma_scratch, BytesPerPixel, out_luma_width, out_luma_height, 1, block_height, 0, 1);
+        if (!VicGeometry::SwizzleBlockLinear(out_luma, luma_scratch, out_luma_stride, out_luma_height, block_height)) {
+            LOG_ERROR(HW_GPU, "Vic {} could not swizzle its ABGR output", id);
         }
     } break;
     case BlkKind::Pitch: {
@@ -1077,7 +1081,11 @@ void Vic::WriteABGR(const OutputSurfaceConfig& output_surface_config, VideoPixel
         Decode(out_luma.data(), output_surface.data());
     } break;
     default:
-        UNREACHABLE();
+        if (!logged_block_kind) {
+            logged_block_kind = true;
+            LOG_ERROR(HW_GPU, "Vic {} has an output block kind {} it cannot write", id,
+                      u32(output_surface_config.out_block_kind.Value()));
+        }
         break;
     }
 }
