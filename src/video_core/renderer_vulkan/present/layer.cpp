@@ -264,6 +264,9 @@ void Layer::SetAntiAliasPass(const Device& device) {
 
     anti_alias_setting = filters.get_anti_aliasing();
 
+    WaitBeforeReplacingAntiAlias(!std::holds_alternative<std::monostate>(anti_alias),
+                                 resource_ticks, [this](u64 tick) { scheduler.Wait(tick); });
+
     const VkExtent2D render_area{
         .width = Settings::values.resolution_info.ScaleUp(raw_width),
         .height = Settings::values.resolution_info.ScaleUp(raw_height),

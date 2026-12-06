@@ -7,6 +7,7 @@
 #pragma once
 
 #include <optional>
+#include <span>
 #include <variant>
 
 #include "common/math_util.h"
@@ -48,6 +49,17 @@ class MemoryAllocator;
 struct PresentPushConstants;
 class RasterizerVulkan;
 class Scheduler;
+
+template <typename WaitFn>
+void WaitBeforeReplacingAntiAlias(bool has_active_pass, std::span<const u64> ticks,
+                                  WaitFn&& wait_tick) {
+    if (!has_active_pass) {
+        return;
+    }
+    for (const u64 tick : ticks) {
+        wait_tick(tick);
+    }
+}
 
 class Layer final {
 public:
