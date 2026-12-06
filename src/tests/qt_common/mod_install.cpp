@@ -80,3 +80,82 @@ TEST_CASE("ExtractMod reports filesystem errors via Critical dialog instead of t
     CHECK(stub.Messages().front().text.contains(QStringLiteral("Could not unpack the mod archive.")));
 }
 #endif
+
+TEST_CASE("GetModFolders never deletes an existing folder when naming a mod",
+          "[qt_common][mod_install]") {
+    namespace fs = std::filesystem;
+    QtCommonTestStub::ScopedFrontendStub stub;
+
+    const auto root =
+        fs::temp_directory_path() /
+        ("orchid-mod-rename-guard-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto mods_parent = root / "mods";
+    const auto mod_dir = mods_parent / "my_mod";
+    const auto user_folder = mods_parent / "user_folder";
+    const auto outside_folder = root / "outside_folder";
+    REQUIRE(fs::create_directories(mod_dir / "romfs"));
+    REQUIRE(fs::create_directories(user_folder));
+    REQUIRE(fs::create_directories(outside_folder));
+    {
+        std::ofstream patch{mod_dir / "romfs" / "patch.bin", std::ios::binary};
+        patch << "mod";
+        std::ofstream user_file{user_folder / "keep.txt", std::ios::binary};
+        user_file << "user-data";
+        std::ofstream outside_file{outside_folder / "keep.txt", std::ios::binary};
+        outside_file << "outside-data";
+    }
+    SCOPE_EXIT {
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    };
+
+    stub.SetNextTextInput(QStringLiteral("user_folder"));
+    const auto collided =
+        QtCommon::Mod::GetModFolders(QString::fromStdString(mod_dir.string()), QString());
+    CHECK(collided.isEmpty());
+    CHECK(fs::exists(user_folder / "keep.txt"));
+    CHECK(fs::exists(mod_dir / "romfs" / "patch.bin"));
+    REQUIRE(stub.Messages().size() == 1);
+    CHECK(stub.Messages().front().icon == QtCommon::Frontend::Icon::Critical);
+    CHECK(stub.Messages().front().title == QStringLiteral("Mod Install Failed"));
+    CHECK(stub.Messages().front().text.contains(QStringLiteral("user_folder")));
+
+    for (const char* unsafe_name : {"../outside_folder", "nested/name", "nested\\name", "..", "."}) {
+        stub.ClearMessages();
+        stub.SetNextTextInput(QString::fromUtf8(unsafe_name));
+        const auto rejected =
+            QtCommon::Mod::GetModFolders(QString::fromStdString(mod_dir.string()), QString());
+        CHECK(rejected.isEmpty());
+        CHECK(fs::exists(outside_folder / "keep.txt"));
+        CHECK(fs::exists(mod_dir / "romfs" / "patch.bin"));
+        REQUIRE(stub.Messages().size() == 1);
+        CHECK(stub.Messages().front().icon == QtCommon::Frontend::Icon::Critical);
+    }
+
+    const auto plain_dir = root / "plain_mod";
+    REQUIRE(fs::create_directories(plain_dir));
+    {
+        std::ofstream raw{plain_dir / "file.bin", std::ios::binary};
+        raw << "raw";
+    }
+    stub.ClearMessages();
+    stub.SetNextTextInput(QString::fromStdString(outside_folder.string()));
+    stub.SetNextChoice(0);
+    const auto rejected_manual =
+        QtCommon::Mod::GetModFolders(QString::fromStdString(plain_dir.string()), QString());
+    CHECK(rejected_manual.isEmpty());
+    CHECK(fs::exists(outside_folder / "keep.txt"));
+    REQUIRE(stub.Messages().size() == 1);
+    CHECK(stub.Messages().front().icon == QtCommon::Frontend::Icon::Critical);
+
+    stub.ClearMessages();
+    stub.SetNextTextInput(QStringLiteral("renamed_mod"));
+    const auto renamed =
+        QtCommon::Mod::GetModFolders(QString::fromStdString(mod_dir.string()), QString());
+    REQUIRE(renamed.size() == 1);
+    CHECK(renamed.front() == QString::fromStdString((mods_parent / "renamed_mod").string()));
+    CHECK(fs::exists(mods_parent / "renamed_mod" / "romfs" / "patch.bin"));
+    CHECK(fs::exists(user_folder / "keep.txt"));
+    CHECK(stub.Messages().empty());
+}

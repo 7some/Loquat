@@ -9,6 +9,11 @@
 #include "qt_common/abstract/frontend.h"
 
 namespace QtCommon::Mod {
+static bool IsSafeModFolderName(const std::string& name) {
+    return !name.empty() && name != "." && name != ".." &&
+           name.find_first_of("/\\") == std::string::npos;
+}
+
 static QStringList GetModFoldersImpl(const QString& root, const QString& fallbackName) {
     namespace fs = std::filesystem;
 
@@ -50,6 +55,14 @@ static QStringList GetModFoldersImpl(const QString& root, const QString& fallbac
         if (name.isEmpty())
             return {};
 
+        const auto mod_name = name.toStdString();
+        if (!IsSafeModFolderName(mod_name)) {
+            QtCommon::Frontend::Critical(
+                tr("Mod Install Failed"),
+                tr("Mod name %1 cannot be used as a folder name.").arg(name));
+            return {};
+        }
+
         // if std_path is empty, frontend_common could not determine mod type and/or name.
         // so we have to prompt the user and set up the structure ourselves
         if (paths.empty()) {
@@ -85,7 +98,7 @@ static QStringList GetModFoldersImpl(const QString& root, const QString& fallbac
             }
 
             // now make a temp directory...
-            const auto mod_dir = fs::temp_directory_path() / "eden" / "mod" / name.toStdString();
+            const auto mod_dir = fs::temp_directory_path() / "eden" / "mod" / mod_name;
             const auto tmp = mod_dir / to_make;
             std::error_code ec;
             fs::remove_all(mod_dir, ec);
@@ -105,9 +118,16 @@ static QStringList GetModFoldersImpl(const QString& root, const QString& fallbac
             }
         } else {
             // Rename the existing mod folder.
-            const auto new_path = std_path.parent_path() / name.toStdString();
+            const auto new_path = std_path.parent_path() / mod_name;
             if (new_path != std_path) {
-                fs::remove_all(new_path);
+                std::error_code exists_ec;
+                if (fs::exists(fs::symlink_status(new_path, exists_ec))) {
+                    QtCommon::Frontend::Critical(
+                        tr("Mod Install Failed"),
+                        tr("A folder named %1 already exists.\nRename or remove it and try again.")
+                            .arg(QString::fromStdString(new_path.filename().string())));
+                    return {};
+                }
                 fs::rename(std_path, new_path);
             }
             std_path = new_path;
