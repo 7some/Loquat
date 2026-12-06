@@ -585,7 +585,24 @@ TEST_CASE("NUP reads zstd members above the memory cache through a temporary fil
         }
         REQUIRE(file->Read(reinterpret_cast<u8*>(chunk.data()), 10, large.size()) == 0);
 
+#ifdef _WIN32
         REQUIRE(std::distance(fs::directory_iterator(spill_dir), fs::directory_iterator{}) > 0);
+#else
+        REQUIRE(std::distance(fs::directory_iterator(spill_dir), fs::directory_iterator{}) == 0);
+#ifdef __linux__
+        std::size_t unlinked_bytes = 0;
+        std::error_code ec;
+        const auto prefix = fs::canonical(spill_dir, ec).string();
+        for (const auto& fd : fs::directory_iterator("/proc/self/fd", ec)) {
+            const auto target = fs::read_symlink(fd.path(), ec).string();
+            if (target.starts_with(prefix) && target.ends_with(" (deleted)")) {
+                const auto size = fs::file_size(fd.path(), ec);
+                unlinked_bytes += ec ? 0 : static_cast<std::size_t>(size);
+            }
+        }
+        REQUIRE(unlinked_bytes == large.size());
+#endif
+#endif
         REQUIRE(PackedTree(nup.GetRomFSDir(0)) == SourceTree(root / "Base/RomFS"));
         REQUIRE(nup.VerifyIntegrity({}) == Loader::ResultStatus::Success);
     }
@@ -6682,4 +6699,66 @@ TEST_CASE("NUP keeps non-upgrade add-on content out of the program RomFS",
         const NupRomFSView romfs{archive};
         CHECK(romfs.File("addon.bin") == std::nullopt);
     }
+}
+
+TEST_CASE("NUP removes only Orchid temporary spill files left by earlier runs",
+          "[nup][nup_spill_cleanup]") {
+    TempDir t;
+    const auto dir = t.path / "spill";
+    const auto dead_low = dir / "2147483646-0123456789abcdef-8.tmp";
+    const auto dead_high = dir / "4294967294-0123456789abcdef-8.tmp";
+    const auto own_pid = FileSys::NupContainer::CurrentProcessIdForSpills();
+    REQUIRE(own_pid != 0);
+    const auto own = dir / fmt::format("{}-0123456789abcdef-9.tmp", own_pid);
+    const auto legacy_old = dir / "0123456789abcdef-8.tmp";
+    const auto legacy_recent = dir / "fedcba9876543210-8.tmp";
+    const auto unrelated_tmp = dir / "unrelated.tmp";
+    const auto foreign_dash_tmp = dir / "foo-bar.tmp";
+    const auto zero_pid_tmp = dir / "0-0123456789abcdef-8.tmp";
+    const auto bad_hex_tmp = dir / "2147483646-0123456789abcdeg-8.tmp";
+    const auto bad_idx_tmp = dir / "2147483646-0123456789abcdef-x.tmp";
+    const auto non_tmp = dir / "notes.txt";
+    const auto victim = t.path / "victim.dat";
+
+    Put(dead_low, "dead owner low");
+    Put(dead_high, "dead owner high");
+    Put(own, "this process");
+    Put(legacy_old, "old build, old");
+    Put(legacy_recent, "old build, recent");
+    Put(unrelated_tmp, "not ours");
+    Put(foreign_dash_tmp, "not ours dash");
+    Put(zero_pid_tmp, "zero pid");
+    Put(bad_hex_tmp, "bad hex");
+    Put(bad_idx_tmp, "bad idx");
+    Put(non_tmp, "not tmp");
+    Put(victim, "symlink target");
+
+    const auto old_time = fs::file_time_type::clock::now() - std::chrono::hours{2};
+    for (const auto& p : {legacy_old, unrelated_tmp, foreign_dash_tmp, zero_pid_tmp, bad_hex_tmp,
+                          bad_idx_tmp}) {
+        fs::last_write_time(p, old_time);
+    }
+
+#ifndef _WIN32
+    const auto symlink_trap = dir / "2147483646-abcdef0123456789-7.tmp";
+    fs::create_symlink(victim, symlink_trap);
+#endif
+
+    FileSys::NupContainer::RemoveLeftoverSpills(dir);
+
+    CHECK_FALSE(fs::exists(dead_low));
+    CHECK_FALSE(fs::exists(dead_high));
+    CHECK(fs::exists(own));
+    CHECK_FALSE(fs::exists(legacy_old));
+    CHECK(fs::exists(legacy_recent));
+    CHECK(fs::exists(unrelated_tmp));
+    CHECK(fs::exists(foreign_dash_tmp));
+    CHECK(fs::exists(zero_pid_tmp));
+    CHECK(fs::exists(bad_hex_tmp));
+    CHECK(fs::exists(bad_idx_tmp));
+    CHECK(fs::exists(non_tmp));
+#ifndef _WIN32
+    CHECK(fs::is_symlink(symlink_trap));
+    CHECK(fs::exists(victim));
+#endif
 }

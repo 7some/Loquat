@@ -140,6 +140,9 @@ public:
     /// Quick magic check without a full parse.
     static bool IsNupFile(const VirtualFile& file);
 
+    static void RemoveLeftoverSpills(const std::filesystem::path& dir);
+    static u64 CurrentProcessIdForSpills();
+
     /// Recursively merges overlay into a copy of base; overlay paths win.
     static VirtualDir MergeShadowDirs(const VirtualDir& base, const VirtualDir& overlay);
 

@@ -6,10 +6,13 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <chrono>
 #include <cstddef>
 #include <cstring>
+#include <limits>
 #include <list>
 #include <map>
+#include <mutex>
 #include <random>
 #include <set>
 #include <span>
@@ -18,6 +21,17 @@
 #include <fmt/format.h>
 #include <openssl/evp.h>
 #include <zstd.h>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <cerrno>
+#include <csignal>
+#include <unistd.h>
+#endif
 
 #include "common/fs/path_util.h"
 #include "common/logging.h"
@@ -88,6 +102,107 @@ std::vector<std::pair<u64, VirtualDir>> NupContainer::GetSiblingProgramRomFS(
 namespace {
 
 constexpr u32 NoDir = 0xFFFFFFFF;
+u64 CurrentProcessId() {
+#ifdef _WIN32
+    return GetCurrentProcessId();
+#else
+    return static_cast<u64>(getpid());
+#endif
+}
+
+bool ProcessAlive(u64 pid) {
+#ifdef _WIN32
+    if (pid == 0 || pid > std::numeric_limits<DWORD>::max()) {
+        return false;
+    }
+    const HANDLE process =
+        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(pid));
+    if (process == nullptr) {
+        return GetLastError() == ERROR_ACCESS_DENIED;
+    }
+    DWORD code = 0;
+    const bool alive = GetExitCodeProcess(process, &code) && code == STILL_ACTIVE;
+    CloseHandle(process);
+    return alive;
+#else
+    if (pid == 0 || pid > static_cast<u64>(std::numeric_limits<pid_t>::max())) {
+        return false;
+    }
+    return kill(static_cast<pid_t>(pid), 0) == 0 || errno == EPERM;
+#endif
+}
+
+bool IsAllDigits(std::string_view text) {
+    return !text.empty() && std::ranges::all_of(text, [](char c) { return c >= '0' && c <= '9'; });
+}
+
+bool IsLowerHex16(std::string_view text) {
+    return text.size() == 16 && std::ranges::all_of(text, [](char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+    });
+}
+
+void RemoveSpillsOfEndedRuns(const std::filesystem::path& dir) {
+    std::error_code ec;
+    u64 removed = 0;
+    u64 bytes = 0;
+    const auto now = std::filesystem::file_time_type::clock::now();
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        std::error_code entry_ec;
+        const auto st = entry.symlink_status(entry_ec);
+        if (entry_ec || !std::filesystem::is_regular_file(st)) {
+            continue;
+        }
+        const auto name = entry.path().filename().string();
+        if (!name.ends_with(".tmp")) {
+            continue;
+        }
+        const std::string_view stem{name.data(), name.size() - 4};
+        const auto first_dash = stem.find('-');
+        if (first_dash == std::string_view::npos) {
+            continue;
+        }
+        const auto second_dash = stem.find('-', first_dash + 1);
+        bool leftover = false;
+        if (second_dash != std::string_view::npos) {
+            if (stem.find('-', second_dash + 1) != std::string_view::npos) {
+                continue;
+            }
+            const auto owner = stem.substr(0, first_dash);
+            const auto random_hex = stem.substr(first_dash + 1, second_dash - first_dash - 1);
+            const auto index = stem.substr(second_dash + 1);
+            if (!owner.empty() && owner.size() <= 10 && owner[0] != '0' && IsAllDigits(owner) &&
+                IsLowerHex16(random_hex) && IsAllDigits(index)) {
+                u64 pid = 0;
+                const auto [ptr, parse_ec] =
+                    std::from_chars(owner.data(), owner.data() + owner.size(), pid);
+                if (parse_ec == std::errc{} && ptr == owner.data() + owner.size()) {
+                    leftover = pid != CurrentProcessId() && !ProcessAlive(pid);
+                }
+            }
+        } else {
+            const auto random_hex = stem.substr(0, first_dash);
+            const auto index = stem.substr(first_dash + 1);
+            if (IsLowerHex16(random_hex) && IsAllDigits(index)) {
+                const auto written = entry.last_write_time(entry_ec);
+                leftover = !entry_ec && now - written > std::chrono::hours{1};
+            }
+        }
+        if (!leftover) {
+            continue;
+        }
+        const auto size = entry.file_size(entry_ec);
+        if (std::filesystem::remove(entry.path(), entry_ec)) {
+            ++removed;
+            bytes += entry_ec ? 0 : size;
+        }
+    }
+    if (removed != 0) {
+        LOG_INFO(Loader, "Removed {} NUP temporary files ({} MiB) left by earlier runs", removed,
+                 bytes >> 20);
+    }
+}
+
 constexpr std::size_t SuperblockSize = 0x80;
 constexpr std::size_t PackageRecordSize = 0x40;
 constexpr std::size_t DirRecordSize = 0x18;
@@ -318,6 +433,7 @@ private:
             if (!spill.path.empty()) {
                 std::error_code ec;
                 std::filesystem::remove(spill.path, ec);
+                spill.path.clear();
             }
         };
         if (extent_size > backing->GetSize() || extent_offset > backing->GetSize() - extent_size) {
@@ -327,12 +443,18 @@ private:
         std::random_device random;
         std::error_code ec;
         std::filesystem::create_directories(cache->spill_dir, ec);
-        spill.path =
-            cache->spill_dir / fmt::format("{:08x}{:08x}-{}.tmp", random(), random(), cache_index);
-        Common::FS::IOFile out{spill.path, Common::FS::FileAccessMode::Write};
-        if (!out.IsOpen()) {
+        spill.path = cache->spill_dir / fmt::format("{}-{:08x}{:08x}-{}.tmp", CurrentProcessId(),
+                                                    random(), random(), cache_index);
+        spill.file.Open(spill.path, Common::FS::FileAccessMode::Write);
+        spill.file.Close();
+        spill.file.Open(spill.path, Common::FS::FileAccessMode::ReadWrite);
+        if (!spill.file.IsOpen()) {
             return fail("cannot create the temporary file");
         }
+#ifndef _WIN32
+        std::filesystem::remove(spill.path, ec);
+        spill.path.clear();
+#endif
 
         std::unique_ptr<ZSTD_DCtx, decltype(&ZSTD_freeDCtx)> dctx{ZSTD_createDCtx(),
                                                                   &ZSTD_freeDCtx};
@@ -357,7 +479,7 @@ private:
                 if (ZSTD_isError(result) || output.pos > uncompressed_size - written) {
                     return fail("corrupt or oversized data");
                 }
-                if (out.WriteSpan(std::span<const u8>{out_buffer.data(), output.pos}) !=
+                if (spill.file.WriteSpan(std::span<const u8>{out_buffer.data(), output.pos}) !=
                     output.pos) {
                     return fail("cannot write the temporary file");
                 }
@@ -368,10 +490,8 @@ private:
         if (!frame_done || written != uncompressed_size) {
             return fail("size mismatch");
         }
-        out.Close();
-        spill.file.Open(spill.path, Common::FS::FileAccessMode::Read);
-        if (!spill.file.IsOpen()) {
-            fail("cannot reopen the temporary file");
+        if (!spill.file.Flush()) {
+            return fail("cannot flush the temporary file");
         }
     }
 
@@ -414,6 +534,14 @@ NupSpillFile::~NupSpillFile() {
     }
 }
 
+void NupContainer::RemoveLeftoverSpills(const std::filesystem::path& dir) {
+    RemoveSpillsOfEndedRuns(dir);
+}
+
+u64 NupContainer::CurrentProcessIdForSpills() {
+    return CurrentProcessId();
+}
+
 bool NupContainer::IsNupFile(const VirtualFile& file) {
     if (file == nullptr || file->GetSize() < SuperblockSize) {
         return false;
@@ -427,9 +555,14 @@ NupContainer::NupContainer(VirtualFile file_, std::size_t memory_cache_cap,
                            std::filesystem::path spill_dir_)
     : file(std::move(file_)), cache(std::make_shared<NupDecompressCache>()) {
     cache->cap = memory_cache_cap;
-    cache->spill_dir = spill_dir_.empty()
+    const bool default_spill_dir = spill_dir_.empty();
+    cache->spill_dir = default_spill_dir
                            ? Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) / "nup"
                            : std::move(spill_dir_);
+    if (default_spill_dir) {
+        static std::once_flag sweep;
+        std::call_once(sweep, [dir = cache->spill_dir] { RemoveSpillsOfEndedRuns(dir); });
+    }
     if (file == nullptr) {
         return;
     }
