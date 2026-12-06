@@ -20,6 +20,7 @@ struct PendingImageDownload {
     size_t async_buffer_id;
     Common::SlotId object_id;
     std::shared_ptr<Image> retired_image{};
+    u64 retired_tick{};
 
     Image& GetImage(Common::SlotVector<Image>& images) const {
         return retired_image ? *retired_image : images[object_id];
@@ -43,19 +44,21 @@ size_t DeduplicatePendingImageDownloads(Downloads& downloads, Common::SlotVector
 // Cache slots may be recycled before queued GPU downloads are submitted or
 // consumed. Keep the actual image, including its metadata, until those finish.
 template <class Image, class Downloads, class Batches>
-bool RetainPendingImageDownloads(Common::SlotId id, Image& image, Downloads& pending,
-                                 Batches& submitted) {
+std::shared_ptr<Image> RetainPendingImageDownloads(Common::SlotId id, Image& image,
+                                                   Downloads& pending, Batches& submitted,
+                                                   u64 tick) {
     std::shared_ptr<Image> retained;
     const auto retain = [&](auto& downloads) {
         for (auto& download : downloads) {
             if (!download.is_swizzle || download.object_id != id || download.retired_image) continue;
             if (!retained) retained = std::make_shared<Image>(std::move(image));
             download.retired_image = retained;
+            download.retired_tick = tick;
         }
     };
     retain(pending);
     for (auto& downloads : submitted) retain(downloads);
-    return retained != nullptr;
+    return retained;
 }
 
 /// Host memory behind the destination of a queued image-to-buffer download, in address order.
