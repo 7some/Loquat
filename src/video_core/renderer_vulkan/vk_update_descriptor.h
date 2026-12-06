@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <array>
 #include <memory>
 #include <variant>
 #include <vector>
@@ -54,7 +55,8 @@ public:
         return use_descriptor_buffer;
     }
 
-    void TickFrame();
+    void TickFrame(Scheduler& scheduler);
+    [[nodiscard]] bool AdvanceFrame(u64 current_tick, u64 submitted_tick);
     void Acquire(Scheduler& scheduler, size_t required_entries = 0,
                  bool use_descriptor_buffer_ = false);
 
@@ -133,6 +135,7 @@ private:
     bool use_descriptor_buffer{false};
     bool rejected_texel_buffer{};
     size_t frame_index{0};
+    std::array<u64, FRAMES_IN_FLIGHT> frame_end_tick{};
     DescriptorUpdateEntry* payload_cursor = nullptr;
     DescriptorUpdateEntry* payload_start = nullptr;
     const DescriptorUpdateEntry* upload_start = nullptr;

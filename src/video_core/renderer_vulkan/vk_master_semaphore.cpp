@@ -114,7 +114,7 @@ void MasterSemaphore::Wait(u64 tick) {
 
         VideoCommon::StallDiagnostics::Scope diagnostic{
             {VideoCommon::StallDiagnostics::Phase::CachedTickWait, "gpu-wait-caller", 0, 0, -1,
-             tick, diagnostic_submitted_tick.load(std::memory_order_relaxed), KnownGpuTick()}};
+             tick, queue_submitted_tick.load(std::memory_order_relaxed), KnownGpuTick()}};
         u64 last_tick = gpu_tick.load(std::memory_order_relaxed);
         while (gpu_tick.load(std::memory_order_acquire) < tick) {
             gpu_tick.wait(last_tick, std::memory_order_acquire);
@@ -157,7 +157,7 @@ void MasterSemaphore::Wait(u64 tick) {
     try {
         VideoCommon::StallDiagnostics::Scope diagnostic{
             {VideoCommon::StallDiagnostics::Phase::SemaphoreWait, "gpu-wait-caller", 0, 0, -1, tick,
-             diagnostic_submitted_tick.load(std::memory_order_relaxed), KnownGpuTick()}};
+             queue_submitted_tick.load(std::memory_order_relaxed), KnownGpuTick()}};
         while (!semaphore.Wait(tick)) {
         }
     } catch (const vk::Exception& exception) {
@@ -179,13 +179,12 @@ VkResult MasterSemaphore::SubmitQueue(vk::CommandBuffer& cmdbuf, vk::CommandBuff
     const VkResult result = semaphore
         ? SubmitQueueTimeline(cmdbuf, upload_cmdbuf, signal_semaphore, wait_semaphore, host_tick)
         : SubmitQueueFence(cmdbuf, upload_cmdbuf, signal_semaphore, wait_semaphore, host_tick);
-    if ((Common::HitchDiagnostic::Enabled() || VideoCommon::StallDiagnostics::IsActive()) &&
-        result == VK_SUCCESS) {
-        u64 previous = diagnostic_submitted_tick.load(std::memory_order_relaxed);
+    if (result == VK_SUCCESS) {
+        u64 previous = queue_submitted_tick.load(std::memory_order_relaxed);
         while (previous < host_tick &&
-               !diagnostic_submitted_tick.compare_exchange_weak(previous, host_tick,
-                                                                 std::memory_order_release,
-                                                                 std::memory_order_relaxed)) {
+               !queue_submitted_tick.compare_exchange_weak(previous, host_tick,
+                                                           std::memory_order_release,
+                                                           std::memory_order_relaxed)) {
         }
     }
     return result;
@@ -434,7 +433,7 @@ void MasterSemaphore::WaitThread(std::stop_token token) {
         {
             VideoCommon::StallDiagnostics::Scope diagnostic{
                 {VideoCommon::StallDiagnostics::Phase::FenceWait, "fence-wait-worker", 0, 0, -1,
-                 host_tick, diagnostic_submitted_tick.load(std::memory_order_relaxed),
+                 host_tick, queue_submitted_tick.load(std::memory_order_relaxed),
                  KnownGpuTick()}};
             fence.Wait();
         }
