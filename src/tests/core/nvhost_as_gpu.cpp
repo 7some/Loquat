@@ -830,11 +830,11 @@ TEST_CASE("nvhost-as-gpu publishes only accepted mappings", "[nvhost_as_gpu]") {
             Access::BackSparse(*device, address, cpu_addr);
         });
         REQUIRE(registry.CreateSparse(sparse, 0x1000));
-        Tegra::Nx2SetSparseBacking([&](u64, u64, const u8*) {
+        Tegra::Nx2SetSparseBacking(device.get(), [&](u64, u64, const u8*) {
             registry.BackSparse(sparse, guest, 0x1000);
         });
         SCOPE_EXIT {
-            Tegra::Nx2SetSparseBacking({});
+            Tegra::Nx2ClearSparseBacking(device.get());
             registry.RemoveListener(device.get());
             registry.DestroySparse(sparse, 0x1000);
         };

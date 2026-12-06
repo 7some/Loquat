@@ -25,6 +25,7 @@
 #include <optional>
 #include <memory>
 #include <mutex>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -92,6 +93,14 @@ namespace Service {
 inline constexpr u32 HostSyncpoints =
     static_cast<u32>(Tegra::Host1x::SyncpointManager::NUM_MAX_SYNCPOINTS);
 
+class INx2GpuSession;
+class INx2GraphicsSystemSession;
+
+template <class T>
+inline constexpr bool Nx2RetainRawSession =
+    std::is_same_v<T, INx2GpuSession> || std::is_same_v<T, INx2GraphicsSystemSession> ||
+    std::is_same_v<T, Nvidia::NVDRV>;
+
 template <class T>
 inline Kernel::KClientSession* CreateRawSession(Core::System& system, HLERequestContext& ctx,
                                                 std::shared_ptr<T> iface) {
@@ -106,7 +115,17 @@ inline Kernel::KClientSession* CreateRawSession(Core::System& system, HLERequest
     ServerManager* const gsv_server = g_nx2_gsv_server.load(std::memory_order_acquire);
     ServerManager& server = gsv_server != nullptr ? *gsv_server : ctx.GetManager()->GetServerManager();
     auto manager = std::make_shared<SessionRequestManager>(kernel, server);
-    manager->SetSessionHandler(std::move(iface));
+    if constexpr (Nx2RetainRawSession<T>) {
+        auto* const handler = iface.get();
+        manager->SetSessionHandler(std::shared_ptr<T>{
+            handler, [iface = std::move(iface), client = &session->GetClientSession(),
+                      &kernel](T*) mutable {
+                client->Close(kernel);
+                iface.reset();
+            }});
+    } else {
+        manager->SetSessionHandler(std::move(iface));
+    }
     server.RegisterSession(&session->GetServerSession(), manager);
     return &session->GetClientSession();
 }
@@ -141,10 +160,20 @@ inline void TipcHandshake(HLERequestContext& ctx, std::string_view session) {
 
 template <class T>
 inline void ReturnRawSession(Core::System& system, HLERequestContext& ctx, std::shared_ptr<T> iface) {
-    auto* client = CreateRawSession(system, ctx, std::move(iface));
+    auto& kernel = system.Kernel();
+    auto& handles = ctx.GetThread().GetOwnerProcess()->GetHandleTable();
+    Kernel::Handle handle{};
+    const Result result = handles.Reserve(kernel, &handle);
+    if (R_SUCCEEDED(result)) {
+        auto* const client = CreateRawSession(system, ctx, std::move(iface));
+        handles.Register(kernel, handle, client);
+        if constexpr (!Nx2RetainRawSession<T>) {
+            client->Close(kernel);
+        }
+    }
     IPC::ResponseBuilder rb{ctx, 2, 1, 0};
-    rb.Push(ResultSuccess);
-    rb.PushCopyObjects(ctx, *client);
+    rb.Push(result);
+    ctx.CommandBuffer()[3] = handle;
 }
 
 class INx2GpuTimeSession final : public ServiceFramework<INx2GpuTimeSession> {
@@ -347,14 +376,18 @@ public:
         });
         if (LazySparseRegions()) {
             Tegra::Nx2SetSparseBacking(
-                [this](u64 gpu_address, u64 size, const u8* data) {
+                this, [this](u64 gpu_address, u64 size, const u8* data) {
                     BackSparseWrite(gpu_address, size, data);
                 });
         }
     }
 
     ~INx2GpuSession() override {
-        Tegra::Nx2SetSparseBacking({});
+        m_cold_hint_thread.request_stop();
+        if (m_cold_hint_thread.joinable()) {
+            m_cold_hint_thread.join();
+        }
+        Tegra::Nx2ClearSparseBacking(this);
         for (auto* event : m_events) {
             if (event != nullptr) {
                 m_context.CloseEvent(event);
@@ -541,7 +574,9 @@ private:
 
     void SignalAfterGpu(u32 slot) {
         auto* const event = EventFor(slot);
-        GpuCommands::Run(system.GPU(), [this, event] { event->Signal(system.Kernel()); });
+        auto self = std::static_pointer_cast<INx2GpuSession>(shared_from_this());
+        GpuCommands::Run(system.GPU(),
+                         [self = std::move(self), event] { event->Signal(self->system.Kernel()); });
     }
 
     void SubDestroyMemory(HLERequestContext& ctx) {
@@ -2298,6 +2333,10 @@ public:
             m_context.CloseEvent(m_event);
         }
         if (m_syncpoint != NoSyncpoint) {
+            {
+                std::scoped_lock lk{m_mutex};
+                CompleteHandedFences();
+            }
             NvdrvSyncpoints().FreeSyncpoint(m_syncpoint);
         }
     }
