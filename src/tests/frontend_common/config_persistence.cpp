@@ -11,8 +11,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "common/fs/path_util.h"
 #include "common/scope_exit.h"
 #include "frontend_common/config.h"
+#include "frontend_common/play_time_manager.h"
 
 namespace {
 
@@ -195,4 +197,41 @@ TEST_CASE("Config skips leftover temporary files and writes through symlinks",
     const std::string stored{std::istreambuf_iterator<char>{input}, {}};
     CHECK(stored.find("after") != std::string::npos);
     CHECK(std::filesystem::exists(target.string() + ".tmp." + std::to_string(pid) + ".0"));
+}
+
+TEST_CASE("PlayTimeManager keeps previous playtime.bin if flushing or syncing fails",
+          "[config_persistence][play_time]") {
+    const auto original = Common::FS::GetEdenPath(Common::FS::EdenPath::PlayTimeDir);
+    std::error_code make_error;
+    std::filesystem::create_directories(original, make_error);
+    REQUIRE(std::filesystem::is_directory(original));
+    const auto root = std::filesystem::temp_directory_path() /
+                      ("orchid-config-playtime-" + std::to_string(
+                          std::chrono::steady_clock::now().time_since_epoch().count()));
+    REQUIRE(std::filesystem::create_directory(root));
+    Common::FS::SetEdenPath(Common::FS::EdenPath::PlayTimeDir, root);
+    SCOPE_EXIT {
+        config_failure = ConfigFailure::None;
+        Common::FS::SetEdenPath(Common::FS::EdenPath::PlayTimeDir, original);
+        std::error_code error;
+        std::filesystem::remove_all(root, error);
+    };
+
+    constexpr u64 program_id = 0x0400486024DEC002;
+    PlayTime::PlayTimeManager manager;
+    manager.SetPlayTime(program_id, 600);
+
+    for (const auto failure : {ConfigFailure::BufferedWrite, ConfigFailure::FileSync}) {
+        config_failure = failure;
+        manager.SetPlayTime(program_id, 999);
+        config_failure = ConfigFailure::None;
+        const PlayTime::PlayTimeManager reader;
+        CHECK(reader.GetPlayTime(program_id) == 600);
+        CHECK_FALSE(std::filesystem::exists(root / "playtime.bin.tmp"));
+    }
+
+    manager.SetPlayTime(program_id, 1200);
+    const PlayTime::PlayTimeManager reader;
+    CHECK(reader.GetPlayTime(program_id) == 1200);
+    CHECK_FALSE(std::filesystem::exists(root / "playtime.bin.tmp"));
 }
