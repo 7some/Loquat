@@ -8,7 +8,7 @@ update            lower the baseline to the current counts (never raises it)
 list PATH...      print each comment block with its line and the code it sits on, for audits
 strip PATH...     delete every comment in the files, verifying the code tokens stay identical
 stats             comment lines in scope, split into own lines and trailing comments
-repetition [--staged]
+repetition [--staged | --base REV]
                   fail on a new or changed comment that only repeats the code it sits on
 """
 
@@ -124,11 +124,14 @@ def tracked():
     return [p for p in out if p and in_scope(p)]
 
 
-def read(path, staged=False):
-    if staged:
-        return subprocess.run(["git", "-C", ROOT, "show", ":" + path], capture_output=True,
+def read(path, staged=False, rev=None, root=ROOT):
+    if rev is not None:
+        return subprocess.run(["git", "-C", root, "show", f"{rev}:{path}"], capture_output=True,
                               text=True, errors="replace", check=True).stdout
-    with open(os.path.join(ROOT, path), encoding="utf-8", errors="replace") as f:
+    if staged:
+        return subprocess.run(["git", "-C", root, "show", ":" + path], capture_output=True,
+                              text=True, errors="replace", check=True).stdout
+    with open(os.path.join(root, path), encoding="utf-8", errors="replace") as f:
         return f.read()
 
 
@@ -211,22 +214,28 @@ def repetition_hits(lines, first, last):
     return found
 
 
-def repetition(staged):
-    if staged:
-        names = subprocess.run(["git", "-C", ROOT, "diff", "--cached", "--name-only",
-                                "--diff-filter=ACMR"], capture_output=True, text=True,
-                               check=True).stdout.split()
+def repetition(staged=False, base=None, root=None):
+    repo = ROOT if root is None else root
+    if staged and base is not None:
+        print("repetition: --staged and --base cannot be combined", file=sys.stderr)
+        return 2
+    if base is not None:
+        diff_args = ["git", "-C", repo, "diff", "--name-only", "--diff-filter=ACMR",
+                     f"{base}...HEAD"]
+    elif staged:
+        diff_args = ["git", "-C", repo, "diff", "--cached", "--name-only",
+                     "--diff-filter=ACMR"]
     else:
-        names = subprocess.run(["git", "-C", ROOT, "diff", "--name-only", "--diff-filter=ACMR"],
-                               capture_output=True, text=True, check=True).stdout.split()
+        diff_args = ["git", "-C", repo, "diff", "--name-only", "--diff-filter=ACMR"]
+    names = subprocess.run(diff_args, capture_output=True, text=True, check=True).stdout.split()
     paths = [p for p in names if in_scope(p)]
     failed = False
     for path in paths:
-        text = read(path, staged)
+        text = read(path, staged=staged, rev="HEAD" if base is not None else None, root=repo)
         lines = text.split("\n")
         # Restrict to comment lines this change touches: a comment that repeats the code is only
         # new here if its line is added; untouched upstream comments are not re-judged.
-        added = added_lines(path, staged)
+        added = added_lines(path, staged=staged, base=base, root=repo)
         for start, end, _ in comments(path, text):
             first = text.count("\n", 0, start)
             last = first + text.count("\n", start, end)
@@ -239,11 +248,14 @@ def repetition(staged):
     return 1 if failed else 0
 
 
-def added_lines(path, staged):
-    if staged:
-        args = ["git", "-C", ROOT, "diff", "--cached", "-U0", "--", path]
+def added_lines(path, staged=False, base=None, root=None):
+    repo = ROOT if root is None else root
+    if base is not None:
+        args = ["git", "-C", repo, "diff", "-U0", f"{base}...HEAD", "--", path]
+    elif staged:
+        args = ["git", "-C", repo, "diff", "--cached", "-U0", "--", path]
     else:
-        args = ["git", "-C", ROOT, "diff", "-U0", "--", path]
+        args = ["git", "-C", repo, "diff", "-U0", "--", path]
     diff = subprocess.run(args, capture_output=True, text=True, check=True).stdout
     lines = set()
     new_line = None
@@ -264,6 +276,31 @@ def added_lines(path, staged):
     return lines
 
 
+def _parse_repetition_args(args):
+    staged = False
+    base = None
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--staged":
+            staged = True
+        elif arg == "--base":
+            if i + 1 >= len(args) or not args[i + 1]:
+                return None
+            base = args[i + 1]
+            i += 1
+        elif arg.startswith("--base="):
+            base = arg.split("=", 1)[1]
+            if not base:
+                return None
+        else:
+            return None
+        i += 1
+    if staged and base is not None:
+        return None
+    return staged, base
+
+
 
 def main(argv):
     if not argv:
@@ -275,7 +312,12 @@ def main(argv):
     if command == "update":
         return update()
     if command == "repetition":
-        return repetition("--staged" in args)
+        parsed = _parse_repetition_args(args)
+        if parsed is None:
+            print(__doc__)
+            return 2
+        staged, base = parsed
+        return repetition(staged=staged, base=base)
     if command == "list":
         for path in args:
             for line, body, anchor in blocks(path, read(path)):

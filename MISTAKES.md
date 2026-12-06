@@ -16,7 +16,8 @@ Vorkommen: 2 (gleiche Ursache, zwei Dateien/Commits).
   läuft. Fix: in einen festen Puffer mit `ReadObject` lesen und den Byte-Count prüfen.
 
 Check: `read_all_bytes_size` in `tools/lint_repo.py`. Rot auf `a2377c53c7^`
-(`.../set/system_settings_server.cpp:79`), grün auf HEAD.
+(`.../set/system_settings_server.cpp:79`), grün auf `a2377c53c7` (Selbsttest) sowie auf dem
+aktuellen Baum (`tools/lint_repo.py check`).
 
 ## K2 · Leerer Verzeichnis-Treffer wird zum Pfad relativ zum Arbeitsverzeichnis
 
@@ -29,7 +30,8 @@ Vorkommen: 2.
   doppelt (`ee64f74728` führt den Join ein, `298413c009` muss ihn entschärfen).
 
 Check: `empty_path_join` in `tools/lint_repo.py`. Rot auf `298413c009^`
-(`.../file_sys/nup_writer.cpp:213`), grün auf HEAD.
+(`.../file_sys/nup_writer.cpp:213`), grün auf `298413c009` (Selbsttest) sowie auf dem aktuellen
+Baum (`tools/lint_repo.py check`).
 
 ## K3 · Env-Basisverzeichnis ohne Absolut-/Leer-Prüfung
 
@@ -42,7 +44,8 @@ Vorkommen: 2.
 - Dieselbe Klasse wie K2 (relativer Pfad aus einer ungeprüften Quelle).
 
 Check: `env_path_without_absolute` in `tools/lint_repo.py`. Rot auf `93c57a1770^`
-(`src/common/fs/path_util.cpp:412` und `:433`), grün auf HEAD.
+(`src/common/fs/path_util.cpp:412` und `:433`), grün auf `93c57a1770` (Selbsttest) sowie auf dem
+aktuellen Baum (`tools/lint_repo.py check`).
 
 ## K4 · Zahlen aus einem Namen mit werfender/überlaufender Umwandlung
 
@@ -71,9 +74,11 @@ Vorkommen: 2.
   `015a4deaae` „fix MSVC C4388/C4458; CI: keep building past the first failed TU": der CI-Build
   stoppte nach der ersten fehlerhaften TU und verdeckte weitere.
 
-Check: bestehend (`src/tests/CMakeLists.txt` Zeile ~330, `file(GLOB_RECURSE ...)` +
-`FATAL_ERROR`, und `cmake --build ... -- -k 0` in `.github/workflows/tests.yml`). Nicht neu
-gebaut; als bestehender Check verifiziert (siehe BELEGE.md).
+Check: durch Konstruktion beseitigt — `9110ce3bb4` ersetzte die manuelle Dateiliste und den
+früheren `FATAL_ERROR`-Check in `src/tests/CMakeLists.txt` durch
+`file(GLOB_RECURSE test_sources ... CONFIGURE_DEPENDS "*.cpp")` direkt in `add_executable(tests …)`
+(Zeilen 7–23), sodass neue Testdateien automatisch im Target landen; für den CI-Build gilt weiter
+`cmake --build ... -- -k 0` in `.github/workflows/tests.yml`. Kein künstlicher Rot-Nachbau nötig.
 
 ## K6 · Kommentar wiederholt den Code (Phase 3)
 

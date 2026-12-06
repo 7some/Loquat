@@ -3,8 +3,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Self-check for tools/comments.py: python3 tools/comments_test.py"""
 
+import contextlib
+import io
 import os
+import subprocess
 import sys
+import tempfile
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -72,4 +76,51 @@ assert c.repetition_hits(REP, 0, 0) == [1], c.repetition_hits(REP, 0, 0)
 assert c.repetition_hits(REP, 2, 2) == [], c.repetition_hits(REP, 2, 2)
 assert c.repetition_hits(REP, 4, 4) == [5], c.repetition_hits(REP, 4, 4)
 assert c.repetition_hits(REP, 5, 5) == [], c.repetition_hits(REP, 5, 5)
+
+
+def _git(repo, *args):
+    return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True,
+                          check=True).stdout.strip()
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    _git(tmp, "init", "-q")
+    _git(tmp, "config", "user.name", "Test")
+    _git(tmp, "config", "user.email", "test@example.com")
+    src = os.path.join(tmp, "src", "sample.cpp")
+    os.makedirs(os.path.dirname(src), exist_ok=True)
+    with open(src, "w", encoding="utf-8") as f:
+        f.write("int base_value = 0;\n")
+    _git(tmp, "add", "src/sample.cpp")
+    _git(tmp, "commit", "-q", "-m", "base")
+    base_rev = _git(tmp, "rev-parse", "HEAD")
+
+    with open(src, "w", encoding="utf-8") as f:
+        f.write("int base_value = 0;\n// Library\nint library = 1;\n")
+    _git(tmp, "add", "src/sample.cpp")
+    _git(tmp, "commit", "-q", "-m", "add repetition")
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        assert c.repetition(base=base_rev, root=tmp) == 1
+        assert c.repetition(base="HEAD~1", root=tmp) == 1
+    assert "src/sample.cpp:2: comment repeats its code" in buf.getvalue()
+    old_root = c.ROOT
+    try:
+        c.ROOT = tmp
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert c.main(["repetition", "--base", base_rev]) == 1
+            assert c.main(["repetition", f"--base={base_rev}"]) == 1
+            assert c.main(["repetition", "--staged", "--base", base_rev]) == 2
+            assert c.main(["repetition", "--base"]) == 2
+            assert c.main(["repetition", "--unknown"]) == 2
+    finally:
+        c.ROOT = old_root
+
+    with open(src, "w", encoding="utf-8") as f:
+        f.write("int base_value = 0;\nint library = 1;\n")
+    _git(tmp, "add", "src/sample.cpp")
+    _git(tmp, "commit", "-q", "-m", "remove repetition")
+    assert c.repetition(base=base_rev, root=tmp) == 0
+    assert c.repetition(base="HEAD~1", root=tmp) == 0
+
 print("comments_test ok")
