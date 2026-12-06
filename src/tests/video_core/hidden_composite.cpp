@@ -131,3 +131,21 @@ TEST_CASE("Hidden composite flushes and ticks descriptor payload slices without 
     REQUIRE(frame0_base != nullptr);
     REQUIRE(frame8_base == frame0_base);
 }
+
+TEST_CASE("Hidden composite waits for the flushed GPU tick before ticking delayed rings",
+          "[video_core][present_lifetime][hidden_composite]") {
+    HiddenCompositeVulkanContext ctx;
+    if (!ctx.Ready()) {
+        SKIP("No CPU Vulkan (Lavapipe) physical device available");
+    }
+
+    u64 flushed_tick = 0;
+    bool gpu_completed_before_tick = false;
+    FinishHiddenComposite(*ctx.scheduler, [&] {
+        flushed_tick = ctx.scheduler->CurrentTick() - 1;
+        gpu_completed_before_tick = ctx.scheduler->IsFree(flushed_tick);
+    });
+
+    REQUIRE(flushed_tick >= 1);
+    REQUIRE(gpu_completed_before_tick);
+}

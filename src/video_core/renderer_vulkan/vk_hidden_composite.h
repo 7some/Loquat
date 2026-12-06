@@ -60,8 +60,7 @@ private:
 
 template <typename SchedulerLike, typename TickFn>
 void FinishHiddenComposite(SchedulerLike& scheduler, TickFn&& tick_frame) {
-    scheduler.Flush();
-    scheduler.WaitWorker();
+    scheduler.Wait(scheduler.Flush());
     tick_frame();
 }
 
