@@ -160,31 +160,25 @@ Device CreateDevice(const vk::Instance& instance, const vk::InstanceDispatch& dl
         LOG_ERROR(Render_Vulkan, "No Vulkan devices found!");
         throw vk::Exception(VK_ERROR_INITIALIZATION_FAILED);
     }
-    const auto is_cpu = [&](u32 index) {
-        const auto type = vk::PhysicalDevice(devices[index], dld).GetProperties().deviceType;
-        return type == VK_PHYSICAL_DEVICE_TYPE_CPU || type == VK_PHYSICAL_DEVICE_TYPE_OTHER;
-    };
-    // First real GPU, so a saved index never lands on a software renderer (llvmpipe) by
-    // accident: the order of devices can change between runs and loaders.
-    const auto first_gpu = [&]() -> std::optional<u32> {
-        for (u32 i = 0; i < u32(devices.size()); ++i) {
-            if (!is_cpu(i)) {
-                return i;
-            }
+    const u32 saved_index = Settings::values.vulkan_device.GetValue();
+    const std::string saved_name = Settings::values.vulkan_device_name.GetValue();
+    const auto summaries = SummarizePhysicalDevices(dld, devices);
+    const PhysicalDevicePick pick = PickPhysicalDevice(summaries, saved_index, saved_name);
+    const size_t device_index = pick.index;
+    {
+        std::string list;
+        for (size_t i = 0; i < summaries.size(); ++i) {
+            const char* type =
+                summaries[i].type == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU     ? "discrete"
+                : summaries[i].type == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? "integrated"
+                                                                              : "other";
+            list += fmt::format("{}{}: {} ({}, {} MiB)", i == 0 ? "" : "; ", i, summaries[i].name,
+                                type, summaries[i].local_memory >> 20);
         }
-        return std::nullopt;
-    }();
-    u32 device_index = Settings::values.vulkan_device.GetValue();
-    if (device_index >= u32(devices.size())) {
-        const u32 fallback = first_gpu.value_or(0);
-        LOG_WARNING(Render_Vulkan, "Invalid device index {} ({} device(s) found), using device {}",
-                    device_index, devices.size(), fallback);
-        device_index = fallback;
-    } else if (is_cpu(device_index) && first_gpu) {
-        LOG_WARNING(Render_Vulkan,
-                    "Device {} is a software renderer, using GPU device {} instead",
-                    device_index, *first_gpu);
-        device_index = *first_gpu;
+        LOG_INFO(Render_Vulkan,
+                 "Graphics card: {} ({}), {}; saved index {}, saved name \"{}\"{}; devices: {}",
+                 summaries[device_index].name, device_index, pick.reason, saved_index, saved_name,
+                 Settings::values.vulkan_device.UsingGlobal() ? "" : " (game setting)", list);
     }
     const vk::PhysicalDevice physical_device(devices[device_index], dld);
     return Device(*instance, physical_device, surface, dld);

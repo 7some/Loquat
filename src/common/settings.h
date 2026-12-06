@@ -342,6 +342,8 @@ struct Values {
     SwitchableSetting<RendererBackend, true> renderer_backend{linkage, RendererBackend::Vulkan,
                                                               "backend", Category::Renderer};
     SwitchableSetting<u32> vulkan_device{linkage, 0, "vulkan_device", Category::Renderer, Specialization::RuntimeList};
+    SwitchableSetting<std::string> vulkan_device_name{linkage, std::string(), "vulkan_device_name",
+                                                      Category::Renderer};
 
     // Graphics Settings
     ResolutionScalingInfo resolution_info{};

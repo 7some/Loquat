@@ -1468,4 +1468,21 @@ private:
     std::unique_ptr<NsightAftermathTracker> nsight_aftermath_tracker;
 };
 
+struct PhysicalDeviceSummary {
+    std::string name;
+    VkPhysicalDeviceType type{};
+    u64 local_memory{};
+};
+
+struct PhysicalDevicePick {
+    size_t index{};
+    std::string_view reason;
+};
+
+std::vector<PhysicalDeviceSummary> SummarizePhysicalDevices(
+    const vk::InstanceDispatch& dld, std::span<const VkPhysicalDevice> devices);
+
+PhysicalDevicePick PickPhysicalDevice(std::span<const PhysicalDeviceSummary> devices,
+                                      u32 saved_index, std::string_view saved_name);
+
 } // namespace Vulkan
