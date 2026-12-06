@@ -1612,6 +1612,21 @@ bool AccelerateDMA::BufferCopy(GPUVAddr src_address, GPUVAddr dest_address, u64 
     return copied;
 }
 
+bool AccelerateDMA::ShouldSkipNullDmaBuffer(VkBuffer handle, bool is_image_upload, GPUVAddr address,
+                                            u32 buffer_size) noexcept {
+    if (handle != VK_NULL_HANDLE) {
+        return false;
+    }
+    static std::atomic<u32> logged{};
+    if (logged.fetch_add(1, std::memory_order_relaxed) < 8) {
+        LOG_WARNING(Render_Vulkan,
+                    "DMA {} at unmapped GPU address {:#x} ({} bytes): left to the engine's "
+                    "copy (no GPU copy into the null buffer)",
+                    is_image_upload ? "buffer to image" : "image to buffer", address, buffer_size);
+    }
+    return true;
+}
+
 template <bool IS_IMAGE_UPLOAD>
 bool AccelerateDMA::DmaBufferImageCopy(const Tegra::DMA::ImageCopy& copy_info,
                                        const Tegra::DMA::BufferOperand& buffer_operand,
@@ -1627,6 +1642,10 @@ bool AccelerateDMA::DmaBufferImageCopy(const Tegra::DMA::ImageCopy& copy_info,
                                          : VideoCommon::ObtainBufferOperation::MarkAsWritten;
     const auto [buffer, offset] =
         buffer_cache.ObtainBuffer(buffer_operand.address, buffer_size, sync_info, post_op);
+    if (ShouldSkipNullDmaBuffer(buffer->Handle(), IS_IMAGE_UPLOAD, buffer_operand.address,
+                                buffer_size)) {
+        return false;
+    }
 
     const auto [image, copy] = texture_cache.DmaBufferImageCopy(
         copy_info, buffer_operand, image_operand, image_id, IS_IMAGE_UPLOAD);

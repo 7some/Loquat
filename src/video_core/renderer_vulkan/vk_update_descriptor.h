@@ -81,8 +81,8 @@ public:
     void AddBuffer(VkBuffer buffer, VkDeviceSize offset, VkDeviceSize size) {
         *(payload_cursor++) = VkDescriptorBufferInfo{
             .buffer = buffer,
-            .offset = offset,
-            .range = size,
+            .offset = buffer == VK_NULL_HANDLE ? 0 : offset,
+            .range = buffer == VK_NULL_HANDLE ? VK_WHOLE_SIZE : size,
         };
     }
 

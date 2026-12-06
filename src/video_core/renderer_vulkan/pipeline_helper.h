@@ -104,19 +104,38 @@ struct DescriptorBufferLayout {
     }
 };
 
+inline void SanitizeDescriptorBufferAddress(VkDescriptorType type,
+                                            VkDescriptorAddressInfoEXT& address_info) noexcept {
+    const bool buffer_type = type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ||
+                             type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER ||
+                             type == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER ||
+                             type == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER;
+    if (buffer_type && address_info.address < 0x1000 &&
+        (address_info.address != 0 || address_info.range != VK_WHOLE_SIZE)) {
+        vk::NoteNullTarget(type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER ||
+                                   type == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER
+                               ? "storage descriptor at device address 0, made null"
+                               : "uniform descriptor at device address 0, made null",
+                           std::source_location::current());
+        address_info.address = 0;
+        address_info.range = VK_WHOLE_SIZE;
+    }
+}
+
 inline void WriteDescriptorBuffer(const Device& device, const DescriptorBufferLayout& layout,
                                   const DescriptorUpdateEntry* payload, u8* host) {
     const vk::Device& dev = device.GetLogical();
     for (const DescriptorBufferBinding& binding : layout.bindings) {
         for (u32 index = 0; index < binding.count; ++index) {
             const DescriptorUpdateEntry& entry = *(payload++);
-            const VkDescriptorAddressInfoEXT address_info{
+            VkDescriptorAddressInfoEXT address_info{
                 .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_ADDRESS_INFO_EXT,
                 .pNext = nullptr,
                 .address = entry.address.address,
                 .range = entry.address.range,
                 .format = entry.address.format,
             };
+            SanitizeDescriptorBufferAddress(binding.type, address_info);
             VkDescriptorGetInfoEXT get_info{
                 .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_GET_INFO_EXT,
                 .pNext = nullptr,
