@@ -26,6 +26,8 @@
 #include <cstring>
 
 #include "common/assert.h"
+#include "common/logging.h"
+#include "dynarmic/backend/x64/commit_retry.h"
 #include "dynarmic/mcl/bit.hpp"
 #include "dynarmic/backend/x64/xbyak.h"
 
@@ -240,22 +242,44 @@ size_t BlockOfCode::SpaceRemaining() const {
     return &top_[maxSize_] - current_ptr;
 }
 
+bool CommitCodeSpaceWithRetry(std::size_t new_size,
+                              const std::function<bool()>& try_commit,
+                              const std::function<std::uint32_t()>& last_error,
+                              const std::function<void(std::uint32_t)>& sleep_ms) noexcept {
+    for (int attempt = 0; !try_commit(); ++attempt) {
+        const std::uint32_t error = last_error();
+        if (attempt == 0) {
+            LOG_WARNING(Core, "Can't commit {} MiB of JIT code space yet (error {}), retrying",
+                        new_size >> 20, error);
+        }
+        if (attempt == 100) {
+            return false;
+        }
+        sleep_ms(attempt < 10 ? 10U : 100U);
+    }
+    return true;
+}
+
 void BlockOfCode::EnsureMemoryCommitted([[maybe_unused]] size_t codesize) {
 #ifdef _WIN32
     if (committed_size < size_ + codesize) {
         // The code space is only reserved (CodeAllocator), so everything up to the end of the next
         // emission has to be committed; in steps, as each VirtualAlloc call is a kernel call.
-        const size_t new_committed_size = std::min<size_t>(maxSize_, (std::max)(committed_size + COMMIT_STEP, size_ + codesize));
+        const size_t new_size = std::min<size_t>(maxSize_, (std::max)(committed_size + COMMIT_STEP, size_ + codesize));
 #    ifdef DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT
-        void* const memory = VirtualAlloc(top_, new_committed_size, MEM_COMMIT, PAGE_READWRITE);
+        constexpr DWORD protection = PAGE_READWRITE;
 #    else
-        void* const memory = VirtualAlloc(top_, new_committed_size, MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+        constexpr DWORD protection = PAGE_EXECUTE_READWRITE;
 #    endif
-        if (!memory) {
-            using Xbyak::Error;
-            XBYAK_THROW(Xbyak::ERR_CANT_ALLOC);
+        if (!CommitCodeSpaceWithRetry(
+                new_size,
+                [&] { return VirtualAlloc(top_, new_size, MEM_COMMIT, protection) != nullptr; },
+                [] { return static_cast<std::uint32_t>(GetLastError()); },
+                [](std::uint32_t ms) { Sleep(ms); })) {
+            UNREACHABLE_MSG("Can't commit {} MiB of JIT code space, out of memory (error {})",
+                            new_size >> 20, GetLastError());
         }
-        committed_size = new_committed_size;
+        committed_size = new_size;
     }
 #endif
 }
