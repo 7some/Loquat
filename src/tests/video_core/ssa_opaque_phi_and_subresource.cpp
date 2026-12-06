@@ -75,4 +75,22 @@ TEST_CASE("SSA opaque phi cycles can still reach a concrete type",
     CHECK(header_phi.Arg(entry_idx).U32() == 17);
     CHECK(header_phi.PhiBlock(latch_idx) == &latch);
     CHECK(header_phi.Arg(latch_idx).Resolve() == IR::Value{&latch_phi});
+
+    IR::Block entry2{pool}, header2{pool}, latch2{pool};
+    entry2.AddBranch(&header2);
+    header2.AddBranch(&latch2);
+    latch2.AddBranch(&header2);
+
+    auto& header_phi2 = *header2.PrependNewInst(header2.end(), IR::Opcode::Phi, {},
+                                                static_cast<u32>(IR::Type::Opaque));
+    auto& latch_phi2 = *latch2.PrependNewInst(latch2.end(), IR::Opcode::Phi, {},
+                                              static_cast<u32>(IR::Type::Opaque));
+    header_phi2.AddPhiOperand(&latch2, IR::Value{&latch_phi2});
+    header_phi2.AddPhiOperand(&entry2, IR::Value{u32{29}});
+    latch_phi2.AddPhiOperand(&header2, IR::Value{&header_phi2});
+
+    RunSsa({&latch2, &header2, &entry2}, {&latch2, &header2, &entry2});
+
+    CHECK(latch_phi2.Type() == IR::Type::U32);
+    CHECK(header_phi2.Type() == IR::Type::U32);
 }

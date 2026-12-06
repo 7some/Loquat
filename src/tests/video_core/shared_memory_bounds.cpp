@@ -112,9 +112,12 @@ TEST_CASE("SharedMemoryBoundsPass leaves other instructions and tiny budgets alo
 
     OneBlock tiny;
     IR::IREmitter tiny_ir{*tiny.block};
-    tiny_ir.WriteShared(32, tiny_ir.Imm32(12), tiny_ir.Imm32(1));
-    Shader::Optimization::SharedMemoryBoundsPass(tiny.program, 8);
-    CHECK(ImmediateOffset(tiny.Find(IR::Opcode::WriteSharedU32)) == 12);
+    tiny_ir.WriteShared(32, tiny_ir.Imm32(20), tiny_ir.Imm32(1));
+    Shader::Optimization::SharedMemoryBoundsPass(tiny.program, 15);
+    CHECK(ImmediateOffset(tiny.Find(IR::Opcode::WriteSharedU32)) == 20);
+
+    Shader::Optimization::SharedMemoryBoundsPass(tiny.program, 16);
+    CHECK(ImmediateOffset(tiny.Find(IR::Opcode::WriteSharedU32)) == 0);
 }
 
 TEST_CASE("ClampComputeSharedMemory clamps any program exceeding device max and bounds accesses",
