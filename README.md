@@ -644,6 +644,18 @@ source and author in its message.
   `45ed94b195`, twins `dba7a76da7`, `3f2ba99b9d` by logicdelos) and
   [zortos293/Eglantine](https://github.com/zortos293/Eglantine) (Zortos, capy-ai[bot]:
   `3b9dd83337`, twin `eb1a88c658` in OSTADJ2F/Lichii).
+- Frontend crash and data-loss fixes of the fork-scan item 24 (atomic `profiles.dat` replacement
+  and unreadable-file protection, full-disk FS write/resize/create/rename error reporting,
+  non-destructive mod folder naming and mod-install exception reporting, non-throwing data-dialog
+  and firmware temp helpers, Album PNG screenshot decoding and leak fix, UTF-8 input profile paths,
+  and `HAS_NCE`-guarded CPU backend listing):
+  [DuskDarf1/Lichii](https://github.com/DuskDarf1/Lichii) (DuskDarf1: `351642968f`, twin
+  `ead06de10d`; `dda0a75eef`),
+  [atmanli/Lichii](https://github.com/atmanli/Lichii) (Luke Evanson, GoatTech-42: `54a8242c76`,
+  `aadaf443e0`, `c5a32db425`, `025bb00a4b`),
+  [zortos293/Eglantine](https://github.com/zortos293/Eglantine) (Zortos, capy-ai[bot]: `63cde5321e`
+  #2498, `be90b497d6` #2662) and
+  [Sssnowyyy/Eglantine](https://github.com/Sssnowyyy/Eglantine) (Sssnowyyy: `0413ca25fe`).
 
 ## License
 
