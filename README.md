@@ -596,6 +596,35 @@ source and author in its message.
   [zortos293/Eglantine](https://github.com/zortos293/Eglantine) (Zortos: `ccac4aca3a`, port of
   Eglantine-Community/Eglantine `66194ad24c` by kraibse, capy-ai[bot]; twins
   pavelgajdo/Hokkaido `080256ef1e`, kelvenlaw/Eglantine `66194ad24c`).
+- Guest-controlled bounds and host guard fixes of the fork-scan item 24 (`MacroMDI` fallback
+  bounds, Vulkan Force maximum clocks fallback, Windows Dynarmic JIT commit retry, empty texture
+  descriptor 2D normalization with `CACHE_VERSION` bump, descriptor table register-field limit
+  and image/sampler lookup bounds, NVDEC submit Host1x fd / input size / syncpoint ID / fence
+  threshold bounds, H264 picture index and VP9 bitstream range bounds, Vic chroma / row /
+  block-linear swizzle / zero-cleared scratch / `FitBlend` bounds, `InputParcel` read bounds,
+  linear unswizzle destination bound and async unswizzle cooldown initialization, software
+  keyboard storage read and inline reply text-budget bounds, fatal / MiiEdit / Auth / Cabinet
+  struct copy bounds, and NIFM `CreateTemporaryNetworkProfile` buffer validation):
+  [fab918/Eglantine](https://github.com/fab918/Eglantine) (Tobim6: `ede972aab5`),
+  [Amnesia1000/Fritchii](https://github.com/Amnesia1000/Fritchii) (Frizti: `a813290651`,
+  `79db448c45` porting CheezerWheezer/CheezyEmu `ed3246c6f2` by Kaj),
+  [myshadowww/Lichii](https://github.com/myshadowww/Lichii) (JohnsGoated: `634f414ede`),
+  [dscx/Eglantine](https://github.com/dscx/Eglantine) (Dan Chamberlain: `6e1e55ee32`),
+  [Riddsc/satronho-nx](https://github.com/Riddsc/satronho-nx) (Riddsc: `7c51473abf`, twin
+  daniel-lynch/Lichii `48cf4fd6fb` by Zortos),
+  [danieljesus/Lichii](https://github.com/danieljesus/Lichii) (danieljesus: `c778d4b7fa`,
+  `075fc9ac07`, `e72f3e626a`, `d62c892dad`, `72c6484073`, `81b3fa9332` with `d85be79e36`,
+  `bb5e695b96`, twin `6e79d12fde`),
+  [zortos293/Eglantine](https://github.com/zortos293/Eglantine) (Daniel Jesús Martín Flores:
+  `e22a5120e5` #2643 with twin pavelgajdo/Hokkaido `0ab407ae65`, `cea28cc42d` #2633; Zortos:
+  `8b84a70d86` #2414 porting azeselh/Dalia `c5acae66ca` with twins pavelgajdo/Hokkaido
+  `cbc0654136` and daniel-lynch/Lichii `468b04ff46`, `91d9de62de` #2488 with twins
+  puddleglum56/Lichii `7c548fb127`, BuildCraft-Team/lichii-dusk `b79501e74d`, pavelgajdo/Hokkaido
+  `107ca6b0a9` and daniel-lynch/Lichii `c1f123d6ff`) and
+  [atmanli/Lichii](https://github.com/atmanli/Lichii) (Luke Evanson, GoatTech-42: `6feaf82500`,
+  `0dcaa6dbda` with twins `168debaf57` and `427b21fc6e`, `633bc904e3`, `692ca551ea`,
+  `ea31b077f1`, `58fde5720b`, `71130c03d8`, `19a2cd430c`, `e4ee7f37a5`, `b7ac0e5b1b`,
+  `b032d924d4`).
 
 ## License
 
