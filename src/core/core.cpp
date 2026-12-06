@@ -504,6 +504,7 @@ struct System::Impl {
             host1x_core->StopDevices();
         }
         services.reset();
+        applet_manager.DropPendingProcess();
         kernel.ShutdownCores();
         service_manager.reset();
         ORCHID_TEST_SEAM("shutdown:service-manager-reset");

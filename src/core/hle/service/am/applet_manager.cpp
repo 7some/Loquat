@@ -261,6 +261,18 @@ void AppletManager::RequestExit() {
     }
 }
 
+void AppletManager::DropPendingProcess() {
+    std::unique_ptr<Process> process;
+    {
+        std::unique_lock lk{m_lock, std::try_to_lock};
+        if (!lk.owns_lock() || !m_pending_process) {
+            return;
+        }
+        process = std::move(m_pending_process);
+    }
+    LOG_INFO(Service_AM, "Releasing the application process AM never started");
+}
+
 // Frontends call this after any settings change, so only an actual docked/handheld switch is
 // passed on.
 void AppletManager::OperationModeChanged() {
