@@ -15,6 +15,7 @@
 #endif
 
 #include "common/fs/fs_paths.h"
+#include "frontend_common/shader_disk_cache.h"
 #include "startup_checks.h"
 
 #if YUZU_ROOM
@@ -222,6 +223,7 @@ int main(int argc, char* argv[]) {
     StartProfileWriter();
 #endif
     LoadNx2Switches(argv[0]);
+    FrontendCommon::SetUpShaderDiskCaches();
 
 #if YUZU_ROOM
     bool launch_room = false;

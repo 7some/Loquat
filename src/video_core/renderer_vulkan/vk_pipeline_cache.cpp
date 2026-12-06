@@ -547,6 +547,23 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
              use_shader_reuse ? "reuse" : "do not reuse (EDEN_NX2_SHADER_REUSE=0)");
     const auto& float_control{device.FloatControlProperties()};
     const VkDriverId driver_id{device.GetDriverID()};
+#if defined(__unix__) && !defined(__APPLE__)
+    if (driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY) {
+        const char* const path = std::getenv("__GL_SHADER_DISK_CACHE_PATH");
+        const char* const size = std::getenv("__GL_SHADER_DISK_CACHE_SIZE");
+        LOG_INFO(Render_Vulkan,
+                 "NVIDIA shader disk cache: __GL_SHADER_DISK_CACHE_PATH={}, "
+                 "__GL_SHADER_DISK_CACHE_SIZE={}",
+                 path != nullptr ? path : "unset", size != nullptr ? size : "unset");
+    } else if (driver_id == VK_DRIVER_ID_MESA_RADV ||
+               driver_id == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA ||
+               driver_id == VK_DRIVER_ID_MESA_NVK ||
+               driver_id == VK_DRIVER_ID_MESA_TURNIP) {
+        const char* const max_size = std::getenv("MESA_SHADER_CACHE_MAX_SIZE");
+        LOG_INFO(Render_Vulkan, "Mesa shader disk cache: MESA_SHADER_CACHE_MAX_SIZE={}",
+                 max_size != nullptr ? max_size : "unset");
+    }
+#endif
     const VkShaderStageFlags subgroup_stages{device.GetSubgroupSupportedStages()};
     const auto subgroup_stage_bit{[subgroup_stages](VkShaderStageFlags flag, Shader::Stage stage) {
         return (subgroup_stages & flag) != 0 ? (1u << static_cast<u32>(stage)) : 0u;
