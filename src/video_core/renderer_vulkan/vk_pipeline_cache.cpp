@@ -455,6 +455,19 @@ bool KeepsDivergentBarriersNatively(bool is_nvidia, NvidiaArchitecture architect
     return is_nvidia && architecture >= NvidiaArchitecture::Arch_Volta;
 }
 
+bool ClampComputeSharedMemory(Shader::IR::Program& program, u32 max_shared_memory,
+                              u64 unique_hash) {
+    if (max_shared_memory == 0 || program.shared_memory_size <= max_shared_memory) {
+        return false;
+    }
+    LOG_WARNING(Render_Vulkan,
+                "Compute shader {:#016x} requests {}KB shared memory but device max is {}KB - clamping",
+                unique_hash, program.shared_memory_size / 1024, max_shared_memory / 1024);
+    Shader::Optimization::SharedMemoryBoundsPass(program, max_shared_memory);
+    program.shared_memory_size = max_shared_memory;
+    return true;
+}
+
 size_t ComputePipelineCacheKey::Hash() const noexcept {
     const u64 hash = Common::CityHash64(reinterpret_cast<const char*>(this), sizeof *this);
     return static_cast<size_t>(hash);
@@ -1860,19 +1873,7 @@ std::unique_ptr<ComputePipeline> PipelineCache::CreateComputePipeline(
         throw Shader::RuntimeError("Compute program reads constant buffer mask {:#x}",
                                    program.info.constant_buffer_mask);
     }
-    const VkDriverIdKHR driver_id = device.GetDriverID();
-    const bool needs_shared_mem_clamp =
-        driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY ||
-        driver_id == VK_DRIVER_ID_ARM_PROPRIETARY || driver_id == VK_DRIVER_ID_MOLTENVK;
-    const u32 max_shared_memory = device.GetMaxComputeSharedMemorySize();
-    if (needs_shared_mem_clamp && program.shared_memory_size > max_shared_memory) {
-        LOG_WARNING(Render_Vulkan,
-                    "Compute shader {:#016x} requests {}KB shared memory but device max is {}KB - clamping",
-                    key.unique_hash,
-                    program.shared_memory_size / 1024,
-                    max_shared_memory / 1024);
-        program.shared_memory_size = max_shared_memory;
-    }
+    ClampComputeSharedMemory(program, device.GetMaxComputeSharedMemorySize(), key.unique_hash);
     std::vector<u32> code{EmitSPIRV(profile, program)};
 
     // Text log + .spv dump. Done before pipeline build so a driver crash still leaves the module.

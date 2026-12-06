@@ -101,6 +101,9 @@ class Scheduler;
 [[nodiscard]] bool KeepsDivergentBarriersNatively(bool is_nvidia,
                                                   NvidiaArchitecture architecture) noexcept;
 
+bool ClampComputeSharedMemory(Shader::IR::Program& program, u32 max_shared_memory,
+                              u64 unique_hash);
+
 using VideoCommon::GraphicsEnvironment;
 using VideoCommon::ShaderInfo;
 
