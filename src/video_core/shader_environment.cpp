@@ -897,7 +897,7 @@ Tegra::Texture::TICEntry GraphicsEnvironment::ReadTextureDescriptor(u32 handle) 
                                via_header_index, handle);
     }
     if (snapshot->texture_pool.empty()) {
-        return {};
+        return Tegra::Texture::MakeNullTexture2D();
     }
     // The same conversion as the live path (ReadTextureInfo): a Switch 2 handle may hold the
     // header's byte offset instead of its index.
@@ -906,9 +906,9 @@ Tegra::Texture::TICEntry GraphicsEnvironment::ReadTextureDescriptor(u32 handle) 
         static_cast<u32>(snapshot->texture_pool.size() - 1), snapshot->native_tiling)};
     ASSERT(index < snapshot->texture_pool.size());
     if (index >= snapshot->texture_pool.size()) {
-        return {};
+        return Tegra::Texture::MakeNullTexture2D();
     }
-    return snapshot->texture_pool[index];
+    return Tegra::Texture::NormalizeEmptyTextureDescriptor(snapshot->texture_pool[index]);
 }
 
 // Runs on the GPU thread, before the environment is handed to a translation worker.

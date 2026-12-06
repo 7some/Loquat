@@ -66,3 +66,38 @@ TEST_CASE("Texture descriptor reads respect the inclusive pool limit", "[video_c
     (void)Tegra::Texture::ReadTextureDescriptor(memory, base, limit, true, limit * 32 + 1);
     CHECK(memory.reads == 4);
 }
+
+TEST_CASE("Empty and out-of-bounds texture descriptors compile as null 2D textures",
+          "[video_core][texture][empty_texture_descriptor]") {
+    struct CustomMemory {
+        Tegra::Texture::TICEntry stored{};
+
+        bool UsesNativeTiling() const {
+            return false;
+        }
+        void ReadBlock(GPUVAddr, void* output, size_t size) const {
+            std::memcpy(output, &stored, size);
+        }
+    } memory;
+
+    const auto empty_entry = Tegra::Texture::ReadTextureDescriptor(memory, 0x1000, 5, false, 0);
+    CHECK(empty_entry.texture_type.Value() == Tegra::Texture::TextureType::Texture2D);
+    CHECK(empty_entry.format.Value() == Tegra::Texture::TextureFormat::A8B8G8R8);
+    CHECK(empty_entry.r_type.Value() == Tegra::Texture::ComponentType::UNORM);
+    CHECK(empty_entry.g_type.Value() == Tegra::Texture::ComponentType::UNORM);
+    CHECK(empty_entry.b_type.Value() == Tegra::Texture::ComponentType::UNORM);
+    CHECK(empty_entry.a_type.Value() == Tegra::Texture::ComponentType::UNORM);
+    CHECK(empty_entry.normalized_coords.Value() == 1);
+    CHECK(empty_entry.address_low == 0);
+
+    const auto oob_entry = Tegra::Texture::ReadTextureDescriptor(memory, 0x1000, 5, false, 6);
+    CHECK(oob_entry.texture_type.Value() == Tegra::Texture::TextureType::Texture2D);
+    CHECK(oob_entry.format.Value() == Tegra::Texture::TextureFormat::A8B8G8R8);
+    CHECK(oob_entry.normalized_coords.Value() == 1);
+
+    memory.stored.format.Assign(Tegra::Texture::TextureFormat::A8B8G8R8);
+    memory.stored.texture_type.Assign(Tegra::Texture::TextureType::Texture1D);
+    const auto real_1d = Tegra::Texture::ReadTextureDescriptor(memory, 0x1000, 5, false, 0);
+    CHECK(real_1d.texture_type.Value() == Tegra::Texture::TextureType::Texture1D);
+    CHECK(real_1d.format.Value() == Tegra::Texture::TextureFormat::A8B8G8R8);
+}

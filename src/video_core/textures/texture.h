@@ -304,6 +304,26 @@ struct TICEntry {
 };
 static_assert(sizeof(TICEntry) == 0x20, "TICEntry has wrong size");
 
+[[nodiscard]] inline TICEntry MakeNullTexture2D() noexcept {
+    TICEntry entry{};
+    entry.raw.fill(0);
+    entry.format.Assign(TextureFormat::A8B8G8R8);
+    entry.r_type.Assign(ComponentType::UNORM);
+    entry.g_type.Assign(ComponentType::UNORM);
+    entry.b_type.Assign(ComponentType::UNORM);
+    entry.a_type.Assign(ComponentType::UNORM);
+    entry.texture_type.Assign(TextureType::Texture2D);
+    entry.normalized_coords.Assign(1);
+    return entry;
+}
+
+[[nodiscard]] inline TICEntry NormalizeEmptyTextureDescriptor(TICEntry entry) noexcept {
+    if (entry.raw == decltype(entry.raw){}) {
+        return MakeNullTexture2D();
+    }
+    return entry;
+}
+
 /// Resolve and read a texture header, returning the same empty descriptor as a snapshot miss.
 template <typename Memory>
 [[nodiscard]] TICEntry ReadTextureDescriptor(Memory& memory, GPUVAddr pool_address, u32 limit,
@@ -312,12 +332,12 @@ template <typename Memory>
     (void)sampler_index;
     const u32 index = TextureHeaderIndex(texture_index, limit, memory.UsesNativeTiling());
     if (index > limit) {
-        return {};
+        return MakeNullTexture2D();
     }
     TICEntry entry{};
     memory.ReadBlock(pool_address + static_cast<GPUVAddr>(index) * sizeof(TICEntry), &entry,
                      sizeof(entry));
-    return entry;
+    return NormalizeEmptyTextureDescriptor(entry);
 }
 
 enum class WrapMode : u32 {
