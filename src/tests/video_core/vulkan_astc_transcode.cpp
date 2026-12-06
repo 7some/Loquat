@@ -740,3 +740,175 @@ TEST_CASE("ASTC transcode reaper caps idle scratch at 64 MiB",
     CHECK(runtime.free_transcodes.front().layers == 3);
     CHECK(runtime.free_transcodes.front().unused_frames == 0);
 }
+
+TEST_CASE("BC encoder keeps un-inset endpoints for sharp two-colour blocks",
+          "[video_core][vulkan][bc_encoder_quality]") {
+    LavapipeTextures gpu(true);
+    if (!gpu.runtime) {
+        SKIP("lavapipe or the Vulkan validation layer is not available");
+    }
+    constexpr u32 width = 16;
+    constexpr u32 height = 4;
+    std::vector<u8> pixels(width * height * 4, 0);
+    const auto set_px = [&](u32 x, u32 y, u8 r, u8 g, u8 b, u8 a) {
+        const size_t i = (size_t{y} * width + x) * 4;
+        pixels[i + 0] = r;
+        pixels[i + 1] = g;
+        pixels[i + 2] = b;
+        pixels[i + 3] = a;
+    };
+    for (u32 y = 0; y < 4; ++y) {
+        for (u32 x = 0; x < 4; ++x) {
+            const bool hi = ((x + y) & 1U) != 0;
+            set_px(x, y, hi ? 255 : 0, hi ? 255 : 0, hi ? 255 : 0, 255);
+            set_px(4 + x, y, hi ? 255 : 0, hi ? 0 : 255, hi ? 255 : 0, 255);
+            const u8 ramp = static_cast<u8>((y * 4 + x) * 17);
+            set_px(8 + x, y, ramp, static_cast<u8>(ramp / 2), static_cast<u8>(255 - ramp), 255);
+            if (y < 2) {
+                set_px(12 + x, y, 0, 0, 0, 0);
+            } else {
+                set_px(12 + x, y, hi ? 255 : 0, hi ? 255 : 0, hi ? 255 : 0, 255);
+            }
+        }
+    }
+
+    const vk::Image src_image = gpu.allocator->CreateImage(VkImageCreateInfo{
+        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .imageType = VK_IMAGE_TYPE_2D,
+        .format = VK_FORMAT_R8G8B8A8_UNORM,
+        .extent = {width, height, 1},
+        .mipLevels = 1,
+        .arrayLayers = 1,
+        .samples = VK_SAMPLE_COUNT_1_BIT,
+        .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_STORAGE_BIT,
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        .queueFamilyIndexCount = 0,
+        .pQueueFamilyIndices = nullptr,
+        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+    });
+    const vk::ImageView src_view = gpu.device->GetLogical().CreateImageView(VkImageViewCreateInfo{
+        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .image = *src_image,
+        .viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY,
+        .format = VK_FORMAT_R8G8B8A8_UNORM,
+        .components = {},
+        .subresourceRange{
+            .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+            .baseMipLevel = 0,
+            .levelCount = 1,
+            .baseArrayLayer = 0,
+            .layerCount = 1,
+        },
+    });
+
+    const auto upload = gpu.runtime->UploadStagingBuffer(pixels.size());
+    std::memcpy(upload.mapped_span.data(), pixels.data(), pixels.size());
+    gpu.scheduler->RequestOutsideRenderPassOperationContext();
+    gpu.scheduler->Record([img = *src_image, buf = upload.buffer,
+                           off = upload.offset](vk::CommandBuffer cmdbuf) {
+        const VkImageMemoryBarrier to_dst{
+            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            .pNext = nullptr,
+            .srcAccessMask = VK_ACCESS_NONE,
+            .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+            .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+            .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = img,
+            .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+        };
+        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                               to_dst);
+        const VkBufferImageCopy copy{
+            .bufferOffset = off,
+            .bufferRowLength = width,
+            .bufferImageHeight = height,
+            .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+            .imageOffset = {0, 0, 0},
+            .imageExtent = {width, height, 1},
+        };
+        cmdbuf.CopyBufferToImage(buf, img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, copy);
+        const VkImageMemoryBarrier to_gen{
+            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            .pNext = nullptr,
+            .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+            .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+            .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = img,
+            .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+        };
+        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
+                               VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, to_gen);
+    });
+
+    const auto unpack565 = [](u16 v) -> std::array<u32, 3> {
+        const u32 r = (v >> 11) & 31U;
+        const u32 g = (v >> 5) & 63U;
+        const u32 b = v & 31U;
+        return {(r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)};
+    };
+
+    const auto block_sse = [&](const u8* block_ptr, u32 block_x, bool punch_through_allowed) {
+        u16 q0 = 0;
+        u16 q1 = 0;
+        u32 indices = 0;
+        std::memcpy(&q0, block_ptr, 2);
+        std::memcpy(&q1, block_ptr + 2, 2);
+        std::memcpy(&indices, block_ptr + 4, 4);
+        std::array<std::array<u32, 3>, 4> pal{};
+        pal[0] = unpack565(q0);
+        pal[1] = unpack565(q1);
+        const bool three_color = punch_through_allowed && q0 <= q1;
+        for (size_t c = 0; c < 3; ++c) {
+            if (three_color) {
+                pal[2][c] = (pal[0][c] + pal[1][c]) / 2;
+                pal[3][c] = 0;
+            } else {
+                pal[2][c] = (2 * pal[0][c] + pal[1][c] + 1) / 3;
+                pal[3][c] = (pal[0][c] + 2 * pal[1][c] + 1) / 3;
+            }
+        }
+        u64 sse = 0;
+        for (u32 y = 0; y < 4; ++y) {
+            for (u32 x = 0; x < 4; ++x) {
+                const size_t pi = (size_t{y} * width + block_x * 4 + x) * 4;
+                const u32 idx = (indices >> (2 * (y * 4 + x))) & 3U;
+                if (three_color && pixels[pi + 3] < 128) {
+                    CHECK(idx == 3U);
+                    continue;
+                }
+                for (size_t c = 0; c < 3; ++c) {
+                    const s32 diff =
+                        static_cast<s32>(pixels[pi + c]) - static_cast<s32>(pal[idx][c]);
+                    sse += static_cast<u64>(diff * diff);
+                }
+            }
+        }
+        return sse;
+    };
+
+    gpu.validation_errors.clear();
+    for (const bool bc3 : {true, false}) {
+        const size_t block_bytes = bc3 ? 16 : 8;
+        const size_t total = 4 * block_bytes;
+        const auto out = gpu.runtime->DownloadStagingBuffer(total);
+        gpu.runtime->bc_encoder_pass->Encode(*src_view, width, height, 1, bc3, out.buffer,
+                                             out.offset, total, 0);
+        gpu.scheduler->Finish();
+        const size_t color_off = bc3 ? 8 : 0;
+        CHECK(block_sse(out.mapped_span.data() + 0 * block_bytes + color_off, 0, !bc3) == 0);
+        CHECK(block_sse(out.mapped_span.data() + 1 * block_bytes + color_off, 1, !bc3) == 0);
+        CHECK(block_sse(out.mapped_span.data() + 2 * block_bytes + color_off, 2, !bc3) <= 14744);
+        CHECK(block_sse(out.mapped_span.data() + 3 * block_bytes + color_off, 3, !bc3) == 0);
+    }
+    CHECK(gpu.validation_errors == std::vector<std::string>{});
+}
