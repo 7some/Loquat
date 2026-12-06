@@ -810,6 +810,15 @@ const Tegra::GPU& System::GPU() const {
 Tegra::GPU& System::EmplaceGPUForTest(bool is_async) {
     return impl->gpu_core.emplace(*this, is_async, false);
 }
+
+Service::SM::ServiceManager& System::InitializeServiceManagerForTest() {
+    impl->service_manager = std::make_shared<Service::SM::ServiceManager>(impl->kernel);
+    return *impl->service_manager;
+}
+
+void System::ResetServiceManagerForTest() {
+    impl->service_manager.reset();
+}
 #endif
 
 void System::InitializeHost1x() {

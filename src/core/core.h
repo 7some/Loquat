@@ -264,6 +264,8 @@ public:
 
 #if ORCHID_TEST_SEAMS
     Tegra::GPU& EmplaceGPUForTest(bool is_async = false);
+    Service::SM::ServiceManager& InitializeServiceManagerForTest();
+    void ResetServiceManagerForTest();
 #endif
 
     /// Gets an immutable reference to the GPU interface.

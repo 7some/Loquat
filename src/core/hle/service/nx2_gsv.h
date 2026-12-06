@@ -2297,6 +2297,12 @@ private:
 
     void Start(HLERequestContext& ctx) {
         Log(ctx, "start");
+        {
+            std::scoped_lock lk{m_mutex};
+            m_input_ended = false;
+            m_ready->room.store(!m_stream_ended && m_inputs.size() < MaxQueuedInputs,
+                                std::memory_order_relaxed);
+        }
         m_ready->SetRunning(system.Kernel(), true);
         m_ready->Signal(system.Kernel());
         TipcReplyWords(ctx, {});
@@ -2426,7 +2432,7 @@ private:
             std::scoped_lock lk{m_mutex};
             m_inputs.push_back(std::move(input));
             m_stream_ended = false;
-            m_end_queued = end;
+            m_input_ended = end;
             m_ready->room.store(!end && m_inputs.size() < MaxQueuedInputs, std::memory_order_relaxed);
         }
         m_cv.notify_one();
@@ -2445,7 +2451,7 @@ private:
             std::erase_if(m_outputs, [](const Output& output) { return output.after_end; });
             m_flush = true;
             m_stream_ended = false;
-            m_end_queued = false;
+            m_input_ended = false;
             m_ready->room.store(true, std::memory_order_relaxed);
             if (ctx.GetCommand() == 207) {
                 CompleteHandedFences();
@@ -2518,6 +2524,8 @@ private:
             if (m_flush) {
                 m_flush = false;
                 m_decoded.clear();
+                m_last_decoded_pts = 0;
+                m_end_queued = false;
                 if (decoder) {
                     lk.unlock();
                     decoder->Reset();
@@ -2547,7 +2555,6 @@ private:
                 m_out_height = height;
                 if (frame.end) {
                     m_stream_ended = true;
-                    m_end_queued = false;
                     m_ready->room.store(false, std::memory_order_relaxed);
                 }
                 system.Host1x().GetSyncpointManager().IncrementGuest(m_syncpoint);
@@ -2561,7 +2568,7 @@ private:
             }
             Input input = std::move(m_inputs.front());
             m_inputs.pop_front();
-            if (!m_stream_ended && !m_end_queued) {
+            if (!m_stream_ended && !m_input_ended) {
                 m_ready->room.store(m_inputs.size() < MaxQueuedInputs, std::memory_order_relaxed);
             }
             if ((!decoder || !decoder->IsOpen()) &&
@@ -2600,14 +2607,15 @@ private:
             }
             for (auto& picture : pictures) {
                 const u64 pts = picture.pts;
+                m_last_decoded_pts = pts;
                 m_decoded.push_back({std::move(picture), pts, false});
             }
-            if (input.end) {
-                if (pictures.empty()) {
-                    m_decoded.push_back({std::nullopt, input.pts, true});
-                } else {
-                    m_decoded.back().end = true;
-                }
+            if (!input.end && !pictures.empty()) {
+                m_end_queued = false;
+            }
+            if (input.end && !m_end_queued) {
+                m_decoded.push_back({std::nullopt, m_last_decoded_pts, true});
+                m_end_queued = true;
             }
         }
     }
@@ -2736,8 +2744,10 @@ private:
     std::deque<u32> m_free;
     std::map<u32, Fence> m_release_fences;
     std::deque<Output> m_outputs;
+    u64 m_last_decoded_pts{};
     bool m_stream_ended{};
     bool m_end_queued{};
+    bool m_input_ended{};
     bool m_flush{};
     bool m_quit{};
     std::thread m_worker;
