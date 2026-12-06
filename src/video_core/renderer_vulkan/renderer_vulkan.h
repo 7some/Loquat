@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <variant>
@@ -132,5 +133,16 @@ private:
     f32 output_reference_white{};
     f32 output_peak{};
 };
+
+enum class ForceMaxClockOutcome {
+    Off,
+    Skipped,
+    Running,
+    Failed,
+};
+
+ForceMaxClockOutcome InitializeForceMaxClock(bool enabled, bool should_boost,
+                                             const std::function<void()>& start,
+                                             const std::function<void()>& reset) noexcept;
 
 } // namespace Vulkan

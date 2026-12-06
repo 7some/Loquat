@@ -246,10 +246,13 @@ try
 #endif
 {
 
-    if (Settings::values.renderer_force_max_clock.GetValue() && device.ShouldBoostClocks()) {
-        turbo_mode.emplace(instance, dld);
-        scheduler.RegisterOnSubmit([this] { turbo_mode->QueueSubmitted(); });
-    }
+    (void)InitializeForceMaxClock(
+        Settings::values.renderer_force_max_clock.GetValue(), device.ShouldBoostClocks(),
+        [this] {
+            turbo_mode.emplace(instance, dld);
+            scheduler.RegisterOnSubmit([this] { turbo_mode->QueueSubmitted(); });
+        },
+        [this] { turbo_mode.reset(); });
 
 #ifdef HAS_RESHADE
     VideoCore::FxChain::Instance().LoadFromSettings();
@@ -264,6 +267,31 @@ try
 RendererVulkan::~RendererVulkan() {
     scheduler.RegisterOnSubmit([] {});
     void(device.GetLogical().WaitIdle());
+}
+
+ForceMaxClockOutcome InitializeForceMaxClock(bool enabled, bool should_boost,
+                                             const std::function<void()>& start,
+                                             const std::function<void()>& reset) noexcept {
+    if (!enabled) {
+        LOG_INFO(Render_Vulkan, "Force maximum clocks: off");
+        return ForceMaxClockOutcome::Off;
+    }
+    if (!should_boost) {
+        LOG_INFO(Render_Vulkan, "Force maximum clocks: skipped (driver not on the list, Steam "
+                                "Deck, or a debugging tool attached)");
+        return ForceMaxClockOutcome::Skipped;
+    }
+    try {
+        start();
+        LOG_INFO(Render_Vulkan, "Force maximum clocks: running (costs power; not for laptops "
+                                "on battery)");
+        return ForceMaxClockOutcome::Running;
+    } catch (const std::exception& exception) {
+        reset();
+        LOG_WARNING(Render_Vulkan, "Force maximum clocks: skipped (its device failed: {})",
+                    exception.what());
+        return ForceMaxClockOutcome::Failed;
+    }
 }
 
 void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebuffers) {
