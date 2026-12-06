@@ -11,6 +11,7 @@
 #include <list>
 #include <optional>
 #include <mutex>
+#include <vector>
 
 #include "common/common_types.h"
 #include "core/test_seam_config.h"
@@ -40,6 +41,7 @@ public:
         u32 expected_value;
         u64 id;
         std::function<void()> action;
+        std::atomic<bool> done{false};
     };
     /// Id of a registered action; 0 for one that already ran when it was registered. A list
     /// iterator could not tell a freed node from a later action allocated at its address.
@@ -138,7 +140,11 @@ private:
     std::condition_variable wait_guest_cv;
     std::condition_variable wait_host_cv;
     std::condition_variable actions_done_cv;
-    u32 running_actions{}; ///< Increments running due actions outside the guard (guard held)
+    struct DueBatch {
+        std::list<RegisteredAction> actions;
+    };
+    std::vector<DueBatch*> due_batches;
+    std::atomic<u32> deregister_waiters{};
 };
 
 } // namespace Host1x

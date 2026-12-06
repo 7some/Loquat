@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <future>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -214,4 +215,64 @@ TEST_CASE("Guest mirror receives the new value before the syncpoint publishes it
     CHECK(page[7] == 1);
     CHECK(manager->GetGuestSyncpointValue(7) == 1);
     CHECK(manager->IsReadyGuest(7, 1));
+}
+
+TEST_CASE("Cancelling a running host syncpoint action returns once it is done",
+          "[video_core][syncpoint_manager][syncpoint_host_cancel]") {
+    const auto manager = std::make_unique<SyncpointManager>();
+    std::atomic<bool> entered{false};
+    std::atomic<bool> release{false};
+    std::atomic<bool> done{false};
+    const auto handle = manager->RegisterHostAction(0, 1, [&] {
+        entered = true;
+        while (!release) {
+            std::this_thread::yield();
+        }
+        done = true;
+    });
+    std::thread incrementer{[&] { manager->IncrementHost(0); }};
+    while (!entered) {
+        std::this_thread::yield();
+    }
+    std::thread releaser{[&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds{20});
+        release = true;
+    }};
+    manager->DeregisterHostAction(0, handle);
+    REQUIRE(done);
+    releaser.join();
+    incrementer.join();
+}
+
+TEST_CASE("Cancelling a completed host action returns while a later one of its increment blocks",
+          "[video_core][syncpoint_manager][syncpoint_host_cancel]") {
+    const auto manager = std::make_unique<SyncpointManager>();
+    std::atomic<bool> entered{false};
+    std::atomic<bool> release{false};
+    bool first_done = false;
+    manager->RegisterHostAction(0, 1, [&] {
+        entered = true;
+        while (!release) {
+            std::this_thread::yield();
+        }
+    });
+    const auto completed =
+        manager->RegisterHostAction(0, 1, [&first_done] { first_done = true; });
+    std::thread incrementer{[&] { manager->IncrementHost(0); }};
+    while (!entered) {
+        std::this_thread::yield();
+    }
+    REQUIRE(first_done);
+    std::promise<void> cancelled;
+    auto returned = cancelled.get_future();
+    std::thread canceller{[&] {
+        manager->DeregisterHostAction(0, completed);
+        cancelled.set_value();
+    }};
+    const bool returned_while_later_blocked =
+        returned.wait_for(std::chrono::milliseconds{300}) == std::future_status::ready;
+    release = true;
+    canceller.join();
+    incrementer.join();
+    CHECK(returned_while_later_blocked);
 }

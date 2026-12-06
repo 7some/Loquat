@@ -4,7 +4,9 @@
 // SPDX-FileCopyrightText: 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <vector>
 #include "common/logging.h"
+#include "common/scope_exit.h"
 #include "video_core/host1x/syncpoint_manager.h"
 
 namespace Tegra {
@@ -65,11 +67,27 @@ void SyncpointManager::DeregisterAction(std::list<RegisteredAction>& action_stor
             return;
         }
     }
-    // Not registered any more: it may be due and about to run outside the guard. Return only once
-    // it ran, so a cancelled action never fires after its cancel, as when actions ran under it.
-    if (!running_on_this_thread) {
-        actions_done_cv.wait(lk, [this] { return running_actions == 0; });
+    if (running_on_this_thread) {
+        return;
     }
+    const auto is_pending = [&] {
+        for (const auto* batch : due_batches) {
+            for (const auto& action : batch->actions) {
+                if (action.id == handle) {
+                    return !action.done.load(std::memory_order_seq_cst);
+                }
+            }
+        }
+        return false;
+    };
+    if (!is_pending()) {
+        return;
+    }
+    deregister_waiters.fetch_add(1, std::memory_order_seq_cst);
+    SCOPE_EXIT {
+        deregister_waiters.fetch_sub(1, std::memory_order_seq_cst);
+    };
+    actions_done_cv.wait(lk, [&] { return !is_pending(); });
 }
 
 void SyncpointManager::DeregisterGuestAction(u32 syncpoint_id, const ActionHandle& handle) {
@@ -142,7 +160,7 @@ bool SyncpointManager::WaitHostFor(u32 syncpoint_id, u32 expected_value,
 void SyncpointManager::Increment(std::atomic<u32>& syncpoint, std::condition_variable& wait_cv,
                                  std::list<RegisteredAction>& action_storage,
                                  std::optional<u32> mirrored_id) {
-    std::list<RegisteredAction> due;
+    DueBatch due;
     {
         std::scoped_lock lk(guard);
         if (mirrored_id && guest_mirror) {
@@ -155,23 +173,32 @@ void SyncpointManager::Increment(std::atomic<u32>& syncpoint, std::condition_var
         }
         auto it = action_storage.begin();
         while (it != action_storage.end() && it->expected_value <= new_value) {
-            due.splice(due.end(), action_storage, it++);
+            due.actions.splice(due.actions.end(), action_storage, it++);
         }
-        running_actions += due.empty() ? 0 : 1;
+        if (!due.actions.empty()) {
+            due_batches.push_back(&due);
+        }
         wait_cv.notify_all();
     }
-    if (due.empty()) {
+    if (due.actions.empty()) {
         return;
     }
     const bool outer = running_on_this_thread;
     running_on_this_thread = true;
-    for (auto& registered : due) {
+    SCOPE_EXIT {
+        running_on_this_thread = outer;
+        std::scoped_lock lk(guard);
+        std::erase(due_batches, &due);
+        actions_done_cv.notify_all();
+    };
+    for (auto& registered : due.actions) {
         registered.action();
+        registered.done.store(true, std::memory_order_seq_cst);
+        if (deregister_waiters.load(std::memory_order_seq_cst) != 0) {
+            std::scoped_lock lk(guard);
+            actions_done_cv.notify_all();
+        }
     }
-    running_on_this_thread = outer;
-    std::scoped_lock lk(guard);
-    --running_actions;
-    actions_done_cv.notify_all();
 }
 
 void SyncpointManager::Wait(std::atomic<u32>& syncpoint, std::condition_variable& wait_cv,
