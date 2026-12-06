@@ -9,6 +9,30 @@
 
 namespace Tegra::Host1x::VicGeometry {
 
+std::optional<BlendRects> FitBlend(const BlendInput& in) noexcept {
+    BlendRects r{};
+    r.rect_left = (std::max)(in.target_left, in.dest_left);
+    r.rect_right = (std::min)(in.target_right, in.dest_right);
+    const u32 rect_top = (std::max)(in.target_top, in.dest_top);
+    const u32 rect_bottom = (std::min)(in.target_bottom, in.dest_bottom);
+
+    r.source_left = (std::max)(in.source_left, r.rect_left);
+    r.source_right = (std::min)(in.source_right, r.rect_right);
+    r.source_top = (std::max)(in.source_top, rect_top);
+    r.source_bottom = (std::min)(in.source_bottom, rect_bottom);
+
+    r.source_bottom = (std::min)(r.source_bottom, in.out_height);
+    r.source_right = (std::min)(r.source_right, in.out_width);
+    r.source_bottom = (std::min)(r.source_bottom, in.slot_rows);
+    r.source_right = (std::min)(r.source_right, in.slot_width);
+    if (r.source_left >= r.source_right || r.source_top >= r.source_bottom) {
+        return std::nullopt;
+    }
+    r.matrix_right = (std::min)({r.source_right, in.slot_width - r.source_left,
+                                 in.out_width - r.rect_left});
+    return r;
+}
+
 void SwizzleSurface(std::span<u8> output, u32 out_stride, std::span<const u8> input, u32 in_stride,
                     u32 height) noexcept {
     u32 const x_mask = 0xFFFFFFD2u, y_mask = 0x2Cu;
