@@ -13,6 +13,8 @@
 
 #include "common/fs/path_util.h"
 #include "common/scope_exit.h"
+#include "common/settings.h"
+#include "core/hle/service/acc/profile_manager.h"
 #include "frontend_common/config.h"
 #include "frontend_common/play_time_manager.h"
 
@@ -260,4 +262,51 @@ TEST_CASE("PlayTimeManager keeps previous playtime.bin if flushing or syncing fa
     const PlayTime::PlayTimeManager reader;
     CHECK(reader.GetPlayTime(program_id) == 1200);
     CHECK_FALSE(std::filesystem::exists(root / "playtime.bin.tmp"));
+}
+
+TEST_CASE("ProfileManager preserves old profiles.dat if flushing or syncing temp file fails",
+          "[config_persistence][profile_save]") {
+    const auto previous_nand = Common::FS::GetEdenPath(Common::FS::EdenPath::NANDDir);
+    const auto previous_user = Settings::values.current_user.GetValue();
+    const auto root = std::filesystem::temp_directory_path() /
+                      ("orchid-config-profile-save-" +
+                       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    REQUIRE(std::filesystem::create_directory(root));
+    Common::FS::SetEdenPath(Common::FS::EdenPath::NANDDir, root);
+    Settings::values.current_user = 0;
+    SCOPE_EXIT {
+        config_failure = ConfigFailure::None;
+        Common::FS::SetEdenPath(Common::FS::EdenPath::NANDDir, previous_nand);
+        Settings::values.current_user = previous_user;
+        std::error_code error;
+        std::filesystem::remove_all(root, error);
+    };
+
+    Service::Account::ProfileManager manager;
+    REQUIRE(manager.CreateNewUser(Common::UUID::MakeRandom(), "Second").IsSuccess());
+    manager.WriteUserSaveFile();
+    const auto save_path = root / "system/save/8000000000000010/su/avators/profiles.dat";
+    const auto temp_path = std::filesystem::path{save_path.string() + ".tmp"};
+    const auto stored = [&] {
+        std::ifstream input{save_path, std::ios::binary};
+        return std::string{std::istreambuf_iterator<char>{input}, {}};
+    };
+    const auto previous = stored();
+    REQUIRE(previous.size() == 0x650);
+
+    REQUIRE(manager.CreateNewUser(Common::UUID::MakeRandom(), "Third").IsSuccess());
+    for (const auto failure : {ConfigFailure::BufferedWrite, ConfigFailure::FileSync}) {
+        config_failure = failure;
+        manager.WriteUserSaveFile();
+        config_failure = ConfigFailure::None;
+        CHECK(stored() == previous);
+        CHECK_FALSE(std::filesystem::exists(temp_path));
+    }
+
+    manager.WriteUserSaveFile();
+    CHECK(stored() != previous);
+    CHECK_FALSE(std::filesystem::exists(temp_path));
+    manager.ResetUserSaveFile();
+    CHECK(manager.UserSaveFileRead());
+    CHECK(manager.GetUserCount() == 3);
 }

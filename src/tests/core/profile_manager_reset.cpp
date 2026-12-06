@@ -3,11 +3,16 @@
 
 #include <array>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
 #include <system_error>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include "common/fs/path_util.h"
+#include "common/scope_exit.h"
 #include "common/settings.h"
 #include "core/core.h"
 #include "core/hle/service/acc/profile_manager.h"
@@ -134,6 +139,139 @@ TEST_CASE("Home Menu startup accepts the CLI flag and existing shortcut", "[home
     const auto next = Core::ParseLaunchParams(system, 3, subsequent.data(), nullptr);
     CHECK(next.selected_user == 0);
     CHECK_FALSE(next.launch_qlaunch);
+}
+
+std::filesystem::path ProfilesDatPath() {
+    return Common::FS::GetEdenPath(EdenPath::NANDDir) /
+           "system/save/8000000000000010/su/avators/profiles.dat";
+}
+
+std::string ReadBinaryFile(const std::filesystem::path& path) {
+    std::ifstream input{path, std::ios::binary};
+    return std::string{std::istreambuf_iterator<char>{input}, {}};
+}
+
+TEST_CASE("profiles.dat is replaced atomically and preserved when writing fails",
+          "[core][acc][profile_save]") {
+    ScopedSystemTestContext fixture;
+    Settings::values.current_user = 0;
+    ProfileManager manager;
+    manager.ResetUserSaveFile();
+    REQUIRE(manager.CreateNewUser(Common::UUID::MakeRandom(), "Second").IsSuccess());
+    manager.WriteUserSaveFile();
+
+    const auto path = ProfilesDatPath();
+    const auto temp_path = std::filesystem::path{path.string() + ".tmp"};
+    REQUIRE(std::filesystem::exists(path));
+    CHECK_FALSE(std::filesystem::exists(temp_path));
+    const auto saved_two_users = ReadBinaryFile(path);
+
+    REQUIRE(std::filesystem::create_directories(temp_path / "blocker"));
+    REQUIRE(manager.CreateNewUser(Common::UUID::MakeRandom(), "Third").IsSuccess());
+    manager.WriteUserSaveFile();
+    CHECK(std::filesystem::exists(path));
+    CHECK(ReadBinaryFile(path) == saved_two_users);
+
+    std::error_code ec;
+    std::filesystem::remove_all(temp_path, ec);
+    manager.WriteUserSaveFile();
+    CHECK_FALSE(std::filesystem::exists(temp_path));
+
+    manager.ResetUserSaveFile();
+    CHECK(manager.UserSaveFileRead());
+    CHECK(manager.GetUserCount() == 3);
+}
+
+TEST_CASE("Unreadable or empty profiles.dat is backed up as profiles.dat.unreadable",
+          "[core][acc][profile_save]") {
+    ScopedSystemTestContext fixture;
+    Settings::values.current_user = 0;
+    ProfileManager manager;
+    const auto path = ProfilesDatPath();
+    const auto unreadable = std::filesystem::path{path.string() + ".unreadable"};
+    std::filesystem::create_directories(path.parent_path());
+
+    {
+        std::ofstream short_file{path, std::ios::binary | std::ios::trunc};
+        short_file << "short";
+    }
+    manager.ResetUserSaveFile();
+    CHECK_FALSE(manager.UserSaveFileRead());
+    REQUIRE(manager.GetUserCount() == 1);
+    const auto generated_uuid = manager.GetUser(0);
+    REQUIRE(generated_uuid.has_value());
+    REQUIRE(std::filesystem::exists(unreadable));
+    CHECK(std::filesystem::file_size(unreadable) == 5);
+
+    manager.ResetUserSaveFile();
+    CHECK(manager.UserSaveFileRead());
+    CHECK(manager.GetUserCount() == 1);
+    CHECK(manager.GetUser(0) == generated_uuid);
+
+    std::error_code ec;
+    std::filesystem::remove(unreadable, ec);
+    {
+        const std::vector<char> empty_users(0x650, '\0');
+        std::ofstream zero_file{path, std::ios::binary | std::ios::trunc};
+        zero_file.write(empty_users.data(), static_cast<std::streamsize>(empty_users.size()));
+    }
+    manager.ResetUserSaveFile();
+    REQUIRE(manager.GetUserCount() == 1);
+    REQUIRE(std::filesystem::exists(unreadable));
+    CHECK(std::filesystem::file_size(unreadable) == 0x650);
+}
+
+TEST_CASE("A profiles.dat that cannot be opened is never overwritten or treated as orphaned",
+          "[core][acc][profile_save]") {
+    ScopedSystemTestContext fixture;
+    Settings::values.current_user = 0;
+    ProfileManager manager;
+    const auto path = ProfilesDatPath();
+    const auto temp_path = std::filesystem::path{path.string() + ".tmp"};
+    std::error_code error;
+    std::filesystem::remove(path, error);
+
+    REQUIRE(std::filesystem::create_directories(path / "held"));
+    const auto saves = Common::FS::GetEdenPath(EdenPath::NANDDir) /
+                       "user/save/0000000000000000/11111111111111111111111111111111";
+    REQUIRE(std::filesystem::create_directories(saves / "01007EF00011E000"));
+    {
+        std::ofstream game_save{saves / "01007EF00011E000/game_data.sav", std::ios::binary};
+        game_save << "save";
+    }
+
+    manager.ResetUserSaveFile();
+    CHECK(manager.GetOpenUserCount() == 1);
+    REQUIRE(manager.CreateNewUser(Common::UUID::MakeRandom(), "Second").IsSuccess());
+    manager.WriteUserSaveFile();
+    CHECK(std::filesystem::exists(path / "held"));
+    CHECK_FALSE(std::filesystem::exists(temp_path));
+    CHECK(manager.FindOrphanedProfiles().empty());
+    CHECK(std::filesystem::exists(saves / "01007EF00011E000/game_data.sav"));
+
+#ifndef _WIN32
+    std::filesystem::remove_all(path, error);
+    {
+        std::ofstream real_file{path, std::ios::binary | std::ios::trunc};
+        real_file << "original-profile-bytes";
+    }
+    std::filesystem::permissions(path, std::filesystem::perms::none);
+    SCOPE_EXIT {
+        std::error_code restore_ec;
+        std::filesystem::permissions(path, std::filesystem::perms::owner_all,
+                                     std::filesystem::perm_options::add, restore_ec);
+    };
+
+    manager.ResetUserSaveFile();
+    CHECK(manager.GetOpenUserCount() == 1);
+    REQUIRE(manager.CreateNewUser(Common::UUID::MakeRandom(), "Third").IsSuccess());
+    manager.WriteUserSaveFile();
+    CHECK(manager.FindOrphanedProfiles().empty());
+
+    std::filesystem::permissions(path, std::filesystem::perms::owner_all,
+                                 std::filesystem::perm_options::add);
+    CHECK(ReadBinaryFile(path) == "original-profile-bytes");
+#endif
 }
 
 }
