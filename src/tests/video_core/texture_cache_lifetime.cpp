@@ -4177,10 +4177,14 @@ TEST_CASE("ASTC addresses that ever scanned with alpha stay BC3 on later recreat
     CHECK(Access::IsAstcOpaque(cache, first_b));
     CHECK(Access::AstcOpaqueCount(cache) == 2);
 
-    Access::SeedAstcAlphaAddrs(cache, Access::AstcAlphaAddrCap());
-    REQUIRE(Access::AstcAlphaAddrCount(cache) == Access::AstcAlphaAddrCap());
     memory->WriteBlockUnsafe(addr_b, alpha_bytes.data(), alpha_bytes.size());
     const ImageId second_b = Access::Join(cache, astc_info, addr_b, cpu_b);
     CHECK_FALSE(Access::IsAstcOpaque(cache, second_b));
+    CHECK(Access::AstcAlphaAddrCount(cache) == 2);
+
+    Access::SeedAstcAlphaAddrs(cache, Access::AstcAlphaAddrCap());
+    REQUIRE(Access::AstcAlphaAddrCount(cache) == Access::AstcAlphaAddrCap());
+    const ImageId third_b = Access::Join(cache, astc_info, addr_b, cpu_b);
+    CHECK_FALSE(Access::IsAstcOpaque(cache, third_b));
     CHECK(Access::AstcAlphaAddrCount(cache) == 1);
 }
