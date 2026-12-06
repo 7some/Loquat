@@ -14,6 +14,9 @@
 #include "common/fs/path_util.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
+#include "core/file_sys/errors.h"
+#include "core/file_sys/fsa/fs_i_file.h"
+#include "core/file_sys/vfs/vfs_real.h"
 #include "core/hle/service/acc/profile_manager.h"
 #include "frontend_common/config.h"
 #include "frontend_common/play_time_manager.h"
@@ -309,4 +312,34 @@ TEST_CASE("ProfileManager preserves old profiles.dat if flushing or syncing temp
     manager.ResetUserSaveFile();
     CHECK(manager.UserSaveFileRead());
     CHECK(manager.GetUserCount() == 3);
+}
+
+TEST_CASE("RealVfsFile reports flush failure on small writes instead of succeeding",
+          "[config_persistence][filesystem_full_disk]") {
+    const auto root = std::filesystem::temp_directory_path() /
+                      ("orchid-config-vfs-flush-" +
+                       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    REQUIRE(std::filesystem::create_directory(root));
+    SCOPE_EXIT {
+        config_failure = ConfigFailure::None;
+        std::error_code error;
+        std::filesystem::remove_all(root, error);
+    };
+
+    FileSys::RealVfsFilesystem vfs;
+    const auto dir = vfs.OpenDirectory(root.string(), FileSys::OpenMode::ReadWrite);
+    REQUIRE(dir != nullptr);
+    const auto backend = dir->CreateFile("save.bin");
+    REQUIRE(backend != nullptr);
+    FileSys::Fsa::IFile file{backend};
+    const std::vector<u8> payload(64, 0x3c);
+
+    config_failure = ConfigFailure::BufferedWrite;
+    CHECK(file.Write(0, payload.data(), payload.size(), FileSys::WriteOption::None) ==
+          FileSys::ResultNotEnoughFreeSpace);
+    config_failure = ConfigFailure::None;
+
+    CHECK(file.Write(0, payload.data(), payload.size(), FileSys::WriteOption::None) ==
+          ResultSuccess);
+    CHECK(backend->GetSize() == payload.size());
 }
