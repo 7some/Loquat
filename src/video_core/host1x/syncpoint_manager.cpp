@@ -142,22 +142,14 @@ bool SyncpointManager::WaitHostFor(u32 syncpoint_id, u32 expected_value,
 void SyncpointManager::Increment(std::atomic<u32>& syncpoint, std::condition_variable& wait_cv,
                                  std::list<RegisteredAction>& action_storage,
                                  std::optional<u32> mirrored_id) {
-    auto new_value{syncpoint.fetch_add(1, std::memory_order_acq_rel) + 1};
-
-    // The due actions run after the guard is released: the composite action can block on the
-    // display (AcquireNextImage), and every other syncpoint user (the fencing thread's Increment,
-    // the guest's RegisterAction) then waited on the guard behind it, freezing Donkey Kong
-    // Bananza. Splicing keeps their value order.
     std::list<RegisteredAction> due;
     {
         std::scoped_lock lk(guard);
+        if (mirrored_id && guest_mirror) {
+            guest_mirror(*mirrored_id, syncpoint.load(std::memory_order_relaxed) + 1);
+        }
+        const u32 new_value{syncpoint.fetch_add(1, std::memory_order_acq_rel) + 1};
         if (mirrored_id) {
-            if (guest_mirror) {
-                // The current value, not new_value: a concurrent increment may have mirrored a
-                // higher one.
-                guest_mirror(*mirrored_id, syncpoint.load(std::memory_order_acquire));
-            }
-            // After the mirror: whoever takes the bit finds the new value in the page.
             guest_moved[*mirrored_id / 64].fetch_or(u64{1} << (*mirrored_id % 64),
                                                     std::memory_order_acq_rel);
         }

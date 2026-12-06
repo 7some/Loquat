@@ -173,3 +173,45 @@ TEST_CASE("Actions and waits on a syncpoint past the table count as reached",
     REQUIRE(manager->IsReadyGuest(Past - 1, 1));
     REQUIRE(manager->IsReadyHost(Past - 1, 1));
 }
+
+TEST_CASE("Guest mirror receives the new value before the syncpoint publishes it",
+          "[video_core][syncpoint_manager][syncpoint_mirror]") {
+    const auto manager = std::make_unique<SyncpointManager>();
+    std::vector<u32> page(SyncpointManager::NUM_MAX_SYNCPOINTS, 0);
+    std::atomic<u32> published_during_mirror{0};
+    std::atomic<bool> ready_during_mirror{false};
+    std::atomic<bool> inside_mirror{false};
+    std::atomic<bool> release_mirror{false};
+    std::atomic<bool> hold_on_inc{false};
+
+    manager->SetGuestMirror([&](u32 id, u32 value) {
+        if (id == 7 && hold_on_inc.load(std::memory_order_acquire)) {
+            published_during_mirror.store(manager->GetGuestSyncpointValue(id),
+                                          std::memory_order_relaxed);
+            ready_during_mirror.store(manager->IsReadyGuest(id, value), std::memory_order_relaxed);
+            inside_mirror.store(true, std::memory_order_release);
+            while (!release_mirror.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+        }
+        page[id] = value;
+    });
+
+    hold_on_inc.store(true, std::memory_order_release);
+    std::thread incrementer{[&] { manager->IncrementGuest(7); }};
+    while (!inside_mirror.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+    }
+    const bool ready_seen_by_reader = manager->IsReadyGuest(7, 1);
+    const u32 value_seen_by_reader = manager->GetGuestSyncpointValue(7);
+    release_mirror.store(true, std::memory_order_release);
+    incrementer.join();
+
+    CHECK(published_during_mirror.load() == 0);
+    CHECK_FALSE(ready_during_mirror.load());
+    CHECK_FALSE(ready_seen_by_reader);
+    CHECK(value_seen_by_reader == 0);
+    CHECK(page[7] == 1);
+    CHECK(manager->GetGuestSyncpointValue(7) == 1);
+    CHECK(manager->IsReadyGuest(7, 1));
+}
