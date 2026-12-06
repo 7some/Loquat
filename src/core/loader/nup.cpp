@@ -590,9 +590,16 @@ FileSys::VirtualDir AppLoader_NUP::MergedLegacyRomFS() {
 }
 
 ResultStatus AppLoader_NUP::ReadRomFS(FileSys::VirtualFile& out_file) {
-    const auto merged = edition_romfs ? edition_romfs
-                                      : NupContainer::MergeShadowDirs(MergedLegacyRomFS(),
-                                                                      legacy_edition_overlay);
+    auto merged = edition_romfs ? edition_romfs
+                                : NupContainer::MergeShadowDirs(MergedLegacyRomFS(),
+                                                                legacy_edition_overlay);
+    if (!base_romfs_only) {
+        if (const auto pack_index = nup->FindUpgradePack(base_title_id)) {
+            LOG_INFO(Loader, "NUP upgrade pack {:016X} layered over the update",
+                     nup->GetPackages()[*pack_index].title_id);
+            merged = NupContainer::MergeShadowDirs(merged, nup->GetRomFSDir(*pack_index));
+        }
+    }
     if (merged == nullptr) {
         return ResultStatus::ErrorNoRomFS;
     }

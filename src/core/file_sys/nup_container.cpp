@@ -855,6 +855,50 @@ std::optional<std::size_t> NupContainer::FindBestUpdatePackage() const {
     return best;
 }
 
+bool NupContainer::HasUpgradePackMarker(u32 dir_index) const {
+    if (dir_index >= dirs.size()) {
+        return false;
+    }
+    const DirNode& node = dirs[dir_index];
+    const u64 end = static_cast<u64>(node.first_child) + node.child_count;
+    for (u64 slot = node.first_child; slot < end; ++slot) {
+        const u32 child = children[slot];
+        if (child >= dirs.size()) {
+            const std::string& name = files[child - dirs.size()].name;
+            if (name == "AoCUpgradeVersion.txt" || name.find(".Nin_Ounce") != std::string::npos) {
+                return true;
+            }
+        } else if (HasUpgradePackMarker(child)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::optional<std::size_t> NupContainer::FindUpgradePack(u64 program_id) const {
+    const u64 own_base = GetBaseTitleID(program_id);
+    const u64 switch1_base = GetSwitch1ApplicationID(own_base);
+    if (switch1_base == own_base) {
+        return std::nullopt;
+    }
+
+    std::optional<std::size_t> pack;
+    for (std::size_t i = 0; i < packages.size(); ++i) {
+        const auto& package = packages[i];
+        if (package.kind != PackageKind::Addon ||
+            GetBaseTitleID(package.title_id) != switch1_base) {
+            continue;
+        }
+        if (pack && package.version <= packages[*pack].version) {
+            continue;
+        }
+        if (HasUpgradePackMarker(package.romfs_dir)) {
+            pack = i;
+        }
+    }
+    return pack;
+}
+
 bool IsAddonDisabled(u64 title_id, std::string_view key) {
     const auto it = Settings::values.disabled_addons.find(title_id);
     return it != Settings::values.disabled_addons.end() &&

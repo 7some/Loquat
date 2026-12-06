@@ -163,6 +163,7 @@ public:
     std::optional<std::size_t> FindBasePackage() const;
     /// Highest version among Update packages, if any.
     std::optional<std::size_t> FindBestUpdatePackage() const;
+    std::optional<std::size_t> FindUpgradePack(u64 program_id) const;
     std::optional<std::size_t> FindEnabledUpdatePackage();
     std::vector<std::size_t> EnabledUpdatePackages();
     std::optional<std::size_t> RequiredUpdatePackage();
@@ -231,6 +232,7 @@ private:
     u32 FindChildDir(u32 dir_index, std::string_view name) const;
     u32 EditionDirectory(std::size_t index) const;
     u32 FindNestedAddonRomFS(u32 root_dir) const;
+    bool HasUpgradePackMarker(u32 dir_index) const;
     void BuildDirTree(u32 dir_index, VectorVfsDirectory& out);
     VirtualDir BuildPackageDir(u32 dir_index);
     std::vector<u8> ReadExtentRaw(const FileNode& node) const;

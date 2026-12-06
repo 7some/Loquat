@@ -6546,3 +6546,140 @@ TEST_CASE("NUP ignores helper folders whatever control.nacp the working director
     fs::current_path(previous);
     REQUIRE(result == FileSys::Nup::PackResult::Success);
 }
+
+namespace {
+
+class NupRomFSView {
+public:
+    explicit NupRomFSView(const fs::path& archive)
+        : loader{vfs.OpenFile(archive.string(), FileSys::OpenMode::Read)} {
+        REQUIRE(loader.ReadRomFS(romfs_file) == Loader::ResultStatus::Success);
+        root = FileSys::ExtractRomFS(romfs_file);
+        REQUIRE(root != nullptr);
+    }
+
+    [[nodiscard]] std::optional<std::string> File(std::string_view name) const {
+        const auto file = root->GetFile(std::string{name});
+        return file != nullptr ? std::optional<std::string>(Read(file)) : std::nullopt;
+    }
+
+private:
+    FileSys::RealVfsFilesystem vfs;
+    Loader::AppLoader_NUP loader;
+    FileSys::VirtualFile romfs_file;
+    FileSys::VirtualDir root;
+};
+
+}
+
+TEST_CASE("NUP layers a Switch 2 Edition's upgrade pack over the update", "[nup][nup-upgrade-pack]") {
+    constexpr u64 ProgramId = TitleId + 1;
+    TempDir tmp;
+    const auto root = tmp.path / "dump";
+    Put(root / "base/exefs/main", "main");
+    Put(root / "base/exefs/main.npdm", Npdm(ProgramId));
+    Put(root / "base/romfs/title.bin", "base title");
+    Put(root / "updates/65536/exefs/main", "update main");
+    Put(root / "updates/65536/exefs/main.npdm", Npdm(ProgramId));
+    Put(root / "updates/65536/romfs/title.bin", "update title");
+    Put(root / "updates/65536/romfs/update_only.bin", "update only");
+    Put(root / "dlc/0100ABCD00011001/0/romfs/System/AoCUpgradeVersion.txt", "120");
+    Put(root / "dlc/0100ABCD00011001/0/romfs/title.bin", "pack title");
+    Put(root / "dlc/0100ABCD00011001/0/romfs/pack_only.bin", "pack only");
+    const auto archive = tmp.path / "game.nup";
+    REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
+
+    const NupRomFSView romfs{archive};
+    CHECK(romfs.File("title.bin") == "pack title");
+    CHECK(romfs.File("update_only.bin") == "update only");
+    CHECK(romfs.File("pack_only.bin") == "pack only");
+}
+
+TEST_CASE("NUP picks the newest marked upgrade pack over older packs and plain add-ons",
+          "[nup][nup-upgrade-pack]") {
+    constexpr u64 ProgramId = TitleId + 1;
+    TempDir tmp;
+    const auto root = tmp.path / "dump";
+    Put(root / "base/exefs/main", "main");
+    Put(root / "base/exefs/main.npdm", Npdm(ProgramId));
+    Put(root / "base/romfs/title.bin", "base title");
+    Put(root / "dlc/0100ABCD00011001/0/romfs/System/AoCUpgradeVersion.txt", "100");
+    Put(root / "dlc/0100ABCD00011001/0/romfs/title.bin", "v0 pack");
+    Put(root / "dlc/0100ABCD00011001/65536/romfs/System/Table.Nin_Ounce_NVN2.byml", "ounce");
+    Put(root / "dlc/0100ABCD00011001/65536/romfs/title.bin", "v1 pack");
+    Put(root / "dlc/0100ABCD00011002/131072/romfs/title.bin", "plain dlc");
+    Put(root / "dlc/0100ABCD00011003/0/romfs/System/AoCUpgradeVersion.txt", "090");
+    Put(root / "dlc/0100ABCD00011003/0/romfs/title.bin", "older pack");
+    const auto archive = tmp.path / "game.nup";
+    REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
+
+    const NupRomFSView romfs{archive};
+    CHECK(romfs.File("title.bin") == "v1 pack");
+}
+
+TEST_CASE("NUP keeps non-upgrade add-on content out of the program RomFS",
+          "[nup][nup-upgrade-pack]") {
+    SECTION("an add-on of the program itself") {
+        TempDir tmp;
+        const auto root = tmp.path / "own";
+        Put(root / "base/exefs/main", "main");
+        Put(root / "base/exefs/main.npdm", Npdm(TitleId));
+        Put(root / "base/romfs/title.bin", "base title");
+        Put(root / "dlc/0400ABCD00011001/0/romfs/System/AoCUpgradeVersion.txt", "120");
+        Put(root / "dlc/0400ABCD00011001/0/romfs/addon.bin", "addon data");
+        const auto archive = tmp.path / "own.nup";
+        REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
+
+        const NupRomFSView romfs{archive};
+        CHECK(romfs.File("addon.bin") == std::nullopt);
+    }
+
+    SECTION("a Switch 1 add-on without the upgrade marker") {
+        TempDir tmp;
+        const auto root = tmp.path / "unmarked";
+        Put(root / "base/exefs/main", "main");
+        Put(root / "base/exefs/main.npdm", Npdm(TitleId + 1));
+        Put(root / "base/romfs/title.bin", "base title");
+        Put(root / "updates/65536/exefs/main", "update main");
+        Put(root / "updates/65536/exefs/main.npdm", Npdm(TitleId + 1));
+        Put(root / "updates/65536/romfs/title.bin", "update title");
+        Put(root / "dlc/0100ABCD00011001/0/romfs/addon.bin", "addon data");
+        const auto archive = tmp.path / "unmarked.nup";
+        REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
+
+        const NupRomFSView romfs{archive};
+        CHECK(romfs.File("addon.bin") == std::nullopt);
+        CHECK(romfs.File("title.bin") == "update title");
+    }
+
+    SECTION("a Switch 1 program with a marked Switch 1 add-on") {
+        constexpr u64 Switch1Program = 0x0100ABCD00010000ULL;
+        TempDir tmp;
+        const auto root = tmp.path / "switch1";
+        Put(root / "base/exefs/main", "main");
+        Put(root / "base/exefs/main.npdm", Npdm(Switch1Program));
+        Put(root / "base/romfs/title.bin", "switch1 base");
+        Put(root / "dlc/0100ABCD00011001/0/romfs/System/AoCUpgradeVersion.txt", "120");
+        Put(root / "dlc/0100ABCD00011001/0/romfs/addon.bin", "addon data");
+        const auto archive = tmp.path / "switch1.nup";
+        REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
+
+        const NupRomFSView romfs{archive};
+        CHECK(romfs.File("addon.bin") == std::nullopt);
+    }
+
+    SECTION("an unrelated Switch 1 add-on with the upgrade marker") {
+        TempDir tmp;
+        const auto root = tmp.path / "foreign";
+        Put(root / "base/exefs/main", "main");
+        Put(root / "base/exefs/main.npdm", Npdm(TitleId + 1));
+        Put(root / "base/romfs/title.bin", "base title");
+        Put(root / "dlc/0100ABCD00021001/0/romfs/System/AoCUpgradeVersion.txt", "120");
+        Put(root / "dlc/0100ABCD00021001/0/romfs/addon.bin", "foreign data");
+        const auto archive = tmp.path / "foreign.nup";
+        REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
+
+        const NupRomFSView romfs{archive};
+        CHECK(romfs.File("addon.bin") == std::nullopt);
+    }
+}
