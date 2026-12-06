@@ -20,6 +20,7 @@ namespace {
 
 enum class ConfigFailure { None, BufferedWrite, FileSync };
 ConfigFailure config_failure{};
+std::string last_config_flush_target;
 
 class TestConfig final : public Config {
 public:
@@ -72,16 +73,22 @@ bool IsConfigTestFile(int fd) {
     std::error_code error;
     const auto target =
         std::filesystem::read_symlink("/proc/self/fd/" + std::to_string(fd), error);
-    return !error && target.string().find("orchid-config-") != std::string::npos;
+    if (!error && target.string().find("orchid-config-") != std::string::npos) {
+        last_config_flush_target = target.string();
+        return true;
+    }
+    return false;
 }
 
 }
 
 extern "C" int __wrap_fflush(FILE* stream) {
-    if (config_failure == ConfigFailure::BufferedWrite && stream != nullptr &&
-        IsConfigTestFile(fileno(stream))) {
-        errno = EIO;
-        return EOF;
+    if (stream != nullptr) {
+        const bool is_test = IsConfigTestFile(fileno(stream));
+        if (config_failure == ConfigFailure::BufferedWrite && is_test) {
+            errno = EIO;
+            return EOF;
+        }
     }
     return __real_fflush(stream);
 }
@@ -182,21 +189,40 @@ TEST_CASE("Config skips leftover temporary files and writes through symlinks",
         seed << "[Test]\nValue=before\n";
     }
     std::filesystem::create_symlink("target.ini", link);
+    TestConfig config{link};
+    last_config_flush_target.clear();
+    config.SetValue("probe");
+    const auto dot = last_config_flush_target.rfind('.');
+    REQUIRE(dot != std::string::npos);
+    const u32 last_serial = static_cast<u32>(std::stoul(last_config_flush_target.substr(dot + 1)));
+
     const auto pid = getpid();
-    for (int i = 0; i <= 10; ++i) {
-        std::ofstream blocker(target.string() + ".tmp." + std::to_string(pid) + "." +
-                              std::to_string(i));
+    const auto blocker_path = [&](u32 serial) {
+        return target.string() + ".tmp." + std::to_string(pid) + "." + std::to_string(serial);
+    };
+    for (u32 i = 1; i <= 15; ++i) {
+        std::ofstream blocker(blocker_path(last_serial + i));
         blocker << "leftover";
     }
 
-    TestConfig config{link};
     config.SetValue("after");
 
     CHECK(std::filesystem::is_symlink(link));
-    std::ifstream input(target, std::ios::binary);
-    const std::string stored{std::istreambuf_iterator<char>{input}, {}};
-    CHECK(stored.find("after") != std::string::npos);
-    CHECK(std::filesystem::exists(target.string() + ".tmp." + std::to_string(pid) + ".0"));
+    auto read_target = [&] {
+        std::ifstream input(target, std::ios::binary);
+        return std::string{std::istreambuf_iterator<char>{input}, {}};
+    };
+    CHECK(read_target().find("after") != std::string::npos);
+    CHECK(std::filesystem::exists(blocker_path(last_serial + 1)));
+
+    const u32 next_serial = last_serial + 17;
+    for (u32 i = 0; i < 16; ++i) {
+        std::ofstream blocker(blocker_path(next_serial + i));
+        blocker << "exhaust";
+    }
+    config.SetValue("overflow");
+    CHECK(read_target().find("after") != std::string::npos);
+    CHECK(read_target().find("overflow") == std::string::npos);
 }
 
 TEST_CASE("PlayTimeManager keeps previous playtime.bin if flushing or syncing fails",

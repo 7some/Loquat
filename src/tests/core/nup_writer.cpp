@@ -20,6 +20,9 @@
 
 #include <fmt/format.h>
 #include <openssl/evp.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 #include "common/cpu_features.h"
 #include "common/fs/path_util.h"
@@ -6710,6 +6713,10 @@ TEST_CASE("NUP removes only Orchid temporary spill files left by earlier runs",
     const auto own_pid = FileSys::NupContainer::CurrentProcessIdForSpills();
     REQUIRE(own_pid != 0);
     const auto own = dir / fmt::format("{}-0123456789abcdef-9.tmp", own_pid);
+#ifndef _WIN32
+    const auto parent_pid = static_cast<u64>(getppid());
+    const auto other_alive = dir / fmt::format("{}-0123456789abcdef-6.tmp", parent_pid);
+#endif
     const auto legacy_old = dir / "0123456789abcdef-8.tmp";
     const auto legacy_recent = dir / "fedcba9876543210-8.tmp";
     const auto unrelated_tmp = dir / "unrelated.tmp";
@@ -6723,6 +6730,9 @@ TEST_CASE("NUP removes only Orchid temporary spill files left by earlier runs",
     Put(dead_low, "dead owner low");
     Put(dead_high, "dead owner high");
     Put(own, "this process");
+#ifndef _WIN32
+    Put(other_alive, "other live process");
+#endif
     Put(legacy_old, "old build, old");
     Put(legacy_recent, "old build, recent");
     Put(unrelated_tmp, "not ours");
@@ -6749,6 +6759,9 @@ TEST_CASE("NUP removes only Orchid temporary spill files left by earlier runs",
     CHECK_FALSE(fs::exists(dead_low));
     CHECK_FALSE(fs::exists(dead_high));
     CHECK(fs::exists(own));
+#ifndef _WIN32
+    CHECK(fs::exists(other_alive));
+#endif
     CHECK_FALSE(fs::exists(legacy_old));
     CHECK(fs::exists(legacy_recent));
     CHECK(fs::exists(unrelated_tmp));

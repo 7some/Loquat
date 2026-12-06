@@ -194,7 +194,7 @@ TEST_CASE("Nothing of a render the stop ended reaches the next start",
     CHECK(renderer.GetRemainCommandCount(0) == 0);
 
     renderer.Start();
-    CommandList new_list{0};
+    CommandList new_list{1};
     renderer.SetCommandBuffer(1, reinterpret_cast<AudioCore::CpuAddr>(&new_list), sizeof(new_list),
                               2'000'000, 0, fixture.process.get(), false);
     renderer.Signal();
@@ -208,6 +208,12 @@ TEST_CASE("Nothing of a render the stop ended reaches the next start",
     waiter.join();
     CHECK(responded);
     CHECK(renderer.GetRemainCommandCount(0) == 0);
+    CHECK(renderer.GetRemainCommandCount(1) == 1);
+
+    renderer.ClearRemainCommandCount(1);
+    renderer.Signal();
+    renderer.Wait(std::stop_token{});
+    CHECK(renderer.GetRemainCommandCount(1) == 0);
     renderer.Stop();
 }
 

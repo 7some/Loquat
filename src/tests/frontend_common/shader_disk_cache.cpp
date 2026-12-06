@@ -85,7 +85,7 @@ TEST_CASE("FrontendCommon: SetUpShaderDiskCaches configures defaults and preserv
     CHECK(std::string(std::getenv("__GL_SHADER_DISK_CACHE_SIZE")) == "2147483648");
     CHECK(std::string(std::getenv("__GL_SHADER_DISK_CACHE_PATH")) == "/custom/nv/cache");
 
-    setenv("XDG_CACHE_HOME", "relative/path", 1);
+    setenv("XDG_CACHE_HOME", "a2345/relative", 1);
     unsetenv("__GL_SHADER_DISK_CACHE_PATH");
     FrontendCommon::SetUpShaderDiskCaches();
     const char* home_nv_path = std::getenv("__GL_SHADER_DISK_CACHE_PATH");
