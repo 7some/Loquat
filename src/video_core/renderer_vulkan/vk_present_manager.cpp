@@ -196,6 +196,7 @@ Frame* PresentManager::GetRenderFrame() {
     }
     frame->present_done.Reset();
     frame->color_space = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+    frame->game_frame_presents = 1;
 
     return frame;
 }
@@ -216,6 +217,11 @@ void PresentManager::Present(Frame* frame) {
 
 size_t PresentManager::MaxExtraFrames() const {
     return image_count - 1;
+}
+
+size_t PresentManager::FreeFrames() {
+    std::scoped_lock lock{free_mutex};
+    return free_queue.size();
 }
 
 bool PresentManager::NeedsStorage(const Frame* frame, bool required) const {
@@ -438,7 +444,7 @@ void PresentManager::SetImageCount() {
     const size_t generations = Settings::FrameGenMaxGenerations();
     const size_t queued_composites = Settings::values.frame_gen_queue_target.GetValue() + 1;
     image_count =
-        std::clamp<size_t>((generations + 1) * queued_composites, swapchain.GetImageCount(),
+        std::clamp<size_t>((generations + 1) * queued_composites + 1, swapchain.GetImageCount(),
                            MAX_FRAMES_IN_FLIGHT);
 #else
     image_count = std::min<size_t>(swapchain.GetImageCount(), MAX_FRAMES_IN_FLIGHT);
@@ -562,7 +568,7 @@ void PresentManager::CopyToSwapchainImpl(Frame* frame) {
         return;
     }
 
-    while (swapchain.AcquireNextImage(!use_present_thread)) {
+    while (swapchain.AcquireNextImage(!use_present_thread, frame->game_frame_presents)) {
         if (!RecreateSwapchain(frame)) {
             return;
         }

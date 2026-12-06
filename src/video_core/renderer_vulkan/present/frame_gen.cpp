@@ -279,12 +279,13 @@ void FrameGen::Pause() {
     generated = false;
 }
 
-size_t FrameGen::WantedGenerations(size_t capacity) {
+size_t FrameGen::WantedGenerations(size_t capacity, size_t free_frames) {
     if (unavailable) {
         plan = {};
         return 0;
     }
     plan = pacer.Plan(capacity);
+    plan.generations = GenerationsWithoutWaiting(plan.generations, free_frames);
     return plan.generations;
 }
 

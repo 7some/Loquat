@@ -28,7 +28,7 @@ public:
     /// Retains resources while invalidating pacing and history across a presentation gap.
     void Pause();
 
-    [[nodiscard]] size_t WantedGenerations(size_t capacity);
+    [[nodiscard]] size_t WantedGenerations(size_t capacity, size_t free_frames);
 
     [[nodiscard]] size_t GeneratedFrameCount() const;
 
