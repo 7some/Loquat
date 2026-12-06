@@ -482,7 +482,9 @@ struct System::Impl {
         // Reset per-game flags
         Settings::values.use_squashed_iterated_blend = false;
 
+        kernel.RequestSuspendEmulation();
         is_powered_on = false;
+        ORCHID_TEST_SEAM("shutdown:after-power-off");
         exit_locked = false;
         exit_requested = false;
         if (gpu_core)

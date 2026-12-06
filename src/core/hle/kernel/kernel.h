@@ -267,6 +267,8 @@ public:
     /// Suspend/unsuspend emulated processes.
     void SuspendEmulation(bool suspend);
 
+    void RequestSuspendEmulation();
+
     /// Exceptional exit application process.
     void ExceptionalExitApplication();
 
