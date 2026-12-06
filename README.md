@@ -558,6 +558,29 @@ source and author in its message.
   [Amnesia1000/Fritchii](https://github.com/Amnesia1000/Fritchii) (Frizti: `1769f3a272`, port of
   zortos293/Lichii #1218 by Nanoc6 and PantACRO4life) and
   [Hengle/Lichii](https://github.com/Hengle/Lichii) (zortos293, capy-ai[bot]: `328ffe82d7`).
+- Kernel shutdown and failed-load fixes of the fork-scan item 24 (Puller semaphore waiter cleanup,
+  post-load process registration and linked-only unregister, 30 s emulation stop timeout,
+  `FenceManager::StopFenceThread` before derived teardown, `nvhost_ctrl` destructor and
+  clear-while-signalling deregistration, shutdown-aware escalated syncpoint waits, `CDmaPusher`
+  teardown and stop-aware Control waits, `Host1x::StopDevices` before service/GPU teardown,
+  pre-power-off guest suspend request, `AppletManager::DropPendingProcess`, lock-free
+  `CloseServices` with refused guest-server retention, and skipping `OnGpuReady` on shader-load
+  close):
+  [zortos293/Eglantine](https://github.com/zortos293/Eglantine) (zortos293, capy-ai[bot]:
+  `3671cf85f2`; Daniel Jesús Martín Flores: `92b5580bea`, twins `7a86dfd430`, `64c8de5785`,
+  `e2966f5f33`),
+  [elkarbeenus/LakuenPlay](https://github.com/elkarbeenus/LakuenPlay) (port of
+  dscx/Eglantine `eb579d263b` by Dan Chamberlain, capy-ai[bot]: `8c0553a266`),
+  [Riddsc/satronho-nx](https://github.com/Riddsc/satronho-nx) (Riddsc: `73180be294`),
+  [atmanli/Lichii](https://github.com/atmanli/Lichii) (danieljesus: `391b8e2780`, `0ca3b61ae2`,
+  `66ef4a84b0`),
+  [danieljesus/Lichii](https://github.com/danieljesus/Lichii) (danieljesus: `3c535ba67f`,
+  `17f779c3f2`, `3b02946ffd`),
+  [joebenberry-afk/Eglantine](https://github.com/joebenberry-afk/Eglantine) (port of
+  zortos293/Lichii #1450 by zortos293: `97228ebb5b`),
+  [Hydro74000/Edlws](https://github.com/Hydro74000/Edlws) (Hydro74000: `53ac6f38db`),
+  [javocsoft/Kaichii](https://github.com/javocsoft/Kaichii) (JavocSoft: `503bedf36a`) and
+  [Diriande/Fritchii](https://github.com/Diriande/Fritchii) (Diriande: `0794dd12e0`).
 
 ## License
 
