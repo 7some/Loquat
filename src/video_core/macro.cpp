@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <array>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -246,6 +247,9 @@ void HLE_MultiDrawIndexedIndirectCount::Fallback(Core::System& system, Engines::
         maxwell3d.replace_table.clear();
     };
     maxwell3d.RefreshParameters();
+    if (parameters.size() < 5) {
+        return;
+    }
     const u32 start_indirect = parameters[0];
     const u32 end_indirect = parameters[1];
     if (start_indirect >= end_indirect) {
@@ -255,11 +259,21 @@ void HLE_MultiDrawIndexedIndirectCount::Fallback(Core::System& system, Engines::
     const auto topology = Maxwell3D::Regs::PrimitiveTopology(parameters[2]);
     const u32 padding = parameters[3];
     const std::size_t max_draws = parameters[4];
-    const u32 indirect_words = 5 + padding;
+    const std::size_t indirect_words = std::size_t{5} + padding;
     const std::size_t first_draw = start_indirect;
     const std::size_t effective_draws = end_indirect - start_indirect;
     const std::size_t last_draw = start_indirect + (std::min)(effective_draws, max_draws);
     for (std::size_t index = first_draw; index < last_draw; index++) {
+        if (parameters.size() < 10 || index > (parameters.size() - 10) / indirect_words) {
+            static std::atomic<u32> logged{};
+            if (logged.fetch_add(1, std::memory_order_relaxed) < 16) {
+                LOG_WARNING(HW_GPU,
+                            "MultiDrawIndexedIndirectCount skipped: draws {}..{} (padding {}) "
+                            "past the {} parameters",
+                            start_indirect, end_indirect, padding, parameters.size());
+            }
+            break;
+        }
         const std::size_t base = index * indirect_words + 5;
         const u32 base_vertex = parameters[base + 3];
         const u32 base_instance = parameters[base + 4];
