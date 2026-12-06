@@ -228,13 +228,26 @@ struct KernelCore::Impl {
 
         hardware_timer->Finalize();
         hardware_timer.reset();
+
+        std::scoped_lock lk{server_lock};
+        services_closed = false;
     }
 
     void CloseServices() {
-        // Ensures all servers gracefully shutdown.
-        std::scoped_lock lk{server_lock};
-        services_closed = true;
-        server_managers.clear();
+        std::vector<std::unique_ptr<Service::ServerManager>> managers;
+        {
+            std::scoped_lock lk{server_lock};
+            services_closed = true;
+            managers = std::move(server_managers);
+            server_managers.clear();
+            for (auto& refused : refused_servers) {
+                managers.push_back(std::move(refused));
+            }
+            refused_servers.clear();
+        }
+        for (auto& manager : managers) {
+            manager.reset();
+        }
     }
 
     void InitializePhysicalCores() {
@@ -825,6 +838,7 @@ struct KernelCore::Impl {
     std::mutex server_lock;
     bool services_closed{};
     std::vector<std::unique_ptr<Service::ServerManager>> server_managers;
+    std::vector<std::unique_ptr<Service::ServerManager>> refused_servers;
 
     std::array<std::optional<Kernel::PhysicalCore>, Core::Hardware::NUM_CPU_CORES> cores;
 
@@ -1031,13 +1045,25 @@ void KernelCore::UnregisterInUseObject(KAutoObject* object) {
 void KernelCore::RunServer(std::unique_ptr<Service::ServerManager>&& server_manager) {
     auto* manager = server_manager.get();
 
+    bool refused = false;
     {
         std::scoped_lock lk{impl->server_lock};
-        if (impl->services_closed) {
+        if (impl->is_shutting_down || impl->services_closed) {
+            refused = true;
+        } else {
+            impl->server_managers.emplace_back(std::move(server_manager));
+        }
+    }
+
+    if (refused) {
+        const auto* const current = GetCurrentThreadPointer(*this);
+        if (current == nullptr || current->IsDummyThread()) {
             return;
         }
-
-        impl->server_managers.emplace_back(std::move(server_manager));
+        manager->SkipLoop();
+        std::scoped_lock lk{impl->server_lock};
+        impl->refused_servers.emplace_back(std::move(server_manager));
+        return;
     }
 
     manager->LoopProcess();

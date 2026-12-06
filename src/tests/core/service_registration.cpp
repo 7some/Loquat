@@ -11,6 +11,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "common/scope_exit.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/hle/kernel/k_server_port.h"
@@ -184,4 +185,76 @@ TEST_CASE("Services: an exception unwind waits for a server manager loop that al
     KernelTestContext context;
     CHECK(LoopReturnedBeforeDestructorFinished(context, LoopStart::BeforeDestruction,
                                                Destruction::ExceptionUnwind));
+}
+
+TEST_CASE("Services: CloseServices does not hold server_lock while waiting for servers to stop",
+          "[service][service_registration][service_close_lock]") {
+    KernelTestContext context;
+
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool in_destructor = false;
+    bool in_loop_return = false;
+    bool release_loop = false;
+
+    Core::TestSeam::SetHandler([&](const std::string& point) {
+        std::unique_lock lock{mutex};
+        if (point == "server-manager:destroying") {
+            in_destructor = true;
+            changed.notify_all();
+        } else if (point == "server-loop:return") {
+            in_loop_return = true;
+            changed.notify_all();
+            changed.wait_for(lock, std::chrono::seconds{2}, [&] { return release_loop; });
+        }
+    });
+    SCOPE_EXIT {
+        Core::TestSeam::SetHandler(nullptr);
+    };
+
+    auto server1 = std::make_unique<Service::ServerManager>(context.system);
+    std::jthread server1_thread =
+        context.kernel.RunOnHostCoreProcess("close-lock-s1", [&] {
+            Service::ServerManager::RunServer(std::move(server1));
+        });
+    std::this_thread::sleep_for(std::chrono::milliseconds{50});
+
+    std::jthread closer{[&] { context.kernel.CloseServices(); }};
+    {
+        std::unique_lock lock{mutex};
+        REQUIRE(changed.wait_for(lock, std::chrono::seconds{2},
+                                 [&] { return in_destructor && in_loop_return; }));
+    }
+
+    std::atomic<bool> server2_returned{false};
+    std::jthread server2_thread =
+        context.kernel.RunOnHostCoreProcess("close-lock-s2", [&] {
+            auto server2 = std::make_unique<Service::ServerManager>(context.system);
+            server2->StartAdditionalHostThreads("close-lock-extra", 1);
+            Service::ServerManager::RunServer(std::move(server2));
+            server2_returned.store(true, std::memory_order_release);
+            {
+                std::scoped_lock lock{mutex};
+                release_loop = true;
+            }
+            changed.notify_all();
+        });
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds{300};
+    while (!server2_returned.load(std::memory_order_acquire) &&
+           std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{5});
+    }
+    const bool returned_without_deadlock = server2_returned.load(std::memory_order_acquire);
+    {
+        std::scoped_lock lock{mutex};
+        release_loop = true;
+    }
+    changed.notify_all();
+
+    server2_thread.join();
+    closer.join();
+    server1_thread.join();
+
+    CHECK(returned_without_deadlock);
 }

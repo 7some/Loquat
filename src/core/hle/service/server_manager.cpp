@@ -143,7 +143,7 @@ ServerManager::~ServerManager() {
 void ServerManager::RunServer(std::unique_ptr<ServerManager>&& server_manager) {
     server_manager->m_system.RunServer(std::move(server_manager));
     if (server_manager) {
-        server_manager->m_stopped.Set();
+        server_manager->SkipLoop();
     }
 }
 
@@ -277,6 +277,13 @@ Result ServerManager::LoopProcess() {
     const Result result = this->LoopProcessImpl();
     ORCHID_TEST_SEAM("server-loop:return");
     R_RETURN(result);
+}
+
+void ServerManager::SkipLoop() {
+    m_stop_source.request_stop();
+    m_wakeup_event->Signal(m_system.Kernel());
+    m_threads.clear();
+    m_stopped.Set();
 }
 
 void ServerManager::LinkToDeferredList(MultiWaitHolder* holder) {
