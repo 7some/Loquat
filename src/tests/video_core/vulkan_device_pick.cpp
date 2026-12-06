@@ -133,6 +133,15 @@ TEST_CASE("Vulkan device pick honours legacy index unless it lands on a software
     CHECK(software.index == 0);
     CHECK(software.reason.find("software renderer") != std::string_view::npos);
     CHECK(Vulkan::PickPhysicalDevice(with_cpu, 1, "llvmpipe").index == 1);
+
+    const std::array cpu_first{
+        Vulkan::PhysicalDeviceSummary{"llvmpipe", VK_PHYSICAL_DEVICE_TYPE_CPU, 32 * GiB},
+        Vulkan::PhysicalDeviceSummary{"AMD Radeon RX 9070 XT",
+                                      VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, 16 * GiB},
+    };
+    const auto default_over_cpu = Vulkan::PickPhysicalDevice(cpu_first, 0, {});
+    CHECK(default_over_cpu.index == 1);
+    CHECK(default_over_cpu.reason.find("discrete") != std::string_view::npos);
 }
 
 TEST_CASE("SummarizePhysicalDevices reads device type and largest device-local heap",
@@ -140,10 +149,15 @@ TEST_CASE("SummarizePhysicalDevices reads device type and largest device-local h
     g_fake_devices = {
         {"Renoir iGPU",
          VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU,
-         {{16 * GiB, 0}, {512ULL << 20, VK_MEMORY_HEAP_DEVICE_LOCAL_BIT}, {2 * GiB, VK_MEMORY_HEAP_DEVICE_LOCAL_BIT}}},
+         {{16 * GiB, 0},
+          {32 * GiB, VK_MEMORY_HEAP_MULTI_INSTANCE_BIT},
+          {512ULL << 20, VK_MEMORY_HEAP_DEVICE_LOCAL_BIT},
+          {2 * GiB, VK_MEMORY_HEAP_DEVICE_LOCAL_BIT}}},
         {"Arc B580",
          VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU,
-         {{24 * GiB, 0}, {12 * GiB, VK_MEMORY_HEAP_DEVICE_LOCAL_BIT}, {4 * GiB, VK_MEMORY_HEAP_DEVICE_LOCAL_BIT}}},
+         {{24 * GiB, 0},
+          {12 * GiB, VK_MEMORY_HEAP_DEVICE_LOCAL_BIT},
+          {4 * GiB, VK_MEMORY_HEAP_DEVICE_LOCAL_BIT}}},
     };
     Vulkan::vk::InstanceDispatch dld{};
     dld.vkGetPhysicalDeviceProperties = FakeGetProperties;

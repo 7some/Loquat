@@ -40,8 +40,8 @@ struct BsdIpcHarness {
     std::optional<Kernel::KThread> bootstrap;
     std::optional<Kernel::KProcess> process;
     std::optional<Kernel::KThread> client;
-    std::optional<Service::ServerManager> server;
     std::optional<std::jthread> server_thread;
+    std::optional<Service::ServerManager> server;
     std::shared_ptr<Service::SessionRequestManager> manager;
     std::optional<Service::Sockets::BSD_USA> service;
     u8* backing{};
@@ -54,7 +54,7 @@ struct BsdIpcHarness {
         system.Initialize();
         auto& kernel = system.Kernel();
         bootstrap.emplace(kernel);
-        REQUIRE(Kernel::KThread::InitializeDummyThread(system, &*bootstrap, nullptr).IsSuccess());
+        CHECK(Kernel::KThread::InitializeDummyThread(system, &*bootstrap, nullptr).IsSuccess());
         kernel.SetCurrentEmuThread(&*bootstrap);
         kernel.Initialize();
 
@@ -62,7 +62,7 @@ struct BsdIpcHarness {
         Kernel::KAutoObject::Create(&*process);
         client.emplace(kernel);
         Kernel::KAutoObject::Create(&*client);
-        REQUIRE(Kernel::KThread::InitializeDummyThread(system, &*client, &*process).IsSuccess());
+        CHECK(Kernel::KThread::InitializeDummyThread(system, &*client, &*process).IsSuccess());
 
         server.emplace(system);
         server_thread.emplace(
@@ -129,10 +129,13 @@ struct BsdIpcHarness {
         Service::HLERequestContext request{system.Kernel(), process->GetMemory(), nullptr,
                                            &*client};
         request.SetSessionRequestManager(manager);
-        REQUIRE(request.PopulateFromIncomingCommandBuffer(words.data()).IsSuccess());
+        if (!request.PopulateFromIncomingCommandBuffer(words.data()).IsSuccess()) {
+            CHECK(false);
+            return {-1, 0};
+        }
         service->InvokeRequest(request);
-        REQUIRE(request.CommandBuffer()[4] == Common::MakeMagic('S', 'F', 'C', 'O'));
-        REQUIRE(request.CommandBuffer()[6] == ResultSuccess.raw);
+        CHECK(request.CommandBuffer()[4] == Common::MakeMagic('S', 'F', 'C', 'O'));
+        CHECK(request.CommandBuffer()[6] == ResultSuccess.raw);
         return Reply{static_cast<s32>(request.CommandBuffer()[8]), request.CommandBuffer()[9]};
     }
 
@@ -162,9 +165,12 @@ TEST_CASE("BSD keeps TCP sockets on loopback in airplane mode",
     constexpr u32 Udp = 17;
     constexpr u32 AddrNotAvail = 99;
     constexpr u32 NetUnreach = 101;
-    const auto open = [&](u32 type, u32 proto) {
+    const auto open = [&](u32 type, u32 proto) -> std::optional<u32> {
         const Reply socket = harness.Call(2, std::array{Inet, type, proto}, {}, 0);
-        REQUIRE(socket.ret >= 0);
+        CHECK(socket.ret >= 0);
+        if (socket.ret < 0) {
+            return std::nullopt;
+        }
         return static_cast<u32>(socket.ret);
     };
     const auto close = [&](u32 fd) { harness.Call(26, std::array{fd}, {}, 0); };
@@ -173,100 +179,172 @@ TEST_CASE("BSD keeps TCP sockets on loopback in airplane mode",
     const std::array<u8, 16> loopback{16, 2, 0, 0, 127, 0, 0, 1};
     const std::array<u8, 16> outside{16, 2, 0, 80, 192, 0, 2, 1};
 
-    const u32 listener = open(Stream, Tcp);
+    const auto listener = open(Stream, Tcp);
+    if (!listener) {
+        return;
+    }
     SCOPE_EXIT {
-        close(listener);
+        close(*listener);
     };
-    REQUIRE(harness.Call(13, std::array{listener}, wildcard, 0).ret == 0);
-    REQUIRE(harness.Call(16, std::array{listener}, {}, 0x80).ret == 0);
+    const Reply bind_listener = harness.Call(13, std::array{*listener}, wildcard, 0);
+    CHECK(bind_listener.ret == 0);
+    if (bind_listener.ret != 0) {
+        return;
+    }
+    const Reply sockname_listener = harness.Call(16, std::array{*listener}, {}, 0x80);
+    CHECK(sockname_listener.ret == 0);
+    if (sockname_listener.ret != 0) {
+        return;
+    }
     const auto bound = harness.OutSockAddr();
-    CHECK(std::equal(bound.begin() + 4, bound.begin() + 8,
-                     std::array<u8, 4>{127, 0, 0, 1}.begin()));
-    REQUIRE((bound[2] | bound[3]) != 0);
-    REQUIRE(harness.Call(18, std::array{listener, 1u}, {}, 0).ret == 0);
-    REQUIRE(harness.Call(16, std::array{listener}, {}, 0x80).ret == 0);
+    const bool bound_is_loopback = std::equal(bound.begin() + 4, bound.begin() + 8,
+                                              std::array<u8, 4>{127, 0, 0, 1}.begin());
+    CHECK(bound_is_loopback);
+    CHECK((bound[2] | bound[3]) != 0);
+    if (!bound_is_loopback || (bound[2] | bound[3]) == 0) {
+        return;
+    }
+    const Reply listen_reply = harness.Call(18, std::array{*listener, 1u}, {}, 0);
+    CHECK(listen_reply.ret == 0);
+    if (listen_reply.ret != 0) {
+        return;
+    }
+    CHECK(harness.Call(16, std::array{*listener}, {}, 0x80).ret == 0);
     const auto after_listen = harness.OutSockAddr();
     CHECK(after_listen[2] == bound[2]);
     CHECK(after_listen[3] == bound[3]);
 
-    const u32 peer = open(Stream, Tcp);
+    const auto peer_nonblock = open(Stream, Tcp);
+    if (!peer_nonblock) {
+        return;
+    }
     SCOPE_EXIT {
-        close(peer);
+        close(*peer_nonblock);
     };
-    const Reply unreachable = harness.Call(14, std::array{peer}, outside, 0);
+    const Reply fcntl_reply =
+        harness.Call(20, std::array{*peer_nonblock, 4u, Network::FLAG_O_NONBLOCK}, {}, 0);
+    CHECK(fcntl_reply.ret == 0);
+    if (fcntl_reply.ret != 0) {
+        return;
+    }
+    const Reply unreachable = harness.Call(14, std::array{*peer_nonblock}, outside, 0);
     CHECK(unreachable.ret == -1);
     CHECK(unreachable.bsd_errno == NetUnreach);
 
     auto zero_target = bound;
     std::fill(zero_target.begin() + 4, zero_target.begin() + 8, u8{0});
-    const Reply unreachable_zero = harness.Call(14, std::array{peer}, zero_target, 0);
+    const Reply unreachable_zero = harness.Call(14, std::array{*peer_nonblock}, zero_target, 0);
     CHECK(unreachable_zero.ret == -1);
     CHECK(unreachable_zero.bsd_errno == NetUnreach);
 
     auto unspecified_family = bound;
     unspecified_family[1] = 0;
-    const Reply unreachable_unspec = harness.Call(14, std::array{peer}, unspecified_family, 0);
+    const Reply unreachable_unspec =
+        harness.Call(14, std::array{*peer_nonblock}, unspecified_family, 0);
     CHECK(unreachable_unspec.ret == -1);
     CHECK(unreachable_unspec.bsd_errno == NetUnreach);
 
-    REQUIRE(harness.Call(14, std::array{peer}, bound, 0).ret == 0);
-    const Reply accepted = harness.Call(12, std::array{listener}, {}, 0x80);
-    REQUIRE(accepted.ret >= 0);
-    close(static_cast<u32>(accepted.ret));
-
-    const u32 other = open(Stream, Tcp);
+    const auto peer = open(Stream, Tcp);
+    if (!peer) {
+        return;
+    }
     SCOPE_EXIT {
-        close(other);
+        close(*peer);
     };
-    const Reply bind_outside = harness.Call(13, std::array{other}, outside, 0);
+    const Reply connect_bound = harness.Call(14, std::array{*peer}, bound, 0);
+    CHECK(connect_bound.ret == 0);
+    if (connect_bound.ret != 0) {
+        return;
+    }
+    const Reply accepted = harness.Call(12, std::array{*listener}, {}, 0x80);
+    CHECK(accepted.ret >= 0);
+    if (accepted.ret >= 0) {
+        close(static_cast<u32>(accepted.ret));
+    }
+
+    const auto other = open(Stream, Tcp);
+    if (!other) {
+        return;
+    }
+    SCOPE_EXIT {
+        close(*other);
+    };
+    const Reply bind_outside = harness.Call(13, std::array{*other}, outside, 0);
     CHECK(bind_outside.ret == -1);
     CHECK(bind_outside.bsd_errno == AddrNotAvail);
 
-    REQUIRE(harness.Call(18, std::array{other, 1u}, {}, 0).ret == 0);
-    REQUIRE(harness.Call(16, std::array{other}, {}, 0x80).ret == 0);
-    const auto unbound_listener = harness.OutSockAddr();
-    CHECK(std::equal(unbound_listener.begin() + 4, unbound_listener.begin() + 8,
-                     std::array<u8, 4>{127, 0, 0, 1}.begin()));
-    CHECK((unbound_listener[2] | unbound_listener[3]) != 0);
+    const Reply listen_other = harness.Call(18, std::array{*other, 1u}, {}, 0);
+    CHECK(listen_other.ret == 0);
+    if (listen_other.ret == 0) {
+        CHECK(harness.Call(16, std::array{*other}, {}, 0x80).ret == 0);
+        const auto unbound_listener = harness.OutSockAddr();
+        CHECK(std::equal(unbound_listener.begin() + 4, unbound_listener.begin() + 8,
+                         std::array<u8, 4>{127, 0, 0, 1}.begin()));
+        CHECK((unbound_listener[2] | unbound_listener[3]) != 0);
+    }
 
-    const u32 explicit_lo = open(Stream, Tcp);
+    const auto explicit_lo = open(Stream, Tcp);
+    if (!explicit_lo) {
+        return;
+    }
     SCOPE_EXIT {
-        close(explicit_lo);
+        close(*explicit_lo);
     };
-    REQUIRE(harness.Call(13, std::array{explicit_lo}, loopback, 0).ret == 0);
-    REQUIRE(harness.Call(16, std::array{explicit_lo}, {}, 0x80).ret == 0);
-    const auto explicit_bound = harness.OutSockAddr();
-    CHECK(std::equal(explicit_bound.begin() + 4, explicit_bound.begin() + 8,
-                     std::array<u8, 4>{127, 0, 0, 1}.begin()));
+    const Reply bind_explicit = harness.Call(13, std::array{*explicit_lo}, loopback, 0);
+    CHECK(bind_explicit.ret == 0);
+    if (bind_explicit.ret == 0) {
+        CHECK(harness.Call(16, std::array{*explicit_lo}, {}, 0x80).ret == 0);
+        const auto explicit_bound = harness.OutSockAddr();
+        CHECK(std::equal(explicit_bound.begin() + 4, explicit_bound.begin() + 8,
+                         std::array<u8, 4>{127, 0, 0, 1}.begin()));
+    }
 
-    const u32 dgram = open(Dgram, Udp);
+    const auto dgram = open(Dgram, Udp);
+    if (!dgram) {
+        return;
+    }
     SCOPE_EXIT {
-        close(dgram);
+        close(*dgram);
     };
-    REQUIRE(harness.Call(13, std::array{dgram}, wildcard, 0).ret == 0);
-    REQUIRE(harness.Call(16, std::array{dgram}, {}, 0x80).ret == 0);
-    const auto dgram_bound = harness.OutSockAddr();
-    CHECK(std::equal(dgram_bound.begin() + 4, dgram_bound.begin() + 8,
-                     std::array<u8, 4>{0, 0, 0, 0}.begin()));
+    const Reply bind_dgram = harness.Call(13, std::array{*dgram}, wildcard, 0);
+    CHECK(bind_dgram.ret == 0);
+    if (bind_dgram.ret == 0) {
+        CHECK(harness.Call(16, std::array{*dgram}, {}, 0x80).ret == 0);
+        const auto dgram_bound = harness.OutSockAddr();
+        CHECK(std::equal(dgram_bound.begin() + 4, dgram_bound.begin() + 8,
+                         std::array<u8, 4>{0, 0, 0, 0}.begin()));
+    }
 
     Settings::values.airplane_mode.SetValue(false);
-    const u32 normal_listener = open(Stream, Tcp);
+    const auto normal_listener = open(Stream, Tcp);
+    if (!normal_listener) {
+        return;
+    }
     SCOPE_EXIT {
-        close(normal_listener);
+        close(*normal_listener);
     };
-    REQUIRE(harness.Call(13, std::array{normal_listener}, wildcard, 0).ret == 0);
-    REQUIRE(harness.Call(16, std::array{normal_listener}, {}, 0x80).ret == 0);
-    const auto normal_bound = harness.OutSockAddr();
-    CHECK(std::equal(normal_bound.begin() + 4, normal_bound.begin() + 8,
-                     std::array<u8, 4>{0, 0, 0, 0}.begin()));
+    const Reply bind_normal = harness.Call(13, std::array{*normal_listener}, wildcard, 0);
+    CHECK(bind_normal.ret == 0);
+    if (bind_normal.ret == 0) {
+        CHECK(harness.Call(16, std::array{*normal_listener}, {}, 0x80).ret == 0);
+        const auto normal_bound = harness.OutSockAddr();
+        CHECK(std::equal(normal_bound.begin() + 4, normal_bound.begin() + 8,
+                         std::array<u8, 4>{0, 0, 0, 0}.begin()));
+    }
 
-    const u32 normal_unbound = open(Stream, Tcp);
+    const auto normal_unbound = open(Stream, Tcp);
+    if (!normal_unbound) {
+        return;
+    }
     SCOPE_EXIT {
-        close(normal_unbound);
+        close(*normal_unbound);
     };
-    REQUIRE(harness.Call(18, std::array{normal_unbound, 1u}, {}, 0).ret == 0);
-    REQUIRE(harness.Call(16, std::array{normal_unbound}, {}, 0x80).ret == 0);
-    const auto normal_unbound_addr = harness.OutSockAddr();
-    CHECK(std::equal(normal_unbound_addr.begin() + 4, normal_unbound_addr.begin() + 8,
-                     std::array<u8, 4>{0, 0, 0, 0}.begin()));
+    const Reply listen_normal = harness.Call(18, std::array{*normal_unbound, 1u}, {}, 0);
+    CHECK(listen_normal.ret == 0);
+    if (listen_normal.ret == 0) {
+        CHECK(harness.Call(16, std::array{*normal_unbound}, {}, 0x80).ret == 0);
+        const auto normal_unbound_addr = harness.OutSockAddr();
+        CHECK(std::equal(normal_unbound_addr.begin() + 4, normal_unbound_addr.begin() + 8,
+                         std::array<u8, 4>{0, 0, 0, 0}.begin()));
+    }
 }
