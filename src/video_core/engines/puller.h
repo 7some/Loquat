@@ -83,6 +83,9 @@ public:
         [[nodiscard]] bool Matches(u32 current) const;
     };
 
+    Puller() = default;
+    ~Puller();
+
     [[nodiscard]] bool HasPendingAcquire() const {
         return pending_acquire.has_value();
     }
