@@ -138,3 +138,26 @@ TEST_CASE("Descriptor limits clear exposed slots after shrink and growth", "[des
         CHECK_FALSE(table.Read(memory, 0).second);
     }
 }
+
+TEST_CASE("Descriptor limits above the register field are clamped",
+          "[descriptor_table][descriptor_limit_clamp]") {
+    struct AddressMemory {
+        const u8* GetPointer(GPUVAddr) const {
+            return nullptr;
+        }
+        void ReadBlockUnsafe(GPUVAddr address, void* output, size_t size) const {
+            std::memcpy(output, &address, size);
+        }
+    } memory;
+    using Table = VideoCommon::DescriptorTable<u64>;
+    Table table;
+    REQUIRE(table.Synchronize(0x1000, std::numeric_limits<u32>::max()));
+    CHECK(table.current_limit == Table::MaxLimit);
+    CHECK(table.descriptors.size() > Table::MaxLimit);
+    CHECK(table.ids.size() > Table::MaxLimit);
+    CHECK_FALSE(table.Synchronize(0x1000, std::numeric_limits<u32>::max()));
+    CHECK_FALSE(table.Synchronize(0x1000, Table::MaxLimit));
+    CHECK(table.Read(memory, Table::MaxLimit).second);
+    CHECK_FALSE(table.Read(memory, Table::MaxLimit).second);
+    CHECK(table.Synchronize(0x1000, Table::MaxLimit - 1));
+}

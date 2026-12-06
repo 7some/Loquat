@@ -25,6 +25,7 @@ template <typename T>
 class DescriptorTable {
 public:
     [[nodiscard]] bool Synchronize(GPUVAddr gpu_addr, u32 limit) noexcept {
+        limit = (std::min)(limit, MaxLimit);
         bool ret = !(current_gpu_addr == gpu_addr && current_limit == limit);
         if (ret) {
             Refresh(gpu_addr, limit);
@@ -70,13 +71,13 @@ public:
 
     void Refresh(GPUVAddr gpu_addr, u32 limit) noexcept {
         current_gpu_addr = gpu_addr;
-        current_limit = limit;
+        current_limit = (std::min)(limit, MaxLimit);
         // Small tables round up geometrically: the 0x80000-entry steps below allocated 16 MiB
         // for every small 32-byte descriptor table. Large ones keep those steps (Mario
         // Brothership reallocates a lot of times; std::vector's growth isn't enough for it).
-        const size_t num_descriptors = limit < 0x80000
-                                           ? std::bit_ceil(static_cast<size_t>(limit) + 1)
-                                           : ((limit + 0x80000) & (~0x7ffff)) + 1;
+        const size_t num_descriptors = current_limit < 0x80000
+                                           ? std::bit_ceil(static_cast<size_t>(current_limit) + 1)
+                                           : ((current_limit + 0x80000) & (~0x7ffff)) + 1;
         read_descriptors.resize(Common::DivCeil(num_descriptors, 64U));
         ClearReadDescriptors();
         invalidated = false;
@@ -95,6 +96,8 @@ public:
     GPUVAddr current_gpu_addr{};
     u32 current_limit{};
     bool invalidated{}; ///< read_descriptors is to be cleared before the next read
+
+    static constexpr u32 MaxLimit = (1U << 22) - 1;
 
 private:
     void ClearReadDescriptors() noexcept {
