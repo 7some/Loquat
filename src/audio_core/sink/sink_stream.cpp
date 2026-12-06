@@ -250,6 +250,9 @@ void SinkStream::WaitFreeSpace(std::stop_token stop_token) {
     if (queued_buffers <= max_queue_size + 3) {
         return;
     }
+    if (!can_continue()) {
+        WaitingForSpace();
+    }
     for (;;) {
         const u64 callbacks_before = callback_count.load(std::memory_order_relaxed);
         if (release_cv.wait_for(lk, stop_token, DeviceStallTimeout, can_continue) ||

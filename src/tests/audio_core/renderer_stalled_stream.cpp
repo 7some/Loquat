@@ -42,6 +42,13 @@ public:
     void Stop() override {
         SignalPause();
     }
+
+    std::atomic<u32> parked{};
+
+private:
+    void WaitingForSpace() override {
+        ++parked;
+    }
 };
 
 class StalledSink final : public AudioCore::Sink::Sink {
@@ -95,6 +102,45 @@ bool WaitFor(Predicate predicate, std::chrono::milliseconds deadline = Deadline)
     return true;
 }
 
+struct alignas(16) CommandList {
+    explicit CommandList(u32 count) {
+        header.command_count = count;
+    }
+    AudioCore::Renderer::CommandListHeader header{};
+    std::array<u8, 0x40> commands{};
+};
+
+StalledStream& ParkRender(RendererFixture& fixture, StalledSink& sink, AudioRenderer& renderer,
+                          CommandList& list) {
+    REQUIRE(!sink.streams.empty());
+    auto& stream = *sink.streams[0];
+    stream.Start();
+    AudioCore::Sink::SinkBuffer block{240, 0, 0, false};
+    std::array<s16, 480> samples{};
+    for (int i = 0; i < 8; ++i) {
+        stream.AppendBuffer(block, samples);
+    }
+    const u32 parked = stream.parked;
+    renderer.SetCommandBuffer(0, reinterpret_cast<AudioCore::CpuAddr>(&list), sizeof(list),
+                              2'000'000, 0, fixture.process.get(), false);
+    renderer.Signal();
+    REQUIRE(WaitFor([&] { return stream.parked > parked; }));
+    return stream;
+}
+
+bool StopsPromptly(AudioRenderer& renderer, StalledStream& stream) {
+    std::atomic<bool> stopped{};
+    std::jthread stopper([&] {
+        renderer.Stop();
+        stopped = true;
+    });
+    const bool prompt = WaitFor([&] { return stopped.load(); });
+    if (!prompt) {
+        stream.Stop();
+    }
+    return prompt;
+}
+
 }
 
 TEST_CASE("Stopping the audio renderer releases a render waiting on a stalled stream",
@@ -104,33 +150,9 @@ TEST_CASE("Stopping the audio renderer releases a render waiting on a stalled st
     StalledSink sink;
     AudioRenderer renderer{fixture.system, sink};
     renderer.Start();
-    REQUIRE(!sink.streams.empty());
-    auto& stream = *sink.streams[0];
-
-    stream.Start();
-    AudioCore::Sink::SinkBuffer block{240, 0, 0, false};
-    std::array<s16, 480> samples{};
-    for (int i = 0; i < 8; ++i) {
-        stream.AppendBuffer(block, samples);
-    }
-
-    AudioCore::Renderer::CommandListHeader header{};
-    renderer.SetCommandBuffer(0, reinterpret_cast<AudioCore::CpuAddr>(&header), sizeof(header),
-                              2'000'000, 0, fixture.process.get(), false);
-    renderer.Signal();
-    std::this_thread::sleep_for(50ms);
-
-    std::atomic<bool> stopped{};
-    std::jthread stopper([&] {
-        renderer.Stop();
-        stopped = true;
-    });
-    const bool prompt = WaitFor([&] { return stopped.load(); });
-    if (!prompt) {
-        stream.Stop();
-    }
-    stopper.join();
-    CHECK(prompt);
+    CommandList list{0};
+    auto& stream = ParkRender(fixture, sink, renderer, list);
+    CHECK(StopsPromptly(renderer, stream));
 }
 
 TEST_CASE("A wait for a render on a stalled stream ends when it is stopped",
@@ -140,26 +162,14 @@ TEST_CASE("A wait for a render on a stalled stream ends when it is stopped",
     StalledSink sink;
     AudioRenderer renderer{fixture.system, sink};
     renderer.Start();
-    REQUIRE(!sink.streams.empty());
-    auto& stream = *sink.streams[0];
-    stream.Start();
-    AudioCore::Sink::SinkBuffer block{240, 0, 0, false};
-    std::array<s16, 480> samples{};
-    for (int i = 0; i < 8; ++i) {
-        stream.AppendBuffer(block, samples);
-    }
-    AudioCore::Renderer::CommandListHeader header{};
-    renderer.SetCommandBuffer(0, reinterpret_cast<AudioCore::CpuAddr>(&header), sizeof(header),
-                              2'000'000, 0, fixture.process.get(), false);
-    renderer.Signal();
-    std::this_thread::sleep_for(50ms);
+    CommandList list{0};
+    auto& stream = ParkRender(fixture, sink, renderer, list);
 
     std::atomic<bool> returned{};
     std::jthread waiter([&](std::stop_token stop_token) {
         renderer.Wait(stop_token);
         returned = true;
     });
-    std::this_thread::sleep_for(50ms);
     CHECK_FALSE(returned);
     waiter.request_stop();
     const bool prompt = WaitFor([&] { return returned.load(); });
@@ -168,7 +178,7 @@ TEST_CASE("A wait for a render on a stalled stream ends when it is stopped",
     }
     waiter.join();
     CHECK(prompt);
-    renderer.Stop();
+    CHECK(StopsPromptly(renderer, stream));
 }
 
 TEST_CASE("Nothing of a render the stop ended reaches the next start",
@@ -178,41 +188,13 @@ TEST_CASE("Nothing of a render the stop ended reaches the next start",
     StalledSink sink;
     AudioRenderer renderer{fixture.system, sink};
     renderer.Start();
-    REQUIRE(!sink.streams.empty());
-    auto& stream = *sink.streams[0];
-    stream.Start();
-    AudioCore::Sink::SinkBuffer block{240, 0, 0, false};
-    std::array<s16, 480> samples{};
-    for (int i = 0; i < 8; ++i) {
-        stream.AppendBuffer(block, samples);
-    }
-
-    struct alignas(16) List {
-        AudioCore::Renderer::CommandListHeader header{};
-        std::array<u8, 0x40> commands{};
-    };
-    List old_list{};
-    old_list.header.command_count = 1;
-    renderer.SetCommandBuffer(0, reinterpret_cast<AudioCore::CpuAddr>(&old_list), sizeof(old_list),
-                              2'000'000, 0, fixture.process.get(), false);
-    renderer.Signal();
-    std::this_thread::sleep_for(50ms);
-
-    std::atomic<bool> stopped{};
-    std::jthread stopper([&] {
-        renderer.Stop();
-        stopped = true;
-    });
-    const bool prompt = WaitFor([&] { return stopped.load(); });
-    if (!prompt) {
-        stream.Stop();
-    }
-    stopper.join();
-    REQUIRE(prompt);
+    CommandList old_list{1};
+    auto& stream = ParkRender(fixture, sink, renderer, old_list);
+    REQUIRE(StopsPromptly(renderer, stream));
     CHECK(renderer.GetRemainCommandCount(0) == 0);
 
     renderer.Start();
-    AudioCore::Renderer::CommandListHeader new_list{};
+    CommandList new_list{0};
     renderer.SetCommandBuffer(1, reinterpret_cast<AudioCore::CpuAddr>(&new_list), sizeof(new_list),
                               2'000'000, 0, fixture.process.get(), false);
     renderer.Signal();
@@ -227,4 +209,18 @@ TEST_CASE("Nothing of a render the stop ended reaches the next start",
     CHECK(responded);
     CHECK(renderer.GetRemainCommandCount(0) == 0);
     renderer.Stop();
+}
+
+TEST_CASE("Paused stream does not park in WaitingForSpace",
+          "[audio_core][renderer_stalled_stream]") {
+    Core::System system;
+    StalledStream stream{system, AudioCore::Sink::StreamType::Render};
+    stream.SetRingSize(4);
+    AudioCore::Sink::SinkBuffer block{240, 0, 0, false};
+    std::array<s16, 480> samples{};
+    for (int i = 0; i < 8; ++i) {
+        stream.AppendBuffer(block, samples);
+    }
+    stream.WaitFreeSpace(std::stop_token{});
+    CHECK(stream.parked.load() == 0);
 }

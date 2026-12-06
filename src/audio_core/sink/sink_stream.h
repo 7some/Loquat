@@ -224,6 +224,8 @@ protected:
      */
     void SignalPause();
 
+    virtual void WaitingForSpace() {}
+
     /**
      * Consume buffers in real time and discard them, for a backend that could not open its
      * device. Without a consumer the ADSP runs unpaced and AppendBuffer blocks once the queue
