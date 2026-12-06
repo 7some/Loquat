@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <csignal>
+#include <cstdio>
 #include <optional>
 #include <string>
 #include <sys/wait.h>
@@ -77,6 +78,29 @@ TEST_CASE("A64EmitX64::Emit executes a normal block cleanly", "[jit][emit_except
     REQUIRE(jit.GetRegister(0) == 4);
 }
 
+TEST_CASE("A64EmitX64::Emit code buffer overrun child", "[.][emit_exception_child]") {
+    std::signal(SIGABRT, SIG_DFL);
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    Common::Log::Initialize();
+    Common::Log::SetColorConsoleBackendEnabled(true);
+    Common::Log::SetGlobalFilter(Common::Log::Filter{Common::Log::Level::Critical});
+    Common::Log::Start();
+
+    StraightLineEnv env;
+    env.instruction_count = 300'000;
+    Dynarmic::A64::UserConfig config{};
+    config.callbacks = &env;
+    config.enable_cycle_counting = false;
+    config.optimizations = Dynarmic::no_optimizations;
+    config.code_cache_size = 4 * 1024 * 1024;
+    Dynarmic::A64::Jit jit{config};
+    const char marker[] = "PRELUDE_DONE\n";
+    (void)write(STDERR_FILENO, marker, sizeof(marker) - 1);
+    env.jit = &jit;
+    jit.SetPC(BlockBase);
+    jit.Run();
+}
+
 TEST_CASE("A64EmitX64::Emit reports guest PC and Xbyak error on code buffer overrun",
           "[jit][emit_exception]") {
     int pipe_fds[2]{-1, -1};
@@ -85,31 +109,12 @@ TEST_CASE("A64EmitX64::Emit reports guest PC and Xbyak error on code buffer over
     const pid_t pid = fork();
     REQUIRE(pid >= 0);
     if (pid == 0) {
-        std::signal(SIGABRT, SIG_DFL);
         close(pipe_fds[0]);
         dup2(pipe_fds[1], STDERR_FILENO);
         dup2(pipe_fds[1], STDOUT_FILENO);
         close(pipe_fds[1]);
-
-        Common::Log::Initialize();
-        Common::Log::SetColorConsoleBackendEnabled(true);
-        Common::Log::SetGlobalFilter(Common::Log::Filter{Common::Log::Level::Critical});
-        Common::Log::Start();
-
-        StraightLineEnv env;
-        env.instruction_count = 300'000;
-        Dynarmic::A64::UserConfig config{};
-        config.callbacks = &env;
-        config.enable_cycle_counting = false;
-        config.optimizations = Dynarmic::no_optimizations;
-        config.code_cache_size = 4 * 1024 * 1024;
-        Dynarmic::A64::Jit jit{config};
-        const char marker[] = "PRELUDE_DONE\n";
-        (void)write(STDERR_FILENO, marker, sizeof(marker) - 1);
-        env.jit = &jit;
-        jit.SetPC(BlockBase);
-        jit.Run();
-        _exit(0);
+        execl("/proc/self/exe", "tests", "[emit_exception_child]", nullptr);
+        _exit(127);
     }
 
     close(pipe_fds[1]);
