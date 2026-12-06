@@ -317,7 +317,8 @@ TEST_CASE("ASTC transcode: a large array decodes in batches with the same encode
     }
     constexpr s32 Layers = 14;
     const ImageInfo array = AstcArray(1024, 1024, 2, Layers);
-    const u64 layer_bytes = VideoCommon::AstcDecodeLayerBytes(1024, 1024, 2);
+    const u32 decode_levels = VideoCommon::AstcDecodeLevels(1024, 1024, 2);
+    const u64 layer_bytes = VideoCommon::AstcDecodeLayerBytes(1024, 1024, decode_levels);
     REQUIRE(layer_bytes * Layers > VideoCommon::MaxAstcDecodeBatchBytes);
     const u32 batch = VideoCommon::AstcDecodeBatchLayers(layer_bytes, Layers);
     REQUIRE(batch == 12);
@@ -343,14 +344,15 @@ TEST_CASE("ASTC transcode: a trimmed native array decodes its compact layer tail
     constexpr s32 Layers = 9;
     Image image(*gpu.runtime, AstcArray(4096, 2048, 3, Layers, true), 0x10000000, 0);
     REQUIRE(image.host_level_offset == 1);
-    REQUIRE(VideoCommon::AstcDecodeBatchLayers(VideoCommon::AstcDecodeLayerBytes(2048, 1024, 2),
-                                               Layers) == 6);
+    const u32 decode_levels = VideoCommon::AstcDecodeLevels(2048, 1024, 2);
+    REQUIRE(VideoCommon::AstcDecodeBatchLayers(
+                VideoCommon::AstcDecodeLayerBytes(2048, 1024, decode_levels), Layers) == 5);
 
     const std::vector<u8> batched = Transcode(gpu, image, 0);
-    CHECK(LargestDecodeLayers(*gpu.runtime) == 6);
+    CHECK(LargestDecodeLayers(*gpu.runtime) == 5);
 
     const size_t encoded_layer = batched.size() / Layers;
-    for (const u32 layer : {5U, 6U, 8U}) {
+    for (const u32 layer : {4U, 5U, 8U}) {
         const std::vector<u8> single =
             Transcode(gpu, AstcArray(4096, 2048, 3, 1, true), layer);
         REQUIRE(single.size() == encoded_layer);
@@ -379,7 +381,7 @@ TEST_CASE("ASTC transcode: a decode image that does not fit is retried smaller, 
     Image image(runtime, array, 0x10000000, 0);
 
     SECTION("an idle decode image of another shape is dropped for the full batch") {
-        Transcode(gpu, AstcArray(1024, 1024, 1, 14), 0);
+        Transcode(gpu, AstcArray(2048, 512, 1, 14), 0);
         settle();
         REQUIRE(runtime.free_transcodes.size() == 1);
         const vk::Buffer filler = gpu.FillHeapLeaving(Limit, 10_MiB);
@@ -403,13 +405,13 @@ TEST_CASE("ASTC transcode: a decode image that does not fit is retried smaller, 
         CHECK(Transcode(gpu, image, 0) == expected);
         CHECK(LargestDecodeLayers(runtime) == 3);
         settle();
-        Transcode(gpu, AstcArray(64, 64, 1, 1), 0);
+        Transcode(gpu, AstcArray(2048, 64, 1, 1), 0);
         settle();
         REQUIRE(runtime.free_transcodes.size() == 2);
         CHECK(Transcode(gpu, image, 0) == expected);
         CHECK(LargestDecodeLayers(runtime) == 3);
         REQUIRE(runtime.free_transcodes.size() == 1);
-        CHECK(runtime.free_transcodes.front().width == 64);
+        CHECK(runtime.free_transcodes.front().width == 2048);
     }
     SECTION("an upload whose single layer does not fit throws bad_alloc") {
         const vk::Buffer filler = gpu.FillHeapLeaving(Limit, 2_MiB);
@@ -543,7 +545,7 @@ TEST_CASE("ASTC transcode: batched decoding passes Vulkan validation",
     CHECK(gpu.validation_errors == std::vector<std::string>{});
 }
 
-TEST_CASE("ASTC transcode: a free decode image is reused only for the same shape",
+TEST_CASE("ASTC transcode: a free decode image is reused when a later texture fits",
           "[video_core][vulkan][astc_batches]") {
     LavapipeTextures gpu;
     if (!gpu.runtime) {
@@ -557,16 +559,22 @@ TEST_CASE("ASTC transcode: a free decode image is reused only for the same shape
     SECTION("same shape") {
         CHECK(decode_image(AstcArray(64, 64, 2, 1)) == first);
     }
-    SECTION("other width") {
-        CHECK(decode_image(AstcArray(32, 64, 2, 1)) != first);
+    SECTION("smaller width fits") {
+        CHECK(decode_image(AstcArray(32, 64, 2, 1)) == first);
     }
-    SECTION("other height") {
-        CHECK(decode_image(AstcArray(64, 32, 2, 1)) != first);
+    SECTION("smaller height fits") {
+        CHECK(decode_image(AstcArray(64, 32, 2, 1)) == first);
     }
-    SECTION("other levels") {
-        CHECK(decode_image(AstcArray(64, 64, 1, 1)) != first);
+    SECTION("fewer levels fit") {
+        CHECK(decode_image(AstcArray(64, 64, 1, 1)) == first);
     }
-    SECTION("other layer count") {
+    SECTION("larger width needs a new image") {
+        CHECK(decode_image(AstcArray(128, 64, 2, 1)) != first);
+    }
+    SECTION("larger height needs a new image") {
+        CHECK(decode_image(AstcArray(64, 128, 2, 1)) != first);
+    }
+    SECTION("more layers need a new image") {
         CHECK(decode_image(AstcArray(64, 64, 2, 2)) != first);
     }
 }
@@ -911,4 +919,80 @@ TEST_CASE("BC encoder keeps un-inset endpoints for sharp two-colour blocks",
         CHECK(block_sse(out.mapped_span.data() + 3 * block_bytes + color_off, 3, !bc3) == 0);
     }
     CHECK(gpu.validation_errors == std::vector<std::string>{});
+}
+
+TEST_CASE("ASTC decode size classes round up to powers of two through 512, then 512 steps",
+          "[video_core][astc_reuse]") {
+    using namespace VideoCommon;
+    CHECK(AstcDecodeSizeClass(1) == 4);
+    CHECK(AstcDecodeSizeClass(4) == 4);
+    CHECK(AstcDecodeSizeClass(5) == 8);
+    CHECK(AstcDecodeSizeClass(20) == 32);
+    CHECK(AstcDecodeSizeClass(512) == 512);
+    CHECK(AstcDecodeSizeClass(513) == 1024);
+    CHECK(AstcDecodeSizeClass(1024) == 1024);
+    CHECK(AstcDecodeSizeClass(1365) == 1536);
+    CHECK(AstcDecodeLevels(64, 32, 2) == 7);
+    CHECK(AstcDecodeLevels(4, 4, 1) == 3);
+    CHECK(AstcDecodeLevels(1024, 1024, 11) == 11);
+    CHECK(AstcDecodeLevels(4, 4, 5) == 5);
+}
+
+TEST_CASE("ASTC transcode reuses fitting decode images across shapes and in flight",
+          "[video_core][vulkan][astc_reuse]") {
+    LavapipeTextures gpu(true);
+    if (!gpu.runtime) {
+        SKIP("lavapipe or the Vulkan validation layer is not available");
+    }
+    TextureCacheRuntime& runtime = *gpu.runtime;
+
+    for (const bool native_tiling : {true, false}) {
+        const ImageInfo large_info = AstcArray(64, 64, 2, 3, native_tiling);
+        const ImageInfo small_info = AstcArray(20, 12, 2, 1, native_tiling);
+        const std::vector<u8> expected_large = Transcode(gpu, large_info, 1);
+        runtime.free_transcodes.clear();
+        const std::vector<u8> expected_small = Transcode(gpu, small_info, 2);
+        gpu.scheduler->Finish();
+        runtime.RecycleTranscodes();
+        runtime.free_transcodes.clear();
+        gpu.validation_errors.clear();
+
+        Image large_img(runtime, large_info, 0x10000000, 0);
+        Image small_img(runtime, small_info, 0x20000000, 0);
+        Upload(gpu, large_img, 1);
+        REQUIRE(runtime.pending_transcodes.size() == 1);
+        const VkImage in_flight_decode = *runtime.pending_transcodes.back().image;
+
+        Upload(gpu, small_img, 2);
+        CHECK(runtime.pending_transcodes.size() == 1);
+        CHECK(*runtime.pending_transcodes.back().image == in_flight_decode);
+
+        CHECK(Download(gpu, large_img) == expected_large);
+        CHECK(Download(gpu, small_img) == expected_small);
+        CHECK(gpu.validation_errors == std::vector<std::string>{});
+    }
+
+    gpu.scheduler->Finish();
+    runtime.RecycleTranscodes();
+    runtime.free_transcodes.clear();
+    Transcode(gpu, AstcArray(128, 128, 1, 1, true), 0);
+    gpu.scheduler->Finish();
+    runtime.RecycleTranscodes();
+    REQUIRE(runtime.free_transcodes.size() == 1);
+    const VkImage big_free = *runtime.free_transcodes.back().image;
+    runtime.free_transcodes.clear();
+    Transcode(gpu, AstcArray(64, 64, 1, 1, true), 0);
+    gpu.scheduler->Finish();
+    runtime.RecycleTranscodes();
+    REQUIRE(runtime.free_transcodes.size() == 1);
+    const VkImage small_free = *runtime.free_transcodes.back().image;
+    Transcode(gpu, AstcArray(128, 128, 1, 1, true), 0);
+    gpu.scheduler->Finish();
+    runtime.RecycleTranscodes();
+    REQUIRE(runtime.free_transcodes.size() == 2);
+    CHECK(big_free != small_free);
+
+    Transcode(gpu, AstcArray(48, 48, 1, 1, true), 0);
+    CHECK(*runtime.pending_transcodes.back().image == small_free);
+    CHECK(runtime.free_transcodes.size() == 1);
 }

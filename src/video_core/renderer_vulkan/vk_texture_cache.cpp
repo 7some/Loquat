@@ -1294,9 +1294,14 @@ void TextureCacheRuntime::PrepareImageUpload(const Image& image) {
         return;
     }
     const u32 skip = image.host_level_offset;
-    const u64 layer_bytes = VideoCommon::AstcDecodeLayerBytes(
-        image.info.size.width >> skip, image.info.size.height >> skip,
-        static_cast<u32>(image.info.resources.levels) - skip);
+    const u32 width = (std::max)(image.info.size.width >> skip, 1U);
+    const u32 height = (std::max)(image.info.size.height >> skip, 1U);
+    const u32 levels = static_cast<u32>(image.info.resources.levels) - skip;
+    const u32 decode_width = VideoCommon::AstcDecodeSizeClass(width);
+    const u32 decode_height = VideoCommon::AstcDecodeSizeClass(height);
+    const u32 decode_levels = VideoCommon::AstcDecodeLevels(decode_width, decode_height, levels);
+    const u64 layer_bytes =
+        VideoCommon::AstcDecodeLayerBytes(decode_width, decode_height, decode_levels);
     const u64 next_bytes =
         layer_bytes * VideoCommon::AstcDecodeBatchLayers(
                           layer_bytes, static_cast<u32>(image.info.resources.layers));
@@ -4718,18 +4723,46 @@ void TextureCacheRuntime::TranscodeAstcToBcn(
     // without a format qualifier).
     constexpr VkFormat DecodeFormat = VK_FORMAT_R8G8B8A8_UNORM;
     RecycleTranscodes();
+    const u32 decode_width = VideoCommon::AstcDecodeSizeClass(width);
+    const u32 decode_height = VideoCommon::AstcDecodeSizeClass(height);
+    const u32 decode_levels = VideoCommon::AstcDecodeLevels(decode_width, decode_height, levels);
+    const auto fits = [&](const PendingTranscode& t, u32 batch_layers) {
+        return t.width >= width && t.height >= height && t.levels >= levels &&
+               t.layers >= batch_layers;
+    };
+    const auto smaller = [](const PendingTranscode& a, const PendingTranscode& b) {
+        return u64{a.width} * a.height * a.layers < u64{b.width} * b.height * b.layers;
+    };
     PendingTranscode pending{};
-    const auto take_free = [&](u32 batch_layers) {
-        const auto reusable = std::ranges::find_if(free_transcodes, [&](const PendingTranscode& t) {
-            return t.width == width && t.height == height && t.levels == levels &&
-                   t.layers == batch_layers;
-        });
-        if (reusable == free_transcodes.end()) {
-            return false;
+    bool reused = false;
+    const auto take_reusable = [&](u32 batch_layers) {
+        auto best_free = free_transcodes.end();
+        for (auto it = free_transcodes.begin(); it != free_transcodes.end(); ++it) {
+            if (fits(*it, batch_layers) &&
+                (best_free == free_transcodes.end() || smaller(*it, *best_free))) {
+                best_free = it;
+            }
         }
-        pending = std::move(*reusable);
-        free_transcodes.erase(reusable);
-        return true;
+        if (best_free != free_transcodes.end()) {
+            pending = std::move(*best_free);
+            free_transcodes.erase(best_free);
+            reused = true;
+            return true;
+        }
+        auto best_busy = pending_transcodes.end();
+        for (auto it = pending_transcodes.begin(); it != pending_transcodes.end(); ++it) {
+            if (fits(*it, batch_layers) &&
+                (best_busy == pending_transcodes.end() || smaller(*it, *best_busy))) {
+                best_busy = it;
+            }
+        }
+        if (best_busy != pending_transcodes.end()) {
+            pending = std::move(*best_busy);
+            pending_transcodes.erase(best_busy);
+            reused = true;
+            return true;
+        }
+        return false;
     };
     const auto make_decode = [&](u32 batch_layers) {
         vk::Image decode = memory_allocator.TryCreateImage(VkImageCreateInfo{
@@ -4738,8 +4771,8 @@ void TextureCacheRuntime::TranscodeAstcToBcn(
             .flags = 0,
             .imageType = VK_IMAGE_TYPE_2D,
             .format = DecodeFormat,
-            .extent = {width, height, 1},
-            .mipLevels = levels,
+            .extent = {decode_width, decode_height, 1},
+            .mipLevels = decode_levels,
             .arrayLayers = batch_layers,
             .samples = VK_SAMPLE_COUNT_1_BIT,
             .tiling = VK_IMAGE_TILING_OPTIMAL,
@@ -4756,37 +4789,41 @@ void TextureCacheRuntime::TranscodeAstcToBcn(
             .tick = 0,
             .image = std::move(decode),
             .views = {},
-            .width = width,
-            .height = height,
-            .levels = levels,
+            .width = decode_width,
+            .height = decode_height,
+            .levels = decode_levels,
             .layers = batch_layers,
             .unused_frames = 0,
         };
-        for (u32 level = 0; level < levels; ++level) {
+        for (u32 level = 0; level < decode_levels; ++level) {
             pending.views.push_back(
                 MakeStorageView(device.GetLogical(), level, *pending.image, DecodeFormat));
         }
+        reused = false;
         return true;
     };
     const u32 full_batch =
-        VideoCommon::AstcDecodeBatchLayers(VideoCommon::AstcDecodeLayerBytes(width, height, levels),
-                                           layers);
-    bool ready = take_free(full_batch) || make_decode(full_batch);
-    for (u32 smaller = full_batch / 2; !ready && smaller > 0; smaller /= 2) {
-        ready = take_free(smaller);
+        info.layer_stride != 0
+            ? VideoCommon::AstcDecodeBatchLayers(
+                  VideoCommon::AstcDecodeLayerBytes(decode_width, decode_height, decode_levels),
+                  layers)
+            : layers;
+    bool ready = take_reusable(full_batch) || make_decode(full_batch);
+    for (u32 smaller_batch = full_batch / 2; !ready && smaller_batch > 0; smaller_batch /= 2) {
+        ready = take_reusable(smaller_batch);
     }
     if (!ready) {
         free_transcodes.clear();
     }
-    for (u32 smaller = full_batch; !ready && smaller > 0; smaller /= 2) {
-        ready = make_decode(smaller);
+    for (u32 smaller_batch = full_batch; !ready && smaller_batch > 0; smaller_batch /= 2) {
+        ready = make_decode(smaller_batch);
     }
     if (!ready) {
         LOG_ERROR(Render_Vulkan, "No memory to decode a {}x{} ASTC layer with {} levels", width,
                   height, levels);
         throw std::bad_alloc();
     }
-    const u32 batch = pending.layers;
+    const u32 batch = (std::min)(pending.layers, layers);
     // Encode every level into one buffer, then copy it into the image.
     const bool bc3 = !IsOpaqueBc1Astc(device, info) &&
                      Settings::GetAstcRecompression() != Settings::AstcRecompression::Bc1;
@@ -4837,7 +4874,7 @@ void TextureCacheRuntime::TranscodeAstcToBcn(
             ASTCDecoderPass::Target{
                 .image = *pending.image,
                 .aspect_mask = VK_IMAGE_ASPECT_COLOR_BIT,
-                .initialized = base != 0,
+                .initialized = reused || base != 0,
                 .level_view = [&pending](s32 level) { return *pending.views[level]; },
                 .wait = batch == layers,
             },

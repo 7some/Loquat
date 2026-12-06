@@ -4,13 +4,24 @@
 #pragma once
 
 #include <algorithm>
+#include <bit>
 
+#include "common/alignment.h"
 #include "common/common_types.h"
 
 namespace VideoCommon {
 
 constexpr u64 MaxAstcDecodeBatchBytes = u64{64} << 20;
 constexpr u64 MaxPendingAstcDecodeBytes = u64{512} << 20;
+
+[[nodiscard]] constexpr u32 AstcDecodeSizeClass(u32 size) {
+    return size <= 512 ? std::bit_ceil((std::max)(size, 4U)) : Common::AlignUp(size, 512U);
+}
+
+[[nodiscard]] constexpr u32 AstcDecodeLevels(u32 decode_width, u32 decode_height, u32 levels) {
+    return (std::max)(levels,
+                      static_cast<u32>(std::bit_width((std::max)(decode_width, decode_height))));
+}
 
 [[nodiscard]] constexpr u64 AstcDecodeLayerBytes(u32 width, u32 height, u32 levels) {
     u64 bytes{};
