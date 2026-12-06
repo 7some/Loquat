@@ -1840,10 +1840,13 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             // Coordinates: all from Ra when Rb is RZ, else split as for TEX (2D: Ra, Rb).
             const u32 coordinates = TmmlCoordinateCount(dimension);
             const u32 in_a = TmmlSourceACount(opcode, coordinates, source_b);
+            const bool bad_source = source_a == 255 ||
+                                    (opcode == 0xf69 && (handle == ~0U || handle == 255)) ||
+                                    (opcode == 0x36a && handle == 255);
             if (coordinates == 0 || insn.Bits(76, 4) || insn.Bits(80, 10) || mask == 0 ||
-                insn.Bits(59, 1) != (opcode == 0x36a ? 1U : 0U) || source_a == 255 ||
-                (opcode == 0xf69 && (handle == ~0U || handle == 255 || insn.Bits(46, 13) || !insn.Bits(91, 1))) ||
-                (opcode == 0x36a && (handle == 255 || insn.Bits(40, 19) || insn.Bits(91, 1))) ||
+                insn.Bits(59, 1) != (opcode == 0x36a ? 1U : 0U) || bad_source ||
+                (opcode == 0xf69 && (insn.Bits(46, 13) || !insn.Bits(91, 1))) ||
+                (opcode == 0x36a && (insn.Bits(40, 19) || insn.Bits(91, 1))) ||
                 (!bindless && (insn.Bits(40, 14) > 0x1fff || binding >= 18 ||
                                (result.required_texture_buffer != ~0U && result.required_texture_buffer != binding))))
                 return fail(index, "native texture LOD query mode");
