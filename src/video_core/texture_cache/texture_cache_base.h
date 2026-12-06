@@ -716,7 +716,7 @@ private:
     std::vector<std::pair<DAddr, u64>> uploaded_ranges;
 
     std::deque<PendingUnswizzle> unswizzle_queue;
-    u8 current_unswizzle_frame;
+    u8 current_unswizzle_frame{};
 
     /// Copies of colour targets their own draws sample, one per image shape, least recently used first.
     std::vector<ImageId> feedback_shadows;

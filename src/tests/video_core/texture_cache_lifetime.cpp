@@ -457,6 +457,10 @@ struct TextureCacheTestAccess {
         return cache.astc_alpha_addrs.size();
     }
 
+    static u8 CurrentUnswizzleFrame(const Cache& cache) {
+        return cache.current_unswizzle_frame;
+    }
+
     static void SeedAstcAlphaAddrs(Cache& cache, size_t count) {
         cache.astc_alpha_addrs.clear();
         cache.astc_alpha_addrs.reserve(count);
@@ -4187,4 +4191,25 @@ TEST_CASE("ASTC addresses that ever scanned with alpha stay BC3 on later recreat
     const ImageId third_b = Access::Join(cache, astc_info, addr_b, cpu_b);
     CHECK_FALSE(Access::IsAstcOpaque(cache, third_b));
     CHECK(Access::AstcAlphaAddrCount(cache) == 1);
+}
+
+TEST_CASE("TextureCache initializes async unswizzle cooldown and guards invalid sampler IDs",
+          "[video_core][texture_cache][unswizzle_cooldown]") {
+    using Access = VideoCommon::TextureCacheTestAccess;
+    ScopedSystemTestContext context;
+    Core::System system;
+    system.Initialize();
+    Tegra::MaxwellDeviceMemoryManager device(system.DeviceMemory());
+    TestRuntime runtime;
+    alignas(Cache) std::array<u8, sizeof(Cache)> storage;
+    storage.fill(0xAA);
+    auto* cache = new (storage.data()) Cache{runtime, device};
+    SCOPE_EXIT {
+        cache->~Cache();
+    };
+    CHECK(Access::CurrentUnswizzleFrame(*cache) == 0);
+
+    const auto& null_sampler = cache->GetSampler(VideoCommon::NULL_SAMPLER_ID);
+    const auto& invalid_sampler = cache->GetSampler(VideoCommon::SamplerId{0x1234});
+    CHECK(&invalid_sampler == &null_sampler);
 }
