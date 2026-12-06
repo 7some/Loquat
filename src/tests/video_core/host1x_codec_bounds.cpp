@@ -9,11 +9,14 @@
 #include "core/core.h"
 #include "tests/core/system_test_context.h"
 #include "tests/video_core/host1x_test_process.h"
+#include "video_core/gpu.h"
 #include "video_core/host1x/codecs/h264.h"
+#include "video_core/host1x/codecs/vp9.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/host1x/nvdec_common.h"
 #include "video_core/memory_manager.h"
 #include "video_core/pte_kind.h"
+#include "video_core/renderer_null/null_rasterizer.h"
 
 namespace {
 
@@ -34,12 +37,17 @@ TEST_CASE("H264 validates picture index before indexing surface offsets",
     system.Initialize();
     Tests::Host1xTestProcess process{system};
     system.InitializeHost1x();
+    Tegra::GPU gpu(system, false, false);
+    Null::RasterizerNull rasterizer(gpu);
 
     auto& host1x = system.Host1x();
-    host1x.MemoryManager().BindInterface(&process.Memory());
+    host1x.MemoryManager().BindInterface(&rasterizer);
+    host1x.gmmu_manager.BindRasterizer(&rasterizer);
+    constexpr DAddr dev_addr = 0x10000;
     constexpr u64 pic_gpu_addr = 0x10000;
-    host1x.gmmu_manager.Map(pic_gpu_addr, Tests::Host1xTestProcess::PageAddress, 0x1000,
-                            Tegra::PTEKind::PITCH, false);
+    const auto asid = host1x.MemoryManager().RegisterProcess(&process.Memory());
+    host1x.MemoryManager().Map(dev_addr, Tests::Host1xTestProcess::PageAddress, 0x1000, asid);
+    host1x.gmmu_manager.Map(pic_gpu_addr, dev_addr, 0x1000, Tegra::PTEKind::PITCH, true);
 
     Tegra::Host1x::NvdecCommon::NvdecRegisters regs{};
     regs.picture_info_offset = MakeNvdecOffset(pic_gpu_addr);
@@ -73,4 +81,46 @@ TEST_CASE("H264 validates picture index before indexing surface offsets",
         CHECK(h264.GetProgressiveOffsets() == std::tuple<u64, u64>{0, 0});
         CHECK(h264.GetInterlacedOffsets() == std::tuple<u64, u64, u64, u64>{0, 0, 0, 0});
     }
+}
+
+TEST_CASE("VP9 rejects guest bitstream ranges outside the GPU address space",
+          "[video_core][host1x_codecs][vp9_bounds]") {
+    ScopedSystemTestContext environment;
+    Core::System system;
+    system.Initialize();
+    Tests::Host1xTestProcess process{system};
+    system.InitializeHost1x();
+    Tegra::GPU gpu(system, false, false);
+    Null::RasterizerNull rasterizer(gpu);
+
+    auto& host1x = system.Host1x();
+    host1x.MemoryManager().BindInterface(&rasterizer);
+    host1x.gmmu_manager.BindRasterizer(&rasterizer);
+    constexpr DAddr dev_addr = 0x10000;
+    constexpr u64 pic_gpu_addr = 0x10000;
+    constexpr u64 prob_gpu_addr = 0x12000;
+    constexpr u64 stream_gpu_addr = 0x14000;
+    const auto asid = host1x.MemoryManager().RegisterProcess(&process.Memory());
+    host1x.MemoryManager().Map(dev_addr, Tests::Host1xTestProcess::PageAddress, 0x1000, asid);
+    host1x.gmmu_manager.Map(pic_gpu_addr, dev_addr, 0x1000, Tegra::PTEKind::PITCH, true);
+    host1x.gmmu_manager.Map(prob_gpu_addr, dev_addr, 0x1000, Tegra::PTEKind::PITCH, true);
+    host1x.gmmu_manager.Map(stream_gpu_addr, dev_addr, 0x1000, Tegra::PTEKind::PITCH, true);
+
+    Tegra::Host1x::NvdecCommon::NvdecRegisters regs{};
+    regs.picture_info_offset = MakeNvdecOffset(pic_gpu_addr);
+    regs.vp9_prob_tab_buffer_offset = MakeNvdecOffset(prob_gpu_addr);
+    regs.frame_bitstream_offset = MakeNvdecOffset((1ULL << 32) - 0x100);
+
+    Tegra::Decoders::PictureInfo pic{};
+    pic.bitstream_size = 0x200;
+    pic.current_frame_size = {16, 16};
+    std::memcpy(process.Page(), &pic, sizeof(pic));
+
+    Tegra::Decoders::VP9 vp9{host1x, regs, 0};
+    CHECK(vp9.ComposeFrame().empty());
+
+    regs.frame_bitstream_offset = MakeNvdecOffset(stream_gpu_addr);
+    pic.bitstream_size = 16;
+    std::memcpy(process.Page(), &pic, sizeof(pic));
+    CHECK_FALSE(vp9.ComposeFrame().empty());
 }
