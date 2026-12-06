@@ -198,7 +198,8 @@ std::optional<Nx2GpuMappingPreparation> nvhost_as_gpu::Nx2PrepareMap(u64 gpu_add
             return std::nullopt;
         }
     }
-    const auto rollback = [this, cpu_address, size, range, mapper = session->mapper.get()] {
+    const auto rollback = [this, cpu_address, size, range,
+                           mapper = range.heap ? session->mapper : nullptr] {
         nx2_device_ranges.erase({cpu_address, size});
         if (range.heap) {
             mapper->Unmap(cpu_address, size);
@@ -293,8 +294,8 @@ void nvhost_as_gpu::Nx2Release(u64 cpu_address, u64 size) {
             !Nx2GpuMemoryRegistry::Get().ReleaseDeviceRange(range.asid, start, length)) {
             return true; // another address space of the process still maps it
         }
-        auto* const mapper = range.heap && session != nullptr ? session->mapper.get() : nullptr;
-        Nx2GpuCommandScope::Run(system.GPU(), [&smmu, mapper, range, start, length] {
+        auto mapper = range.heap && session != nullptr ? session->mapper : nullptr;
+        Nx2GpuCommandScope::Run(system.GPU(), [&smmu, mapper = std::move(mapper), range, start, length] {
             if (range.heap) {
                 if (mapper != nullptr) {
                     mapper->Unmap(start, length);

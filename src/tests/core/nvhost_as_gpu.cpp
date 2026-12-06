@@ -18,10 +18,14 @@
 #include "common/alignment.h"
 #include "common/scope_exit.h"
 #include "core/core.h"
+#include "core/core_timing.h"
 #include "core/device_memory.h"
+#include "core/frontend/emu_window.h"
+#include "core/frontend/graphics_context.h"
 #include "core/hle/kernel/k_page_table.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_thread.h"
+#include "core/hle/service/nvdrv/core/heap_mapper.h"
 #include "core/hle/service/nvdrv/devices/nvhost_as_gpu.h"
 #include "core/hle/service/nvdrv/devices/nx2_stub_device.h"
 #include "core/hle/service/nvdrv/nvdrv.h"
@@ -32,6 +36,7 @@
 #include "video_core/host1x/vic.h"
 #include "video_core/memory_manager.h"
 #include "video_core/renderer_null/null_rasterizer.h"
+#include "video_core/renderer_null/renderer_null.h"
 
 namespace Service::Nvidia::Devices {
 
@@ -131,6 +136,15 @@ struct NvhostAsGpuTestAccess {
 }
 
 namespace {
+
+struct HeadlessWindow final : Core::Frontend::EmuWindow {
+    std::unique_ptr<Core::Frontend::GraphicsContext> CreateSharedContext() const override {
+        return nullptr;
+    }
+    bool IsShown() const override {
+        return true;
+    }
+};
 
 struct ParkedRasterizer : Null::RasterizerNull {
     using RasterizerNull::RasterizerNull;
@@ -888,4 +902,151 @@ TEST_CASE("VIC accepts the execute register only within the register file", "[vi
     CHECK(recorder.flushes == 0);
     vic.ProcessMethod(execute, 0);
     CHECK(recorder.flushes != 0);
+}
+
+TEST_CASE("NVDRV session HeapMapper and SMMU region outlive CloseSession while Nx2Release is queued",
+          "[nvhost_as_gpu][nx2_heap_mapper_lifetime]") {
+    using namespace Service::Nvidia;
+    ScopedSystemTestContext environment;
+    Core::System system;
+    system.Initialize();
+    system.InitializeHost1x();
+    auto& kernel = system.Kernel();
+    Kernel::KThread bootstrap{kernel};
+    REQUIRE(Kernel::KThread::InitializeDummyThread(system, &bootstrap, nullptr).IsSuccess());
+    kernel.SetCurrentEmuThread(&bootstrap);
+    kernel.Initialize();
+    SCOPE_EXIT {
+        system.CoreTiming().ClearPendingEvents();
+        kernel.Shutdown();
+        kernel.SetCurrentEmuThread(nullptr);
+        kernel.UnregisterKernelObject(&bootstrap);
+    };
+
+    HeadlessWindow window;
+    auto& gpu = system.EmplaceGPUForTest(true);
+    gpu.BindRenderer(std::make_unique<Null::RendererNull>(
+        window, gpu, std::make_unique<Core::Frontend::GraphicsContext>()));
+    gpu.Start();
+    SCOPE_EXIT {
+        gpu.NotifyShutdown();
+    };
+
+    auto* process = Kernel::KProcess::Create(kernel);
+    Kernel::Svc::CreateProcessParameter params{};
+    params.flags = Kernel::Svc::CreateProcessFlag::Is64Bit |
+                   Kernel::Svc::CreateProcessFlag::AddressSpace64Bit |
+                   Kernel::Svc::CreateProcessFlag::IsApplication;
+    params.code_address = 0x8000000;
+    params.code_num_pages = 1;
+    constexpr std::array<u32, 0> user_caps{};
+    REQUIRE(process->Initialize(kernel, params, user_caps, kernel.GetSystemResourceLimit(),
+                                Kernel::KMemoryManager::Pool::Application, 0)
+                .IsSuccess());
+    Kernel::KProcess::Register(kernel, process);
+    Kernel::KProcessAddress heap_addr{};
+    REQUIRE(process->GetPageTable().SetMaxHeapSize(64ULL << 20).IsSuccess());
+    REQUIRE(process->GetPageTable().SetHeapSize(&heap_addr, 32ULL << 20).IsSuccess());
+    SCOPE_EXIT {
+        process->Close(kernel);
+    };
+
+    Module module{system};
+    auto& container = module.GetContainer();
+    const auto session_id = container.OpenSession(process);
+    auto* const session = container.GetSession(session_id);
+    REQUIRE(session != nullptr);
+    REQUIRE(session->has_preallocated_area);
+    REQUIRE(session->mapper != nullptr);
+
+    if constexpr (!std::is_same_v<decltype(session->mapper),
+                                  std::shared_ptr<NvCore::HeapMapper>>) {
+        container.CloseSession(session_id);
+        FAIL("Session::mapper must be shared_ptr<HeapMapper> so queued Nx2Release keeps it alive");
+    } else {
+        const DAddr region_start = session->mapper->GetRegionStart();
+        const size_t region_size = session->mapper->GetRegionSize();
+        const std::weak_ptr<NvCore::HeapMapper> weak_mapper = session->mapper;
+        const u64 heap_cpu = GetInteger(heap_addr);
+        auto& smmu = system.Host1x().MemoryManager();
+
+        const DAddr gap = smmu.Allocate(0x1000);
+        REQUIRE(gap != 0);
+        const size_t filler_size = ((1ULL << 36) - 1) - (gap + 0x1000);
+        const DAddr filler = smmu.Allocate(filler_size);
+        REQUIRE(filler != 0);
+        smmu.Free(gap, 0x1000);
+        SCOPE_EXIT {
+            smmu.Free(filler, filler_size);
+        };
+
+        const bool prev_nx2 = Devices::g_nx2_driver.exchange(true);
+        SCOPE_EXIT {
+            Devices::g_nx2_driver.store(prev_nx2);
+        };
+        auto& registry = Devices::Nx2GpuMemoryRegistry::Get();
+        registry.Reset();
+        SCOPE_EXIT {
+            registry.Reset();
+        };
+
+        const auto fd = module.Open("/dev/nvhost-as-gpu", session_id);
+        const auto as = module.GetDevice<Devices::nvhost_as_gpu>(fd);
+        REQUIRE(as != nullptr);
+        Devices::NvhostAsGpuTestAccess::AllocAsEx space{};
+        space.big_page_size = 0x20000;
+        space.va_range_start = 0x100000;
+        space.va_range_split = 0x10000000;
+        space.va_range_end = 1ULL << 40;
+        std::span<u8> bytes{reinterpret_cast<u8*>(&space), sizeof(space)};
+        Ioctl command{};
+        command.raw = 0xc0284109;
+        REQUIRE(module.Ioctl1(fd, command, bytes, bytes) == NvResult::Success);
+
+        std::promise<void> gpu_entered;
+        std::promise<void> gpu_release;
+        std::atomic<bool> released{false};
+        SCOPE_EXIT {
+            if (!released.exchange(true)) {
+                gpu_release.set_value();
+            }
+        };
+        auto entered_future = gpu_entered.get_future();
+        auto release_future = gpu_release.get_future().share();
+        gpu.RunInOrder([&gpu_entered, release_future] {
+            gpu_entered.set_value();
+            release_future.wait();
+        });
+        REQUIRE(entered_future.wait_for(std::chrono::seconds{2}) == std::future_status::ready);
+
+        REQUIRE(registry.MapAt(heap_cpu, heap_cpu, 0x1000));
+        registry.Unmap(heap_cpu, 0x1000);
+        registry.ReleaseBacking(heap_cpu, 0x1000);
+
+        module.Close(fd);
+        container.CloseSession(session_id);
+
+        CHECK_FALSE(weak_mapper.expired());
+        CHECK(smmu.GetPointer<u8>(region_start) != nullptr);
+        const DAddr while_queued = smmu.Allocate(region_size);
+        if (while_queued != 0) {
+            smmu.Free(while_queued, region_size);
+        }
+        CHECK(while_queued == 0);
+
+        if (!released.exchange(true)) {
+            gpu_release.set_value();
+        }
+        std::promise<void> gpu_drained;
+        auto drained_future = gpu_drained.get_future();
+        gpu.RunInOrder([&gpu_drained] { gpu_drained.set_value(); });
+        REQUIRE(drained_future.wait_for(std::chrono::seconds{2}) == std::future_status::ready);
+
+        CHECK(weak_mapper.expired());
+        CHECK(smmu.GetPointer<u8>(region_start) == nullptr);
+        const DAddr after_drain = smmu.Allocate(region_size);
+        REQUIRE(after_drain != 0);
+        smmu.Free(after_drain, region_size);
+        CHECK(after_drain == region_start);
+    }
 }
