@@ -10,6 +10,7 @@ list(REMOVE_ITEM test_sources
     audio_core/cubeb_recovery.cpp
     audio_core/sdl_recovery.cpp
     common/host_memory_commit.cpp
+    core/jit_fp_to_fixed.cpp
     core/ssl_peek.cpp
     debug_stream_contract.cpp
     frontend_common/config_persistence.cpp
@@ -65,6 +66,11 @@ endif()
 if (TARGET OpenSSL::SSL)
     target_sources(tests PRIVATE core/ssl_peek.cpp)
     target_link_libraries(tests PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+endif()
+
+if (TARGET dynarmic::dynarmic)
+    target_sources(tests PRIVATE core/jit_fp_to_fixed.cpp)
+    target_link_libraries(tests PRIVATE dynarmic::dynarmic)
 endif()
 
 target_link_libraries(tests PRIVATE common core frontend_common input_common video_core tz)
