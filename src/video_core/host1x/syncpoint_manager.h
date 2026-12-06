@@ -13,6 +13,7 @@
 #include <mutex>
 
 #include "common/common_types.h"
+#include "core/test_seam_config.h"
 
 namespace Tegra {
 
@@ -100,6 +101,16 @@ public:
         return !IsValidSyncpoint(syncpoint_id) ||
                syncpoints_host[syncpoint_id].load(std::memory_order_acquire) >= expected_value;
     }
+
+#if ORCHID_TEST_SEAMS
+    size_t PendingHostActionCountForTest(u32 syncpoint_id) {
+        if (!IsValidSyncpoint(syncpoint_id)) {
+            return 0;
+        }
+        std::scoped_lock lk(guard);
+        return host_action_storage[syncpoint_id].size();
+    }
+#endif
 
 private:
     void Increment(std::atomic<u32>& syncpoint, std::condition_variable& wait_cv,
