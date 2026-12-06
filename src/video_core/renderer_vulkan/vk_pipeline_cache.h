@@ -13,6 +13,7 @@
 #include <exception>
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <future>
 #include <unordered_map>
 #include <unordered_set>
@@ -103,6 +104,14 @@ class Scheduler;
 
 bool ClampComputeSharedMemory(Shader::IR::Program& program, u32 max_shared_memory,
                               u64 unique_hash);
+
+std::optional<std::vector<char>> ReadPipelineCacheData(
+    const std::function<VkResult(size_t* size, void* data)>& read, int attempts = 4);
+
+bool SerializeVulkanPipelineCacheData(
+    const std::filesystem::path& filename,
+    const std::function<VkResult(size_t* size, void* data)>& read, u32 cache_version,
+    int attempts = 4);
 
 using VideoCommon::GraphicsEnvironment;
 using VideoCommon::ShaderInfo;
@@ -227,7 +236,7 @@ private:
                                                            Shader::Environment& env,
                                                            bool build_in_parallel);
 
-    void SerializeVulkanPipelineCache(const std::filesystem::path& filename,
+    bool SerializeVulkanPipelineCache(const std::filesystem::path& filename,
                                       const vk::PipelineCache& pipeline_cache, u32 cache_version);
 
     vk::PipelineCache LoadVulkanPipelineCache(const std::filesystem::path& filename,

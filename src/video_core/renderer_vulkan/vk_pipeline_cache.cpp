@@ -1921,11 +1921,47 @@ std::unique_ptr<ComputePipeline> PipelineCache::CreateComputePipeline(
     return nullptr;
 }
 
-void PipelineCache::SerializeVulkanPipelineCache(const std::filesystem::path& filename,
-                                                 const vk::PipelineCache& pipeline_cache,
-                                                 u32 cache_version) try {
-    // Written beside the cache and renamed over it: the emulator stopped mid-write left the cache
-    // empty, and every later boot failed to read it.
+std::optional<std::vector<char>> ReadPipelineCacheData(
+    const std::function<VkResult(size_t* size, void* data)>& read, int attempts) {
+    std::vector<char> data;
+    for (int attempt = 0; attempt < attempts; ++attempt) {
+        size_t size = 0;
+        if (read(&size, nullptr) != VK_SUCCESS) {
+            return std::nullopt;
+        }
+        data.resize(size);
+        if (size == 0) {
+            return data;
+        }
+        const VkResult result = read(&size, data.data());
+        if (result == VK_SUCCESS) {
+            data.resize(size);
+            return data;
+        }
+        if (result != VK_INCOMPLETE) {
+            return std::nullopt;
+        }
+    }
+    return std::nullopt;
+}
+
+bool SerializeVulkanPipelineCacheData(
+    const std::filesystem::path& filename,
+    const std::function<VkResult(size_t* size, void* data)>& read, u32 cache_version,
+    int attempts) try {
+    std::vector<char> cache_data;
+    if (read) {
+        auto data = ReadPipelineCacheData(read, attempts);
+        if (!data) {
+            LOG_WARNING(Render_Vulkan,
+                        "Vulkan driver pipeline cache not saved: it could not be read whole while "
+                        "pipelines built into it; {} is kept as it was",
+                        Common::FS::PathToUTF8String(filename));
+            return false;
+        }
+        cache_data = std::move(*data);
+    }
+    const size_t cache_size = cache_data.size();
     auto temporary = filename;
     temporary += ".tmp";
     std::ofstream file(temporary, std::ios::binary);
@@ -1933,18 +1969,10 @@ void PipelineCache::SerializeVulkanPipelineCache(const std::filesystem::path& fi
     if (!file.is_open()) {
         LOG_ERROR(Common_Filesystem, "Failed to open Vulkan driver pipeline cache file {}",
                   Common::FS::PathToUTF8String(filename));
-        return;
+        return false;
     }
     file.write(VULKAN_CACHE_MAGIC_NUMBER.data(), VULKAN_CACHE_MAGIC_NUMBER.size())
         .write(reinterpret_cast<const char*>(&cache_version), sizeof(cache_version));
-
-    size_t cache_size = 0;
-    std::vector<char> cache_data;
-    if (pipeline_cache) {
-        pipeline_cache.Read(&cache_size, nullptr);
-        cache_data.resize(cache_size);
-        pipeline_cache.Read(&cache_size, cache_data.data());
-    }
     file.write(cache_data.data(), cache_size);
     file.close();
     std::error_code error;
@@ -1953,18 +1981,30 @@ void PipelineCache::SerializeVulkanPipelineCache(const std::filesystem::path& fi
         LOG_ERROR(Common_Filesystem, "Failed to replace Vulkan driver pipeline cache file {}: {}",
                   Common::FS::PathToUTF8String(filename), error.message());
         std::filesystem::remove(temporary, error);
-        return;
+        return false;
     }
 
     LOG_INFO(Render_Vulkan, "Vulkan driver pipelines cached at: {}",
              Common::FS::PathToUTF8String(filename));
-
+    return true;
 } catch (const std::ios_base::failure& e) {
     LOG_ERROR(Common_Filesystem, "{}", e.what());
     if (!Common::FS::RemoveFile(filename)) {
         LOG_ERROR(Common_Filesystem, "Failed to delete Vulkan driver pipeline cache file {}",
                   Common::FS::PathToUTF8String(filename));
     }
+    return false;
+}
+
+bool PipelineCache::SerializeVulkanPipelineCache(const std::filesystem::path& filename,
+                                                 const vk::PipelineCache& pipeline_cache,
+                                                 u32 cache_version) {
+    if (!pipeline_cache) {
+        return SerializeVulkanPipelineCacheData(filename, {}, cache_version);
+    }
+    return SerializeVulkanPipelineCacheData(
+        filename, [&](size_t* size, void* out) { return pipeline_cache.Read(size, out); },
+        cache_version);
 }
 
 vk::PipelineCache PipelineCache::LoadVulkanPipelineCache(const std::filesystem::path& filename,
