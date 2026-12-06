@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include "common/assert.h"
 #include "common/logging.h"
 #include "core/core.h"
@@ -34,32 +35,50 @@ void MiiEdit::Initialize() {
     const auto applet_input_data = storage->GetData();
     ASSERT(applet_input_data.size() >= sizeof(MiiEditAppletInputCommon));
 
-    std::memcpy(&applet_input_common, applet_input_data.data(), sizeof(MiiEditAppletInputCommon));
+    if (const std::size_t common_size =
+            (std::min)(applet_input_data.size(), sizeof(MiiEditAppletInputCommon));
+        common_size > 0) {
+        std::memcpy(&applet_input_common, applet_input_data.data(), common_size);
+    }
 
     LOG_INFO(Service_AM,
              "Initializing MiiEdit Applet with MiiEditAppletVersion={} and MiiEditAppletMode={}",
              applet_input_common.version, applet_input_common.applet_mode);
 
+    const std::size_t versioned_size =
+        applet_input_data.size() > sizeof(MiiEditAppletInputCommon)
+            ? applet_input_data.size() - sizeof(MiiEditAppletInputCommon)
+            : 0;
+
     switch (applet_input_common.version) {
     case MiiEditAppletVersion::Version3:
         ASSERT(applet_input_data.size() ==
                sizeof(MiiEditAppletInputCommon) + sizeof(MiiEditAppletInputV3));
-        std::memcpy(&applet_input_v3, applet_input_data.data() + sizeof(MiiEditAppletInputCommon),
-                    sizeof(MiiEditAppletInputV3));
+        if (const std::size_t len = (std::min)(versioned_size, sizeof(MiiEditAppletInputV3));
+            len > 0) {
+            std::memcpy(&applet_input_v3,
+                        applet_input_data.data() + sizeof(MiiEditAppletInputCommon), len);
+        }
         break;
     case MiiEditAppletVersion::Version4:
         ASSERT(applet_input_data.size() ==
                sizeof(MiiEditAppletInputCommon) + sizeof(MiiEditAppletInputV4));
-        std::memcpy(&applet_input_v4, applet_input_data.data() + sizeof(MiiEditAppletInputCommon),
-                    sizeof(MiiEditAppletInputV4));
+        if (const std::size_t len = (std::min)(versioned_size, sizeof(MiiEditAppletInputV4));
+            len > 0) {
+            std::memcpy(&applet_input_v4,
+                        applet_input_data.data() + sizeof(MiiEditAppletInputCommon), len);
+        }
         break;
     default:
         UNIMPLEMENTED_MSG("Unknown MiiEditAppletVersion={} with size={}",
                           applet_input_common.version, applet_input_data.size());
         ASSERT(applet_input_data.size() >=
                sizeof(MiiEditAppletInputCommon) + sizeof(MiiEditAppletInputV4));
-        std::memcpy(&applet_input_v4, applet_input_data.data() + sizeof(MiiEditAppletInputCommon),
-                    sizeof(MiiEditAppletInputV4));
+        if (const std::size_t len = (std::min)(versioned_size, sizeof(MiiEditAppletInputV4));
+            len > 0) {
+            std::memcpy(&applet_input_v4,
+                        applet_input_data.data() + sizeof(MiiEditAppletInputCommon), len);
+        }
         break;
     }
 
