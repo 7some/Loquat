@@ -85,3 +85,31 @@ and `c7faafe551`) were already covered on `main` (`bc5bf0fd9d`, `d13c42d074` / A
   rejection, UDP pass-through and non-airplane pass-through.
 - Gameplay verification on the RX 9070 XT test host (private display, 1x): Super Mario Bros.
   Wonder Switch 2 Edition and Star Fox Switch 2 (BASE vs CAND).
+
+## Follow-ups reviewed and declined
+
+Three low-priority items noted in the batch A7 review were evaluated and intentionally not
+implemented:
+
+1. **DLC toggle gating `NupContainer::FindUpgradePack`:** declined. A Switch 2 Edition upgrade pack
+   is part of the Switch 2 program's own RomFS (matching Lichii `347666841a`), not optional add-on
+   storage. Orchid exposes a single coarse `"DLC"` toggle per title (`IsAddonDisabled(..., "DLC")`);
+   coupling `FindUpgradePack` to it would break a Switch 2 Edition whenever regular DLC is disabled,
+   while switching off the Switch 2 Edition via the edition/update toggle already boots the Switch 1
+   program (`GetSwitch1ApplicationID(own_base) == own_base`, so `FindUpgradePack` returns
+   `std::nullopt`). Adding a separate UI/settings toggle is not warranted.
+2. **Disambiguating two identically named GPUs after a Vulkan device reorder:** declined.
+   `PickPhysicalDevice` already checks `saved_index` with matching `saved_name` first
+   (`vulkan_device.cpp`), which distinguishes identical cards whenever device order has not changed
+   (covered by `[vulkan_device_pick]`). Disambiguating identical cards across a reorder would
+   require persisting a Vulkan `deviceUUID` or PCI bus address across `settings.h`,
+   `shared_translation.cpp`, `qt_common/util/vk.{h,cpp}`, `configure_graphics.cpp`, and
+   `vulkan_device.{h,cpp}` — disproportionate for a rare multi-identical-GPU reorder case, and
+   `deviceUUID` is not guaranteed stable across Mesa driver upgrades.
+3. **Distinct log reason when a software renderer is at index 0:** declined. With an empty
+   `saved_name`, `saved_index == 0` is the unset default rather than an explicit user choice, so
+   automatic selection (`"automatic (discrete card with the most video memory first)"`) is the
+   actual reason (also pinned by `[vulkan_device_pick]`). `CreateDevice` in `renderer_vulkan.cpp`
+   logs `saved index 0` and the complete device list on the same line, so a software renderer at
+   index 0 is already visible without adding a special-case branch (which would also have to guard
+   against software-only systems where `best == 0`).
