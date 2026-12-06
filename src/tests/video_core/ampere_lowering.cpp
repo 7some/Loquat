@@ -508,9 +508,33 @@ TEST_CASE("The fallback lowering rejects every implicit span reaching its reserv
         INFO(fixture.origin << ": R" << fixture.first << " +" << fixture.count << " against R"
                             << fixture.boundary << ": " << lowered.error);
         CHECK(static_cast<bool>(lowered) == (fixture.first + fixture.count <= fixture.boundary));
+        if (fixture.first + fixture.count > fixture.boundary) {
+            CHECK(lowered.error != "native texture LOD query mode");
+            if (fixture.first < fixture.boundary && fixture.program.front().Bits(0, 12) != 0xb6f) {
+                CHECK(lowered.error == "native register span reaches reserved registers");
+            }
+        }
     }
     const Instruction fadd_imm{{0x02017821, 0x3f8000f6, 0, 0}};
     CHECK(static_cast<bool>(Shader::Ampere::LowerToMaxwellUpstream(std::array{fadd_imm, EXIT})));
+    for (const u32 opcode : {0xb69U, 0xf69U, 0x36aU}) {
+        const u32 rb = opcode == 0x36a ? 3U : 255U;
+        const auto rz_source = LodQuery(20, 1, 255, 255, rb, opcode, 1);
+        const auto fallback_rz = Shader::Ampere::LowerToMaxwellUpstream(std::array{rz_source, EXIT});
+        CHECK_FALSE(static_cast<bool>(fallback_rz));
+        CHECK(fallback_rz.error == "native texture LOD query mode");
+    }
+    const auto native_rz = LowerToMaxwell(std::array{LodQuery(20, 1, 255, 255, 255), EXIT});
+    CHECK_FALSE(static_cast<bool>(native_rz));
+    CHECK(native_rz.error == "native texture LOD query mode");
+    const auto bindless_rz_handle =
+        Shader::Ampere::LowerToMaxwellUpstream(std::array{LodQuery(20, 1, 255, 2, 255, 0x36a, 1), EXIT});
+    CHECK_FALSE(static_cast<bool>(bindless_rz_handle));
+    CHECK(bindless_rz_handle.error == "native texture LOD query mode");
+    const auto uniform_urz_handle =
+        Shader::Ampere::LowerToMaxwellUpstream(std::array{LodQuery(20, 1, 255, 2, 255, 0xf69, 1, 63), EXIT});
+    CHECK_FALSE(static_cast<bool>(uniform_urz_handle));
+    CHECK(uniform_urz_handle.error == "native texture LOD query mode");
 }
 
 TEST_CASE("TMML dimensions 4 and above are rejected without a fabricated coordinate span",
