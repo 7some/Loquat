@@ -21,9 +21,11 @@
 #include "video_core/host_shaders/vulkan_fidelityfx_fsr_rcas_fp16_frag_spv.h"
 #include "video_core/host_shaders/vulkan_fidelityfx_fsr_rcas_fp32_frag_spv.h"
 #include "video_core/host_shaders/vulkan_fidelityfx_fsr_vert_spv.h"
+#include "video_core/host_shaders/vulkan_present_frag_spv.h"
 #include "video_core/host_shaders/vulkan_present_vert_spv.h"
 #include "video_core/renderer_vulkan/present/fsr.h"
 #include "video_core/renderer_vulkan/present/present_push_constants.h"
+#include "video_core/renderer_vulkan/present/smaa.h"
 #include "video_core/renderer_vulkan/present/util.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
@@ -282,6 +284,78 @@ f32 Lanczos3Weight(f32 x) {
     return sinc(x) * sinc(x / 3.0f);
 }
 
+std::vector<std::array<f32, 4>> SampleViewToRgba32f(const Device& device,
+                                                    MemoryAllocator& allocator,
+                                                    Scheduler& scheduler, VkImageView src_view,
+                                                    VkExtent2D extent) {
+    vk::Image output_image = CreateTransferSrcRgba32fImage(allocator, extent);
+    vk::ImageView output_view =
+        CreateWrappedImageView(device, output_image, VK_FORMAT_R32G32B32A32_SFLOAT);
+    vk::RenderPass renderpass =
+        CreateWrappedRenderPass(device, VK_FORMAT_R32G32B32A32_SFLOAT, VK_IMAGE_LAYOUT_UNDEFINED);
+    vk::Framebuffer framebuffer = CreateWrappedFramebuffer(device, renderpass, output_view, extent);
+    vk::Sampler sampler = CreateNearestNeighborSampler(device);
+    vk::ShaderModule vert = BuildShader(device, VULKAN_PRESENT_VERT_SPV);
+    vk::ShaderModule frag = BuildShader(device, VULKAN_PRESENT_FRAG_SPV);
+    vk::DescriptorPool pool = CreateWrappedDescriptorPool(device, 1, 1);
+    vk::DescriptorSetLayout set_layout =
+        CreateWrappedDescriptorSetLayout(device, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER});
+    std::array<VkDescriptorSetLayout, 1> layouts{*set_layout};
+    vk::DescriptorSets sets = CreateWrappedDescriptorSets(pool, layouts);
+
+    std::vector<VkDescriptorImageInfo> infos;
+    infos.reserve(1);
+    std::vector<VkWriteDescriptorSet> writes{
+        CreateWriteDescriptorSet(infos, *sampler, src_view, sets[0], 0),
+    };
+    device.GetLogical().UpdateDescriptorSets(writes, {});
+
+    const f32 w = static_cast<f32>(extent.width);
+    const f32 h = static_cast<f32>(extent.height);
+    const PresentPushConstants push{
+        .modelview_matrix = MakeOrthographicMatrix(w, h),
+        .vertices =
+            {
+                ScreenRectVertex(0.0f, 0.0f, 0.0f, 0.0f),
+                ScreenRectVertex(w, 0.0f, 1.0f, 0.0f),
+                ScreenRectVertex(0.0f, h, 0.0f, 1.0f),
+                ScreenRectVertex(w, h, 1.0f, 1.0f),
+            },
+    };
+    const VkPushConstantRange range{
+        .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
+        .offset = 0,
+        .size = sizeof(PresentPushConstants),
+    };
+    vk::PipelineLayout pipeline_layout =
+        device.GetLogical().CreatePipelineLayout(VkPipelineLayoutCreateInfo{
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .setLayoutCount = 1,
+            .pSetLayouts = set_layout.address(),
+            .pushConstantRangeCount = 1,
+            .pPushConstantRanges = &range,
+        });
+    vk::Pipeline pipeline =
+        CreateWrappedPipeline(device, renderpass, pipeline_layout, std::tie(vert, frag));
+
+    scheduler.RequestOutsideRenderPassOperationContext();
+    scheduler.Record([&](vk::CommandBuffer cmdbuf) {
+        BeginRenderPass(cmdbuf, *renderpass, *framebuffer, extent);
+        cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, *pipeline);
+        cmdbuf.PushConstants(*pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT, push);
+        cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_GRAPHICS, *pipeline_layout, 0, sets[0],
+                                  {});
+        cmdbuf.Draw(4, 1, 0, 0);
+        cmdbuf.EndRenderPass();
+        TransitionImageLayout(cmdbuf, *output_image, VK_IMAGE_LAYOUT_GENERAL);
+    });
+    scheduler.Finish();
+
+    return ReadRgba32f(allocator, scheduler, *output_image, extent);
+}
+
 }
 
 TEST_CASE("Vulkan FSR RCAS clamps sharpening taps at all four image edges",
@@ -388,4 +462,66 @@ TEST_CASE("Lanczos present filter is an identity at 1:1 and matches separable La
     const f32 actual = out_2x[16 * dst_extent.width + 15][0];
     INFO("2x step edge actual=" << actual << " expected=" << expected);
     REQUIRE(std::abs(actual - expected) < 2e-3f);
+}
+
+TEST_CASE("Vulkan SMAA clears stale edges from prior frames instead of discarding",
+          "[video_core][present_filters][smaa]") {
+    PresentFilterContext ctx;
+    if (!ctx.Ready()) {
+        SKIP("No CPU Vulkan (Lavapipe) physical device available");
+    }
+
+    constexpr VkExtent2D extent{32, 32};
+    SMAA smaa(*ctx.device, *ctx.allocator, 1, extent);
+
+    std::vector<std::array<f32, 4>> frame1(static_cast<size_t>(extent.width) * extent.height);
+    std::vector<std::array<f32, 4>> frame2(static_cast<size_t>(extent.width) * extent.height);
+    for (u32 y = 0; y < extent.height; ++y) {
+        for (u32 x = 0; x < extent.width; ++x) {
+            const bool right_side = x >= y;
+            const f32 v1 = right_side ? 1.0f : 0.0f;
+            const f32 v2 = right_side ? 0.52f : 0.50f;
+            frame1[y * extent.width + x] = {v1, v1, v1, 1.0f};
+            frame2[y * extent.width + x] = {v2, v2, v2, 1.0f};
+        }
+    }
+
+    vk::Image input_image = CreateRgba32fImage(*ctx.allocator, extent);
+    vk::ImageView input_view =
+        CreateWrappedImageView(*ctx.device, input_image, VK_FORMAT_R32G32B32A32_SFLOAT);
+
+    auto upload_and_draw = [&](const std::vector<std::array<f32, 4>>& pixels) {
+        const std::span<const u8> bytes(reinterpret_cast<const u8*>(pixels.data()),
+                                        pixels.size() * sizeof(std::array<f32, 4>));
+        UploadImage(*ctx.device, *ctx.allocator, *ctx.scheduler, input_image, extent,
+                    VK_FORMAT_R32G32B32A32_SFLOAT, bytes);
+        VkImage inout_image = *input_image;
+        VkImageView inout_view = *input_view;
+        smaa.Draw(*ctx.device, *ctx.scheduler, 0, &inout_image, &inout_view);
+        ctx.scheduler->Finish();
+        return SampleViewToRgba32f(*ctx.device, *ctx.allocator, *ctx.scheduler, inout_view, extent);
+    };
+
+    const auto out1 = upload_and_draw(frame1);
+    bool frame1_blended = false;
+    for (u32 i = 4; i < extent.width - 4; ++i) {
+        const f32 val = out1[i * extent.width + i][0];
+        if (val > 0.05f && val < 0.95f) {
+            frame1_blended = true;
+            break;
+        }
+    }
+    REQUIRE(frame1_blended);
+
+    const auto out2 = upload_and_draw(frame2);
+    f32 max_ghost_error = 0.0f;
+    for (u32 y = 4; y < extent.height - 4; ++y) {
+        for (u32 x = 4; x < extent.width - 4; ++x) {
+            const f32 expected = (x >= y) ? 0.52f : 0.50f;
+            const f32 actual = out2[y * extent.width + x][0];
+            max_ghost_error = std::max(max_ghost_error, std::abs(actual - expected));
+        }
+    }
+    INFO("frame2 max_ghost_error=" << max_ghost_error);
+    REQUIRE(max_ghost_error < 1e-3f);
 }

@@ -137,6 +137,9 @@ foreach(SOURCE_FILE IN ITEMS ${SHADER_FILES})
         list(APPEND SPIRV_DEPENDENCIES ${CMAKE_CURRENT_SOURCE_DIR}/fidelityfx_fsr.frag
              ${FIDELITYFX_FILES})
     endif()
+    if (FILENAME MATCHES "^smaa_.*")
+        list(APPEND SPIRV_DEPENDENCIES ${CMAKE_CURRENT_SOURCE_DIR}/opengl_smaa.glsl)
+    endif()
     if (FILENAME STREQUAL "convert_abgr8_to_x8d24.frag" OR
         FILENAME STREQUAL "convert_x8d24_to_abgr8.frag")
         list(APPEND SPIRV_DEPENDENCIES ${CMAKE_CURRENT_SOURCE_DIR}/x8d24_conversion.glsl)
