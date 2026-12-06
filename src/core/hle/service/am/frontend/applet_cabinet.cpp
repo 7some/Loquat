@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include "common/assert.h"
 #include "common/logging.h"
 #include "core/core.h"
@@ -51,8 +52,11 @@ void Cabinet::Initialize() {
     const auto applet_input_data = storage->GetData();
     ASSERT(applet_input_data.size() >= sizeof(StartParamForAmiiboSettings));
 
-    std::memcpy(&applet_input_common, applet_input_data.data(),
-                sizeof(StartParamForAmiiboSettings));
+    if (const std::size_t len =
+            (std::min)(applet_input_data.size(), sizeof(StartParamForAmiiboSettings));
+        len > 0) {
+        std::memcpy(&applet_input_common, applet_input_data.data(), len);
+    }
 }
 
 Result Cabinet::GetStatus() const {

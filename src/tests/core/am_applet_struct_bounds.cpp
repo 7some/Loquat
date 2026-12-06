@@ -10,6 +10,7 @@
 
 #include "core/core.h"
 #include "core/core_timing.h"
+#include "core/frontend/applets/cabinet.h"
 #include "core/frontend/applets/general.h"
 #include "core/frontend/applets/mii_edit.h"
 #include "core/hle/kernel/k_port.h"
@@ -17,6 +18,7 @@
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/service/am/applet.h"
 #include "core/hle/service/am/applet_data_broker.h"
+#include "core/hle/service/am/frontend/applet_cabinet.h"
 #include "core/hle/service/am/frontend/applet_general.h"
 #include "core/hle/service/am/frontend/applet_mii_edit.h"
 #include "core/hle/service/am/service/storage.h"
@@ -129,6 +131,23 @@ public:
     bool last_suspend{};
 };
 
+class RecordingCabinetFrontend final : public Core::Frontend::CabinetApplet {
+public:
+    void Close() const override {}
+    void ShowCabinetApplet(const Core::Frontend::CabinetCallback& callback,
+                           const Core::Frontend::CabinetParameters& parameters,
+                           std::shared_ptr<Service::NFC::NfcDevice>) const override {
+        show_calls++;
+        last_mode = parameters.mode;
+        last_uuid_length = parameters.tag_info.uuid_length;
+        callback(false, {});
+    }
+
+    mutable int show_calls{};
+    mutable Service::NFP::CabinetMode last_mode{};
+    mutable u8 last_uuid_length{0xFF};
+};
+
 }
 
 TEST_CASE("MiiEdit bounds guest storage copies for common and versioned inputs",
@@ -227,5 +246,42 @@ TEST_CASE("Auth bounds guest storage copy for Arg struct",
         auth.Execute();
         CHECK(frontend.verify_pin_settings_calls == 1);
         CHECK(auth.GetStatus().IsSuccess());
+    }
+}
+
+TEST_CASE("Cabinet bounds guest storage copy for StartParamForAmiiboSettings",
+          "[am][am_applet_struct_bounds][cabinet_bounds]") {
+    using namespace Service::AM;
+    using namespace Service::AM::Frontend;
+
+    SECTION("handles empty and short storages with trailing fields zeroed") {
+        AppletStructHarness h;
+        RecordingCabinetFrontend frontend;
+        h.PushIn(MakeCommonArgsStorage());
+        h.PushIn(std::vector<u8>{0, static_cast<u8>(Service::NFP::CabinetMode::StartFormatter)});
+        Cabinet cabinet{h.system, h.applet, LibraryAppletMode::AllForeground, frontend};
+        cabinet.Initialize();
+        cabinet.Execute();
+        CHECK(frontend.show_calls == 1);
+        CHECK(frontend.last_mode == Service::NFP::CabinetMode::StartFormatter);
+        CHECK(frontend.last_uuid_length == 0);
+    }
+
+    SECTION("preserves well-formed StartParamForAmiiboSettings storage") {
+        AppletStructHarness h;
+        RecordingCabinetFrontend frontend;
+        h.PushIn(MakeCommonArgsStorage());
+        StartParamForAmiiboSettings param{};
+        param.applet_mode = Service::NFP::CabinetMode::StartRestorer;
+        param.tag_info.uuid_length = 7;
+        std::vector<u8> full(sizeof(param), 0);
+        std::memcpy(full.data(), &param, sizeof(param));
+        h.PushIn(std::move(full));
+        Cabinet cabinet{h.system, h.applet, LibraryAppletMode::AllForeground, frontend};
+        cabinet.Initialize();
+        cabinet.Execute();
+        CHECK(frontend.show_calls == 1);
+        CHECK(frontend.last_mode == Service::NFP::CabinetMode::StartRestorer);
+        CHECK(frontend.last_uuid_length == 7);
     }
 }
