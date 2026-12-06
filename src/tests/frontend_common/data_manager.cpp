@@ -65,3 +65,33 @@ TEST_CASE("DataDirSize skips vanished files and missing directories without thro
     REQUIRE_NOTHROW(locked_size = DataDirSize(DataDir::Shaders));
     CHECK(locked_size == 0);
 }
+
+TEST_CASE("GetDataDirString tolerates failed directory creation without throwing",
+          "[frontend_common][data_manager]") {
+    namespace fs = std::filesystem;
+    using FrontendCommon::DataManager::DataDir;
+    using FrontendCommon::DataManager::GetDataDirString;
+
+    const auto previous_nand = Common::FS::GetEdenPath(Common::FS::EdenPath::NANDDir);
+    const auto root =
+        fs::temp_directory_path() /
+        ("orchid-data-manager-dir-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    REQUIRE(fs::create_directories(root));
+    SCOPE_EXIT {
+        Common::FS::SetEdenPath(Common::FS::EdenPath::NANDDir, previous_nand);
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    };
+
+    {
+        std::ofstream blocker{root / "user", std::ios::binary};
+        blocker << "block";
+    }
+    Common::FS::SetEdenPath(Common::FS::EdenPath::NANDDir, root);
+    REQUIRE(Common::FS::GetEdenPath(Common::FS::EdenPath::NANDDir) == root);
+
+    std::string returned;
+    REQUIRE_NOTHROW(returned = GetDataDirString(DataDir::UserNand));
+    CHECK(returned == (root / "user" / "Contents" / "registered").string());
+}

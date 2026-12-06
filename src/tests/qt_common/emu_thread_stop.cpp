@@ -24,14 +24,6 @@
 #include "qt_common/render/emu_thread.h"
 #include "tests/core/system_test_context.h"
 
-namespace QtCommon::Frontend {
-
-StandardButton ShowMessage(Icon, const QString&, const QString&, StandardButtons, QObject*) {
-    return StandardButton::Ok;
-}
-
-}
-
 namespace {
 
 class HeadlessWindow final : public Core::Frontend::EmuWindow {

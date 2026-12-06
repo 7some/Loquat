@@ -18,7 +18,9 @@ list(REMOVE_ITEM test_sources
     frontend_common/config_persistence.cpp
     input_common/gc_adapter_libusb.cpp
     input_common/silent_controller.cpp
+    qt_common/content_firmware_tmp.cpp
     qt_common/emu_thread_stop.cpp
+    qt_common/frontend_stub.cpp
     qt_common/game_list_patch_cache.cpp
     qt_common/qt_config_ban_list.cpp
     qt_common/session_transitions.cpp
@@ -105,7 +107,9 @@ endforeach()
 target_include_directories(tests PRIVATE ${PERMUTED_SHADER_DIR})
 
 if (ENABLE_QT)
-    target_sources(tests PRIVATE qt_common/emu_thread_stop.cpp
+    target_sources(tests PRIVATE qt_common/content_firmware_tmp.cpp
+                                 qt_common/emu_thread_stop.cpp
+                                 qt_common/frontend_stub.cpp
                                  qt_common/qt_config_ban_list.cpp
                                  qt_common/game_list_patch_cache.cpp
                                  qt_common/session_transitions.cpp

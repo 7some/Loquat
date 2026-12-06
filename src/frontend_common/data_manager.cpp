@@ -39,7 +39,8 @@ const fs::path GetDataDir(DataDir dir, const std::string &user_id)
 const std::string GetDataDirString(DataDir dir, const std::string &user_id)
 {
     auto dirString = GetDataDir(dir, user_id).string();
-    std::filesystem::create_directories(dirString);
+    std::error_code ec;
+    std::filesystem::create_directories(dirString, ec);
     return dirString;
 }
 
