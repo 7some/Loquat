@@ -165,6 +165,11 @@ TEST_CASE("nvhost-ctrl deregisters pending syncpoint waits when destroyed",
     std::array<u32, 1> event{slot};
     REQUIRE(ioctl(0x1f, event) == NvResult::Success);
 
+    for (int i = 0; i < 4; ++i) {
+        const auto dummy = host1x.RegisterHostAction(syncpoint, target, [] {});
+        host1x.DeregisterHostAction(syncpoint, dummy);
+    }
+
     std::array<u32, 4> wait{syncpoint, target, 100, slot};
     REQUIRE(ioctl(0x1e, wait) == NvResult::Timeout);
     REQUIRE(host1x.PendingHostActionCountForTest(syncpoint) == 1);
@@ -236,6 +241,11 @@ TEST_CASE("nvhost-ctrl ClearEventWait waits for a running callback before freein
 
     std::array<u32, 1> event{slot};
     REQUIRE(ioctl(0x1f, event) == NvResult::Success);
+
+    for (int i = 0; i < 4; ++i) {
+        const auto dummy = host1x.RegisterHostAction(syncpoint, target1, [] {});
+        host1x.DeregisterHostAction(syncpoint, dummy);
+    }
 
     std::array<u32, 4> wait1{syncpoint, target1, 100, slot};
     REQUIRE(ioctl(0x1e, wait1) == NvResult::Timeout);
