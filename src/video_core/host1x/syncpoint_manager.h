@@ -97,6 +97,9 @@ public:
 
     bool WaitHostFor(u32 syncpoint_id, u32 expected_value, std::chrono::milliseconds timeout);
 
+    bool WaitHostFor(u32 syncpoint_id, u32 expected_value, std::chrono::milliseconds timeout,
+                     const std::stop_token& stop_token);
+
     bool IsReadyGuest(u32 syncpoint_id, u32 expected_value) const {
         return !IsValidSyncpoint(syncpoint_id) ||
                syncpoints_guest[syncpoint_id].load(std::memory_order_acquire) >= expected_value;

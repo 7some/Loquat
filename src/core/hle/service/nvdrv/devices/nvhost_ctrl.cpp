@@ -151,24 +151,30 @@ NvResult nvhost_ctrl::IocCtrlEventWait(IocCtrlEventWaitParams& params, bool is_a
 
     must_unmark_fail = false;
 
+    enum class Escalated { No, Reached, TimedOut, Stopped };
     const auto check_failing = [&]() {
-        if (events[slot].fails > 2) {
-            bool reached{};
-            {
-                auto lk = system.StallApplication();
-                reached = host1x_syncpoint_manager.WaitHostFor(fence_id, target_value,
-                                                               StalledHostWaitBound);
-                system.UnstallApplication();
-            }
-            if (!reached) {
-                LOG_WARNING(Service_NVDRV, "Syncpoint {} did not reach {} within {} ms", fence_id,
-                            target_value, StalledHostWaitBound.count());
-                return false;
-            }
-            params.value.raw = target_value;
-            return true;
+        if (events[slot].fails <= 2) {
+            return Escalated::No;
         }
-        return false;
+        const auto wait_result = WaitHostStalled(
+            host1x_syncpoint_manager, fence_id, target_value, StalledHostWaitBound,
+            system.StopToken(), [this] { return system.StallApplication(); },
+            [this] { system.UnstallApplication(); });
+        switch (wait_result) {
+        case EscalatedWaitResult::Reached:
+            params.value.raw = target_value;
+            return Escalated::Reached;
+        case EscalatedWaitResult::Stopped:
+            LOG_WARNING(Service_NVDRV,
+                        "Escalated wait for syncpt_id={} threshold={} stopped before the value",
+                        fence_id, target_value);
+            return Escalated::Stopped;
+        case EscalatedWaitResult::TimedOut:
+            LOG_WARNING(Service_NVDRV, "Syncpoint {} did not reach {} within {} ms", fence_id,
+                        target_value, StalledHostWaitBound.count());
+            return Escalated::TimedOut;
+        }
+        return Escalated::TimedOut;
     };
 
     if (slot >= MaxNvEvents) {
@@ -176,7 +182,7 @@ NvResult nvhost_ctrl::IocCtrlEventWait(IocCtrlEventWaitParams& params, bool is_a
     }
 
     if (params.timeout == 0) {
-        if (check_failing()) {
+        if (check_failing() == Escalated::Reached) {
             events[slot].fails = 0;
             return NvResult::Success;
         }
@@ -193,9 +199,15 @@ NvResult nvhost_ctrl::IocCtrlEventWait(IocCtrlEventWaitParams& params, bool is_a
         return NvResult::BadParameter;
     }
 
-    if (check_failing()) {
+    switch (check_failing()) {
+    case Escalated::Reached:
         event.fails = 0;
         return NvResult::Success;
+    case Escalated::Stopped:
+        return NvResult::Timeout;
+    case Escalated::No:
+    case Escalated::TimedOut:
+        break;
     }
 
     params.value.raw = 0;

@@ -259,13 +259,16 @@ struct System::Impl {
 
     std::unique_lock<std::mutex> StallApplication() {
         std::unique_lock<std::mutex> lk(suspend_guard);
+        if (stop_event.stop_requested()) {
+            return lk;
+        }
         kernel.SuspendEmulation(true);
         core_timing.SyncPause(true);
         return lk;
     }
 
     void UnstallApplication() {
-        if (!IsPaused()) {
+        if (Core::ResumesAfterStall(IsPaused(), stop_event.stop_requested())) {
             core_timing.SyncPause(false);
             kernel.SuspendEmulation(false);
         }
@@ -486,6 +489,9 @@ struct System::Impl {
             gpu_core->NotifyShutdown();
 
         stop_event.request_stop();
+        {
+            std::scoped_lock lk{suspend_guard};
+        }
         core_timing.SyncPause(false);
         Network::CancelPendingSocketOperations();
         // Stop the cheat engine before the services go: its timing event reads HID through the
@@ -702,6 +708,10 @@ std::unique_lock<std::mutex> System::StallApplication() {
 
 void System::UnstallApplication() {
     impl->UnstallApplication();
+}
+
+std::stop_token System::StopToken() const {
+    return impl->stop_event.get_token();
 }
 
 void System::SetNVDECActive(bool is_nvdec_active) {

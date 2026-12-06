@@ -6,6 +6,7 @@
 
 #include <array>
 #include <chrono>
+#include <stop_token>
 #include <vector>
 #include "common/bit_field.h"
 #include "common/common_types.h"
@@ -19,6 +20,32 @@ class SyncpointManager;
 } // namespace Service::Nvidia::NvCore
 
 namespace Service::Nvidia::Devices {
+
+enum class EscalatedWaitResult {
+    Reached,
+    TimedOut,
+    Stopped,
+};
+
+template <class Stall, class Unstall>
+EscalatedWaitResult WaitHostStalled(Tegra::Host1x::SyncpointManager& manager, u32 id, u32 value,
+                                    std::chrono::milliseconds timeout, const std::stop_token& stop,
+                                    Stall&& stall, Unstall&& unstall) {
+    if (stop.stop_requested()) {
+        return EscalatedWaitResult::Stopped;
+    }
+    auto lock = stall();
+    struct Unstaller {
+        Unstall& unstall;
+        ~Unstaller() {
+            unstall();
+        }
+    } unstaller{unstall};
+    if (manager.WaitHostFor(id, value, timeout, stop)) {
+        return EscalatedWaitResult::Reached;
+    }
+    return stop.stop_requested() ? EscalatedWaitResult::Stopped : EscalatedWaitResult::TimedOut;
+}
 
 class nvhost_ctrl final : public nvdevice {
 public:

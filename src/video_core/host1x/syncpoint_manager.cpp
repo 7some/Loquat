@@ -178,6 +178,29 @@ bool SyncpointManager::WaitHostFor(u32 syncpoint_id, u32 expected_value,
     return wait_host_cv.wait_for(lk, timeout, reached);
 }
 
+bool SyncpointManager::WaitHostFor(u32 syncpoint_id, u32 expected_value,
+                                   std::chrono::milliseconds timeout,
+                                   const std::stop_token& stop_token) {
+    if (!IsValidSyncpoint(syncpoint_id)) {
+        return true;
+    }
+    const auto& syncpoint = syncpoints_host[syncpoint_id];
+    const auto reached = [&] { return syncpoint.load(std::memory_order_acquire) >= expected_value; };
+    if (reached()) {
+        return true;
+    }
+    if (stop_token.stop_requested()) {
+        return false;
+    }
+    const std::stop_callback wake{stop_token, [this] {
+        std::scoped_lock lk(guard);
+        wait_host_cv.notify_all();
+    }};
+    std::unique_lock lk(guard);
+    wait_host_cv.wait_for(lk, timeout, [&] { return reached() || stop_token.stop_requested(); });
+    return reached();
+}
+
 void SyncpointManager::Increment(std::atomic<u32>& syncpoint, std::condition_variable& wait_cv,
                                  std::list<RegisteredAction>& action_storage,
                                  std::optional<u32> mirrored_id) {
