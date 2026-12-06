@@ -133,6 +133,10 @@ foreach(SOURCE_FILE IN ITEMS ${SHADER_FILES})
     get_filename_component(FILENAME ${SOURCE_FILE} NAME)
     string(REPLACE "." "_" SHADER_NAME ${FILENAME})
     set(SPIRV_DEPENDENCIES)
+    if (FILENAME MATCHES "^vulkan_fidelityfx_fsr_(easu|rcas)_.*[.]frag$")
+        list(APPEND SPIRV_DEPENDENCIES ${CMAKE_CURRENT_SOURCE_DIR}/fidelityfx_fsr.frag
+             ${FIDELITYFX_FILES})
+    endif()
     if (FILENAME STREQUAL "convert_abgr8_to_x8d24.frag" OR
         FILENAME STREQUAL "convert_x8d24_to_abgr8.frag")
         list(APPEND SPIRV_DEPENDENCIES ${CMAKE_CURRENT_SOURCE_DIR}/x8d24_conversion.glsl)
