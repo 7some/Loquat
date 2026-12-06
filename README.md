@@ -511,6 +511,25 @@ source and author in its message.
   [Amnesia1000/Fritchii](https://github.com/Amnesia1000/Fritchii) (Frizti: `574ab9475a`),
   [zortos293/Eglantine](https://github.com/zortos293/Eglantine) (Zortos: `948b6d4e4f`) and
   [OSTADJ2F/Lichii](https://github.com/OSTADJ2F/Lichii) (zortos293: `ecfa1674fe`).
+- GPU crash guards and stability fixes of the fork-scan item 24 (float depth SPIR-V type, null
+  Vulkan buffer/descriptor/DMA guards, query pool locks and anti-aliasing pass wait, damaged
+  pipeline cache catch, null view/subresource and cyclic opaque phi guards, 3D depth target and
+  pipeline state guards, retired image retention, descriptor payload worker wait, compute shared
+  memory clamp and bounds pass, post-processing uniform buffer usage, complete-read pipeline cache
+  saves, screenshot exception guard, real VFS handle detachment and result codes):
+  [the-cashman/Lichii](https://github.com/the-cashman/Lichii) (l33tm4st3r: `3048784148`),
+  [Amnesia1000/Fritchii](https://github.com/Amnesia1000/Fritchii) (Frizti: `c371cee623`),
+  [joebenberry-afk/Eglantine](https://github.com/joebenberry-afk/Eglantine) (joebenberry-afk:
+  `4153428041`), [QuincyForbes/Lichii](https://github.com/QuincyForbes/Lichii) (Quincy Forbes:
+  `2a798e08d2`, `27f022f1c0`), [ThatGuyMcd/Lichii-TGM](https://github.com/ThatGuyMcd/Lichii-TGM)
+  (ThatGuyMcd: `0867817ce3`), [zortos293/Eglantine](https://github.com/zortos293/Eglantine)
+  (Zortos: `ae6fff9db8` from nowhere02 #2614, `bce7acdb27` from Mason #2608, `136b9a60d7` with
+  conongnang and Frizti #2485, `c3a4f9fba8` #2657, `4ba3257f24` #2420),
+  [pavelgajdo/Hokkaido](https://github.com/pavelgajdo/Hokkaido) (DahBard: `e7e33fde54`, from
+  Frizti/Fritchii `eef0fd2f7b`), [joske/Lichii](https://github.com/joske/Lichii) (Jos Dehaes:
+  `e2ede4c6da`, `c67d2febaa`), [danieljesus/Lichii](https://github.com/danieljesus/Lichii)
+  (danieljesus: `4f08998d5c`) and [atmanli/Lichii](https://github.com/atmanli/Lichii) (Luke Evanson,
+  GoatTech-42: `8ff810699d`).
 
 ## License
 
