@@ -31,6 +31,8 @@ private:
     Result RequestSyncDeliveryCacheWithDirectoryName(
         const DirectoryName& name, OutInterface<IDeliveryCacheProgressService> out_interface);
 
+    Result RequestSuspendDeliveryTask();
+
     Result SetPassphrase(u64 application_id, InBuffer<BufferAttr_HipcPointer> passphrase_buffer);
 
     Result RegisterSystemApplicationDeliveryTasks();
