@@ -351,3 +351,58 @@ TEST_CASE("NX2 video decoder wakes the ready event when outputs wait with a full
     state.Signal(h.system.Kernel());
     CHECK_FALSE(raw_event->GetReadableEvent().IsSignaled(h.system.Kernel()));
 }
+
+TEST_CASE("NX2 gsv bounds decoder image pools, memory binds, and decoder-only video targets",
+          "[nx2_decoder_pool_ipc]") {
+    VideoSessionHarness h;
+    Service::INx2GraphicsSystemSession gsv{h.system};
+
+    auto make_pref = [](u32 code, u32 width, u32 height) {
+        std::vector<u32> words(16, 0);
+        words[1] = code;
+        words[2] = (width - 1) | ((height - 1) << 16);
+        return words;
+    };
+
+    auto oversized_991 = make_pref(2, 65536, 65536);
+    oversized_991.push_back(1);
+    CHECK(h.Invoke(gsv, 991, oversized_991).result == Kernel::ResultOutOfMemory.raw);
+
+    auto valid_991 = make_pref(4, 1920, 1080);
+    valid_991.push_back(2);
+    const auto pool_size = h.Invoke(gsv, 991, valid_991);
+    REQUIRE(pool_size.result == ResultSuccess.raw);
+
+    CHECK(h.Invoke(gsv, 114, {999, 0x10000, 0, 0x1000, 0}).result ==
+          Kernel::ResultInvalidHandle.raw);
+    CHECK(h.Invoke(gsv, 423, {999, 0x10000, 0, 0x1000, 0, 0, 0, 0}).result ==
+          Kernel::ResultInvalidHandle.raw);
+
+    const auto mem_small = h.Invoke(gsv, 111, {0, 0x1000, 0});
+    REQUIRE(mem_small.result == ResultSuccess.raw);
+    const u32 small_mem_id = mem_small.payload[0];
+
+    auto too_big_911 = make_pref(4, 1920, 1080);
+    too_big_911.push_back(1);
+    too_big_911.push_back(small_mem_id);
+    CHECK(h.Invoke(gsv, 911, too_big_911).result == Kernel::ResultInvalidSize.raw);
+
+    auto too_many_429 = make_pref(2, 64, 64);
+    too_many_429.push_back(65537);
+    too_many_429.push_back(small_mem_id);
+    CHECK(h.Invoke(gsv, 429, too_many_429).result == Kernel::ResultOutOfResource.raw);
+
+    auto native_429 = make_pref(2, 64, 64);
+    native_429.push_back(1);
+    native_429.push_back(small_mem_id);
+    const auto native_img = h.Invoke(gsv, 429, native_429);
+    REQUIRE(native_img.result == ResultSuccess.raw);
+    const u32 native_id = native_img.payload[0];
+
+    auto objects = std::make_shared<Service::Nx2NativeObjects>();
+    objects->images[native_id].memory = small_mem_id;
+    Service::INx2VideoSession vdec{h.system, objects, "nx2:vdec"};
+    CHECK(h.Invoke(vdec, 311, {native_id}).result == Kernel::ResultInvalidHandle.raw);
+    CHECK(h.Invoke(vdec, 314, {native_id, 0, 0, 0, 0, 0}).result ==
+          Kernel::ResultInvalidHandle.raw);
+}

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <optional>
 
 #include "common/alignment.h"
 #include "common/common_types.h"
@@ -57,6 +58,22 @@ inline Nx2DecoderImageLayout Nx2CalculateDecoderImageLayout(const u32* preferenc
         layout.size = layout.chroma_offset +
                       (nv12 ? layout.pitch * Common::AlignUp((u64{layout.height} + 1) / 2, 128)
                             : 0);
+    }
+    return layout;
+}
+
+inline constexpr u32 Nx2MaxDecoderImageDimension = 8192;
+inline constexpr u32 Nx2MaxDecoderImages = 64;
+inline constexpr u64 Nx2MaxDecoderPoolSize = u64{2} << 30;
+inline constexpr u32 Nx2MaxNativeImages = 65536;
+
+inline std::optional<Nx2DecoderImageLayout> Nx2CheckedDecoderPool(const u32* preference,
+                                                                  u32 count) {
+    const auto layout = Nx2CalculateDecoderImageLayout(preference);
+    if (layout.width > Nx2MaxDecoderImageDimension ||
+        layout.height > Nx2MaxDecoderImageDimension || count > Nx2MaxDecoderImages ||
+        layout.size * count > Nx2MaxDecoderPoolSize) {
+        return std::nullopt;
     }
     return layout;
 }
