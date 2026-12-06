@@ -22,6 +22,7 @@ list(REMOVE_ITEM test_sources
     qt_common/game_list_patch_cache.cpp
     qt_common/qt_config_ban_list.cpp
     qt_common/session_transitions.cpp
+    qt_common/shared_translation.cpp
     video_core/stall_diagnostics_session.cpp
     yuzu/input_update_timer.cpp)
 add_executable(tests ${test_sources})
@@ -107,6 +108,7 @@ if (ENABLE_QT)
                                  qt_common/qt_config_ban_list.cpp
                                  qt_common/game_list_patch_cache.cpp
                                  qt_common/session_transitions.cpp
+                                 qt_common/shared_translation.cpp
                                  yuzu/input_update_timer.cpp)
     target_link_libraries(tests PRIVATE qt_common input_common Qt6::Core Qt6::Gui Qt6::Widgets SimpleIni::SimpleIni)
     # QtConfig rewrites global Settings/UISettings, so it runs in its own process.
