@@ -10785,3 +10785,14 @@ b777250a2 sanchodecuba11-del/Lichii: covered: VideoCommon::ObtainIndirectBuffer 
 ba03ec378 Hydro74000/Edlws: covered: InitializeWithLoader sets out_load_result = Loader::ResultStatus::ErrorNotInitialized before checking out_loader (src/core/hle/service/am/process_creation.cpp:47-58), so System::Impl::Load always takes the load_result != Success branch and calls ShutdownMainProcess() when no loader is found (src/core/core.cpp:376-384).
 a037ac134 danieljesus/Lichii: covered: VideoCommon::FenceManager already requests fence_thread stop under std::scoped_lock lock{guard} before notifying cv and joining (src/video_core/fence_manager.h:213-216, ported in 1d42348a6f from elkarbeenus/Lichii_improvments_ram 0e11f9885; retained inside FenceManager::StopFenceThread()).
 34b2233dd QuincyForbes/Lichii: covered: the sole UB-fix hunk (EDEN_NX2_COLLECT_SPLIT, splitting GPUDirtyMemoryManager::Collect across 2 KiB transform pages) is already on main (src/core/gpu_dirty_memory_manager.h:27-34,120-143; tests in src/tests/core/gpu_dirty_memory_manager.cpp:85-133, ported in bc5bf0fd9d from rikomusicx-lgtm/Ocarina2 19e0ca02a / Lichii #1586); the remaining hunks are iOS PollWait and fork-only perf switches (QUERY_CUTS, FENCE_CUTS, PROTECT_UNLOCKED, WORDS_POOL, RESUME_PUBLISH, USAGE_RESET_BOUNDED).
+a3b4397af zortos293/Eglantine: covered: process.reset() before ShutdownMainProcess on the failed-load and init-failure paths (src/core/core.cpp:385,431) and general_channel_event/context reset before kernel.Shutdown() (core.cpp:527-530)
+40f242cde tomvita/Lichii: covered: TrackAddend already walks an explicit small_vector stack and stops at the first ambiguity (src/shader_recompiler/ir_opt/global_memory_to_storage_buffer_pass.cpp:432-455)
+9b33715dc BrodXI/Lichii: not applicable, Orchid's ReportRuntimePipeline takes only kind and begin and builds no shader-identifier string (vk_pipeline_cache.cpp:1580)
+7c1e9715f tomvita/Lichii: not applicable, Orchid has no SysmixOutput/Purge implementation (PurgeStream is the EchoFrames stub that already succeeds, nx2_audio_device_manager.h:239,366)
+5e186d4f1 zortos293/Eglantine: depends on Nx2FastDraw delta draws and the bound-constant-buffer path, absent on Orchid (no nx2_fast_draw.h)
+780293600 zortos293/Eglantine: back-stages A/B prototype (proto/back-stages-ab), no draw-packet stages on Orchid
+26ea2658d zortos293/Eglantine: squash titled "prototype, never merge" of the draw-packet stages 1-4
+7919cd53b zortos293/Eglantine: fix inside the back-stages A/B prototype, no stage queues on Orchid
+c632a9374 zortos293/Eglantine: fix inside the back-stages A/B prototype, no stage queues on Orchid
+77fb8ff73 BrodXI/Lichii: docs, personal fork README
+dcfc10c96 BrodXI/Lichii: docs, personal fork README
