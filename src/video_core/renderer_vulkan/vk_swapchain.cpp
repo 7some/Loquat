@@ -298,7 +298,6 @@ bool Swapchain::AcquireNextImage(bool may_flush, u32 game_frame_presents) {
         ReportRecovery(result, "vkAcquireNextImageKHR", std::chrono::steady_clock::now() - began);
         return true;
     case AcquireAction::Throw:
-        ReportRecovery(result, "vkAcquireNextImageKHR", std::chrono::steady_clock::now() - began);
         if (result == VK_ERROR_DEVICE_LOST) {
             device.ReportLoss();
         }
@@ -378,7 +377,6 @@ void Swapchain::Present(VkSemaphore render_semaphore) {
         ReportRecovery(result, "vkQueuePresentKHR", std::chrono::steady_clock::now() - began);
         break;
     case VK_ERROR_SURFACE_LOST_KHR:
-        ReportRecovery(result, "vkQueuePresentKHR", std::chrono::steady_clock::now() - began);
         vk::Check(result);
         break;
     case VK_ERROR_DEVICE_LOST:
