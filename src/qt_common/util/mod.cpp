@@ -10,8 +10,13 @@
 
 namespace QtCommon::Mod {
 static bool IsSafeModFolderName(const std::string& name) {
+#ifdef _WIN32
+    const char* const forbidden = "/\\:";
+#else
+    const char* const forbidden = "/\\";
+#endif
     return !name.empty() && name != "." && name != ".." &&
-           name.find_first_of("/\\") == std::string::npos;
+           name.find_first_of(forbidden) == std::string::npos;
 }
 
 static QStringList GetModFoldersImpl(const QString& root, const QString& fallbackName) {
