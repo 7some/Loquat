@@ -73,6 +73,8 @@ public:
     [[nodiscard]] bool IsNativeProgram() const override;
 
     [[nodiscard]] bool IsCbufStorageBufferPointer(u32 index, u32 offset) override;
+    [[nodiscard]] std::vector<u64> MappedStoragePointerKeys() const override;
+    void KeepStoragePointers(std::span<const u64> keys);
 
     [[nodiscard]] bool HasNativeInstructions() const override;
 
@@ -264,6 +266,7 @@ public:
     [[nodiscard]] bool IsNativeProgram() const override;
 
     [[nodiscard]] bool IsCbufStorageBufferPointer(u32 index, u32 offset) override;
+    [[nodiscard]] std::vector<u64> MappedStoragePointerKeys() const override;
 
     [[nodiscard]] bool HasNativeInstructions() const override;
 

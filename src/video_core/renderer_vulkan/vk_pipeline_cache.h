@@ -35,6 +35,7 @@
 #include "shader_recompiler/profile.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
+#include "video_core/evicted_pointer_slots.h"
 #include "video_core/renderer_vulkan/fixed_pipeline_state.h"
 #include "video_core/renderer_vulkan/mesh_vertex_input.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
@@ -175,6 +176,7 @@ private:
     std::unique_ptr<GraphicsPipeline> BuildNewGraphicsPipeline();
 
     std::unique_ptr<GraphicsPipeline> CreateGraphicsPipeline();
+    void KeepEvictedPointers(GraphicsEnvironments& environments) const;
 
     /// Builds graphics_key's pipeline on the GPU thread if the shaders of an earlier pipeline
     /// fit it, so only the driver compile is left (on the pipeline workers). Null otherwise.
@@ -272,6 +274,8 @@ private:
     void EvictUnusedPipelines();
     u64 frame_count{};
     std::deque<std::pair<u64, std::unique_ptr<GraphicsPipeline>>> evicted_pipelines; ///< (tick, pipeline)
+    VideoCommon::EvictedPointerSlots evicted_pointer_slots;
+    std::optional<VideoCommon::EvictedPointerSlots::Slots> kept_pointer_slots;
     std::unordered_set<u64> used_and_evicted; ///< Key hashes of pipelines used this session, evicted since
 
     ::Common::unordered_map<ComputePipelineCacheKey, std::unique_ptr<ComputePipeline>> compute_cache;

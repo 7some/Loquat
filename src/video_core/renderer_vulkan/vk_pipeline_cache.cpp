@@ -1228,6 +1228,7 @@ void PipelineCache::EvictUnusedPipelines() {
         if (used_this_session.erase(pipeline) != 0) {
             used_and_evicted.insert(it->first.Hash());
         }
+        evicted_pointer_slots.Remember(it->first.Hash(), it->second->MappedPointers());
         evicted_pipelines.emplace_back(tick, std::move(it->second));
         it = graphics_cache.erase(it);
         ++evicted;
@@ -1271,6 +1272,10 @@ bool PipelineCache::CanSkipDraw() const noexcept {
 }
 
 std::unique_ptr<GraphicsPipeline> PipelineCache::BuildNewGraphicsPipeline() {
+    kept_pointer_slots = evicted_pointer_slots.Take(graphics_key.Hash());
+    SCOPE_EXIT {
+        kept_pointer_slots.reset();
+    };
     if (CanTranslateAsynchronously()) {
         // With an earlier pipeline's shaders only the driver compile is left, and it goes to the
         // pipeline workers: no translation worker is needed.
@@ -1308,10 +1313,19 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
         }
     }
     Common::ThreadWorker* const thread_worker{build_in_parallel ? &workers : nullptr};
-    return std::make_unique<GraphicsPipeline>(
+    static_assert(VideoCommon::EvictedPointerSlots::NumPrograms == Maxwell::MaxShaderProgram);
+    VideoCommon::EvictedPointerSlots::Slots mapped_pointers;
+    for (size_t index = 0, env_index = 0; index < Maxwell::MaxShaderProgram; ++index) {
+        if (key.unique_hashes[index] != 0 && env_index < envs.size()) {
+            mapped_pointers[index] = envs[env_index++]->MappedStoragePointerKeys();
+        }
+    }
+    auto pipeline = std::make_unique<GraphicsPipeline>(
         scheduler, buffer_cache, texture_cache, vulkan_pipeline_cache, &shader_notify, device,
         descriptor_pool, guest_descriptor_queue, descriptor_buffer_ring, thread_worker,
         render_pass_cache, key, shaders->modules, shaders->InfoPointers());
+    pipeline->SetMappedPointers(std::move(mapped_pointers));
+    return pipeline;
 
 } catch (const Shader::Exception& exception) {
     LOG_ERROR(Render_Vulkan, "{}", exception.what());
@@ -1673,6 +1687,17 @@ TranslationReport& GetTranslationReport() {
 }
 } // Anonymous namespace
 
+void PipelineCache::KeepEvictedPointers(GraphicsEnvironments& environments) const {
+    if (!kept_pointer_slots) {
+        return;
+    }
+    for (size_t index = 0; index < Maxwell::MaxShaderProgram; ++index) {
+        if (graphics_key.unique_hashes[index] != 0) {
+            environments.envs[index].KeepStoragePointers((*kept_pointer_slots)[index]);
+        }
+    }
+}
+
 std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline() {
     const auto begin = std::chrono::steady_clock::now();
     SCOPE_EXIT {
@@ -1680,6 +1705,7 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline() {
     };
     GraphicsEnvironments environments;
     GetGraphicsEnvironments(environments, graphics_key.unique_hashes);
+    KeepEvictedPointers(environments);
 
     main_pools.ReleaseContents();
     auto pipeline{
@@ -1700,6 +1726,7 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipelineFromReuse
     const auto begin = std::chrono::steady_clock::now();
     GraphicsEnvironments environments;
     GetGraphicsEnvironments(environments, graphics_key.unique_hashes);
+    KeepEvictedPointers(environments);
     auto pipeline{CreateGraphicsPipeline(main_pools, graphics_key, environments.Span(), true,
                                          false)};
     if (!pipeline) {
@@ -1750,6 +1777,7 @@ PipelineCache::QueueGraphicsTranslation() {
     const auto begin = std::chrono::steady_clock::now();
     GraphicsEnvironments environments;
     GetGraphicsEnvironments(environments, graphics_key.unique_hashes);
+    KeepEvictedPointers(environments);
 
     size_t snapshot_bytes{};
     for (size_t index = 0; index < Maxwell::MaxShaderProgram; ++index) {
