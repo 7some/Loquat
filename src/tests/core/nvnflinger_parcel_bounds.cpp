@@ -71,6 +71,43 @@ TEST_CASE("InputParcel zero-fills reads past the end of the parcel",
         CHECK(parcel_unaligned.Read<u32>() == 0);
     }
 
+    SECTION("ReadInterfaceToken never reads past remaining bytes when clamped") {
+        auto backing = MakeParcelBacking(16, 0, 0x77);
+        const u32 unknown = 0;
+        const u32 huge_len = 1000;
+        const std::array<u16, 2> chars{u'A', u'B'};
+        std::memcpy(backing.data() + 28, &unknown, sizeof(unknown));
+        std::memcpy(backing.data() + 32, &huge_len, sizeof(huge_len));
+        std::memcpy(backing.data() + 36, chars.data(), sizeof(chars));
+
+        Service::android::InputParcel parcel{std::span<const u8>{backing}.first(40)};
+        const auto token = parcel.ReadInterfaceToken();
+        CHECK(token.size() == 2);
+        CHECK(token == u"AB");
+
+        Service::android::InputParcel empty_tail{std::span<const u8>{backing}.first(36)};
+        const auto empty_token = empty_tail.ReadInterfaceToken();
+        CHECK(empty_token.empty());
+
+        const u32 max_len = 0xFFFFFFFFU;
+        std::memcpy(backing.data() + 32, &max_len, sizeof(max_len));
+        Service::android::InputParcel max_parcel{std::span<const u8>{backing}.first(40)};
+        const auto max_token = max_parcel.ReadInterfaceToken();
+        CHECK(max_token.size() == 2);
+        CHECK(max_token == u"AB");
+
+        const u32 valid_len = 2;
+        const std::array<u16, 3> valid_chars{u'A', u'B', u'\0'};
+        const u32 magic = 0xDEADBEEFU;
+        std::memcpy(backing.data() + 32, &valid_len, sizeof(valid_len));
+        std::memcpy(backing.data() + 36, valid_chars.data(), sizeof(valid_chars));
+        std::memcpy(backing.data() + 44, &magic, sizeof(magic));
+        Service::android::InputParcel valid_parcel{std::span<const u8>{backing}.first(48)};
+        const auto valid_token = valid_parcel.ReadInterfaceToken();
+        CHECK(valid_token == std::u16string(u"AB\0", 3));
+        CHECK(valid_parcel.Read<u32>() == magic);
+    }
+
     SECTION("valid parcel reads remain unchanged") {
         auto backing = MakeParcelBacking(16, 0, 0x00);
         const u32 magic = 0xCAFEBABEU;

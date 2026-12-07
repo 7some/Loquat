@@ -125,6 +125,18 @@ TEST_CASE("Vic's block-linear swizzle handles the planes its writers pass",
     }
 }
 
+TEST_CASE("Vic's block-linear swizzle handles odd row byte widths",
+          "[video_core][vic_geometry]") {
+    using Tegra::Host1x::VicGeometry::MaxBlockHeight;
+    for (u32 block_height = 0; block_height <= MaxBlockHeight; ++block_height) {
+        for (const u32 row_bytes : {1U, 3U, 15U, 17U, 63U, 65U, 127U, 129U}) {
+            for (const u32 rows : {1U, 2U, 7U, 8U, 9U, 17U}) {
+                CheckSwizzle(row_bytes, rows, block_height);
+            }
+        }
+    }
+}
+
 TEST_CASE("Vic's block-linear swizzle refuses a block height or spans it cannot use",
           "[video_core][vic_geometry]") {
     using Tegra::Host1x::VicGeometry::BlockLinearSize;

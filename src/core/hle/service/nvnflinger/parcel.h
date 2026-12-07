@@ -103,14 +103,15 @@ public:
 
     std::u16string ReadInterfaceToken() {
         [[maybe_unused]] const u32 unknown = Read<u32>();
-        const u32 length =
-            (std::min)(Read<u32>(),
-                       static_cast<u32>((read_buffer.size() - read_index) / sizeof(char16_t)));
+        const u32 raw_length = Read<u32>();
+        const std::size_t available = (read_buffer.size() - read_index) / sizeof(char16_t);
+        const std::size_t count = static_cast<std::size_t>(
+            (std::min)(u64{raw_length} + 1, static_cast<u64>(available)));
 
         std::u16string token;
-        token.reserve(length + 1);
+        token.reserve(count);
 
-        for (u32 ch = 0; ch < length + 1; ++ch) {
+        for (std::size_t ch = 0; ch < count; ++ch) {
             token.push_back(ReadUnaligned<u16>());
         }
 

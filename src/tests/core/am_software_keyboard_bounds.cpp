@@ -281,4 +281,66 @@ TEST_CASE("SoftwareKeyboard clamps inline reply text to UTF-16 and UTF-8 budgets
         std::memcpy(&arg, reply.data() + ReplyBaseSize + ReplyUtf8Size, sizeof(arg));
         CHECK(arg.text_length == in_budget.size());
     }
+
+    SECTION("UTF-8 replies clamp text_length to actually copied multi-byte characters") {
+        const std::u16string exact_multibyte(700, u'\u3042');
+        constexpr u32 expected_exact_chars = static_cast<u32>(ReplyUtf8Size / 3);
+        const std::u16string misaligned_multibyte = u"a" + std::u16string(700, u'\u3042');
+        constexpr u32 expected_misaligned_chars = 1 + static_cast<u32>((ReplyUtf8Size - 1) / 3);
+        constexpr std::size_t expected_misaligned_bytes =
+            1 + static_cast<std::size_t>((ReplyUtf8Size - 1) / 3) * 3;
+
+        swkbd.SubmitTextInline(SwkbdReplyType::ChangedStringUtf8, exact_multibyte, 10);
+        auto reply = h.PopInteractiveOut();
+        REQUIRE(reply.size() == ReplyBaseSize + ReplyUtf8Size + sizeof(SwkbdChangedStringArg));
+        SwkbdChangedStringArg arg{};
+        std::memcpy(&arg, reply.data() + ReplyBaseSize + ReplyUtf8Size, sizeof(arg));
+        CHECK(arg.text_length == expected_exact_chars);
+
+        swkbd.SubmitTextInline(SwkbdReplyType::ChangedStringUtf8, misaligned_multibyte, 11);
+        reply = h.PopInteractiveOut();
+        REQUIRE(reply.size() == ReplyBaseSize + ReplyUtf8Size + sizeof(SwkbdChangedStringArg));
+        std::memcpy(&arg, reply.data() + ReplyBaseSize + ReplyUtf8Size, sizeof(arg));
+        CHECK(arg.text_length == expected_misaligned_chars);
+        for (std::size_t i = expected_misaligned_bytes; i < ReplyUtf8Size; ++i) {
+            CHECK(reply[ReplyBaseSize + i] == 0);
+        }
+
+        swkbd.SubmitTextInline(SwkbdReplyType::MovedCursorUtf8, misaligned_multibyte, 12);
+        reply = h.PopInteractiveOut();
+        SwkbdMovedCursorArg cursor_arg{};
+        std::memcpy(&cursor_arg, reply.data() + ReplyBaseSize + ReplyUtf8Size, sizeof(cursor_arg));
+        CHECK(cursor_arg.text_length == expected_misaligned_chars);
+
+        swkbd.SubmitTextInline(SwkbdReplyType::DecidedEnterUtf8, misaligned_multibyte, 13);
+        reply = h.PopInteractiveOut();
+        SwkbdDecidedEnterArg enter_arg{};
+        std::memcpy(&enter_arg, reply.data() + ReplyBaseSize + ReplyUtf8Size, sizeof(enter_arg));
+        CHECK(enter_arg.text_length == expected_misaligned_chars);
+
+        swkbd.SubmitTextInline(SwkbdReplyType::ChangedStringUtf8V2, misaligned_multibyte, 14);
+        reply = h.PopInteractiveOut();
+        std::memcpy(&arg, reply.data() + ReplyBaseSize + ReplyUtf8Size, sizeof(arg));
+        CHECK(arg.text_length == expected_misaligned_chars);
+
+        swkbd.SubmitTextInline(SwkbdReplyType::MovedCursorUtf8V2, misaligned_multibyte, 15);
+        reply = h.PopInteractiveOut();
+        std::memcpy(&cursor_arg, reply.data() + ReplyBaseSize + ReplyUtf8Size, sizeof(cursor_arg));
+        CHECK(cursor_arg.text_length == expected_misaligned_chars);
+
+        const std::u16string two_byte_over(1100, u'\u00E9');
+        swkbd.SubmitTextInline(SwkbdReplyType::ChangedStringUtf8, two_byte_over, 16);
+        reply = h.PopInteractiveOut();
+        std::memcpy(&arg, reply.data() + ReplyBaseSize + ReplyUtf8Size, sizeof(arg));
+        CHECK(arg.text_length == static_cast<u32>(ReplyUtf8Size / 2));
+
+        std::u16string four_byte_over;
+        for (int i = 0; i < 600; ++i) {
+            four_byte_over += u"\U0001F600";
+        }
+        swkbd.SubmitTextInline(SwkbdReplyType::ChangedStringUtf8, four_byte_over, 17);
+        reply = h.PopInteractiveOut();
+        std::memcpy(&arg, reply.data() + ReplyBaseSize + ReplyUtf8Size, sizeof(arg));
+        CHECK(arg.text_length == static_cast<u32>((ReplyUtf8Size / 4) * 2));
+    }
 }

@@ -68,7 +68,7 @@ bool SwizzleBlockLinear(std::span<u8> output, std::span<const u8> input, u32 row
     if (block_height == 1 && row_bytes % 64 == 0 && height % 2 == 0) {
         SwizzleSurface(output, row_bytes, input, row_bytes, height);
     } else {
-        Texture::SwizzleTexture(output, input, 1, row_bytes, height, 1, block_height, 0, 1);
+        Texture::SwizzleTexture(output, input, 1, row_bytes, height, 1, block_height, 0, 0);
     }
     return true;
 }

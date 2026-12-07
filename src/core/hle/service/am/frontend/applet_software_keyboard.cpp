@@ -43,6 +43,40 @@ void SetReplyBase(std::vector<u8>& reply, SwkbdState state, SwkbdReplyType reply
     std::memcpy(reply.data() + sizeof(SwkbdState), &reply_type, sizeof(SwkbdReplyType));
 }
 
+struct BoundedUtf8Reply {
+    std::string bytes;
+    u32 text_length;
+};
+
+BoundedUtf8Reply FitUtf8Reply(const std::u16string& text) {
+    std::string utf8 = Common::UTF16ToUTF8(text);
+    if (utf8.size() <= REPLY_UTF8_SIZE) {
+        return {std::move(utf8), static_cast<u32>(text.size())};
+    }
+    std::size_t bytes = 0;
+    std::size_t utf16_units = 0;
+    while (bytes < utf8.size()) {
+        const u8 lead = static_cast<u8>(utf8[bytes]);
+        std::size_t seq_len = 1;
+        std::size_t units = 1;
+        if ((lead & 0xE0U) == 0xC0U) {
+            seq_len = 2;
+        } else if ((lead & 0xF0U) == 0xE0U) {
+            seq_len = 3;
+        } else if ((lead & 0xF8U) == 0xF0U) {
+            seq_len = 4;
+            units = 2;
+        }
+        if (bytes + seq_len > REPLY_UTF8_SIZE || bytes + seq_len > utf8.size()) {
+            break;
+        }
+        bytes += seq_len;
+        utf16_units += units;
+    }
+    utf8.resize(bytes);
+    return {std::move(utf8), static_cast<u32>(utf16_units)};
+}
+
 } // Anonymous namespace
 
 SoftwareKeyboard::SoftwareKeyboard(Core::System& system_, std::shared_ptr<Applet> applet_,
@@ -1153,17 +1187,16 @@ void SoftwareKeyboard::ReplyChangedStringUtf8() {
 
     SetReplyBase(reply, swkbd_state, SwkbdReplyType::ChangedStringUtf8);
 
-    std::string utf8_current_text = Common::UTF16ToUTF8(current_text);
+    const auto utf8_reply = FitUtf8Reply(current_text);
 
     const SwkbdChangedStringArg changed_string_arg{
-        .text_length{static_cast<u32>((std::min)(current_text.size(), REPLY_UTF8_SIZE))},
+        .text_length{utf8_reply.text_length},
         .dictionary_start_cursor_position{-1},
         .dictionary_end_cursor_position{-1},
         .cursor_position{current_cursor_position},
     };
 
-    std::memcpy(reply.data() + REPLY_BASE_SIZE, utf8_current_text.data(),
-                (std::min)(utf8_current_text.size(), REPLY_UTF8_SIZE));
+    std::memcpy(reply.data() + REPLY_BASE_SIZE, utf8_reply.bytes.data(), utf8_reply.bytes.size());
     std::memcpy(reply.data() + REPLY_BASE_SIZE + REPLY_UTF8_SIZE, &changed_string_arg,
                 sizeof(SwkbdChangedStringArg));
 
@@ -1177,15 +1210,14 @@ void SoftwareKeyboard::ReplyMovedCursorUtf8() {
 
     SetReplyBase(reply, swkbd_state, SwkbdReplyType::MovedCursorUtf8);
 
-    std::string utf8_current_text = Common::UTF16ToUTF8(current_text);
+    const auto utf8_reply = FitUtf8Reply(current_text);
 
     const SwkbdMovedCursorArg moved_cursor_arg{
-        .text_length{static_cast<u32>((std::min)(current_text.size(), REPLY_UTF8_SIZE))},
+        .text_length{utf8_reply.text_length},
         .cursor_position{current_cursor_position},
     };
 
-    std::memcpy(reply.data() + REPLY_BASE_SIZE, utf8_current_text.data(),
-                (std::min)(utf8_current_text.size(), REPLY_UTF8_SIZE));
+    std::memcpy(reply.data() + REPLY_BASE_SIZE, utf8_reply.bytes.data(), utf8_reply.bytes.size());
     std::memcpy(reply.data() + REPLY_BASE_SIZE + REPLY_UTF8_SIZE, &moved_cursor_arg,
                 sizeof(SwkbdMovedCursorArg));
 
@@ -1199,14 +1231,13 @@ void SoftwareKeyboard::ReplyDecidedEnterUtf8() {
 
     SetReplyBase(reply, swkbd_state, SwkbdReplyType::DecidedEnterUtf8);
 
-    std::string utf8_current_text = Common::UTF16ToUTF8(current_text);
+    const auto utf8_reply = FitUtf8Reply(current_text);
 
     const SwkbdDecidedEnterArg decided_enter_arg{
-        .text_length{static_cast<u32>((std::min)(current_text.size(), REPLY_UTF8_SIZE))},
+        .text_length{utf8_reply.text_length},
     };
 
-    std::memcpy(reply.data() + REPLY_BASE_SIZE, utf8_current_text.data(),
-                (std::min)(utf8_current_text.size(), REPLY_UTF8_SIZE));
+    std::memcpy(reply.data() + REPLY_BASE_SIZE, utf8_reply.bytes.data(), utf8_reply.bytes.size());
     std::memcpy(reply.data() + REPLY_BASE_SIZE + REPLY_UTF8_SIZE, &decided_enter_arg,
                 sizeof(SwkbdDecidedEnterArg));
 
@@ -1304,10 +1335,10 @@ void SoftwareKeyboard::ReplyChangedStringUtf8V2() {
 
     SetReplyBase(reply, swkbd_state, SwkbdReplyType::ChangedStringUtf8V2);
 
-    std::string utf8_current_text = Common::UTF16ToUTF8(current_text);
+    const auto utf8_reply = FitUtf8Reply(current_text);
 
     const SwkbdChangedStringArg changed_string_arg{
-        .text_length{static_cast<u32>((std::min)(current_text.size(), REPLY_UTF8_SIZE))},
+        .text_length{utf8_reply.text_length},
         .dictionary_start_cursor_position{-1},
         .dictionary_end_cursor_position{-1},
         .cursor_position{current_cursor_position},
@@ -1315,8 +1346,7 @@ void SoftwareKeyboard::ReplyChangedStringUtf8V2() {
 
     constexpr u8 flag = 0;
 
-    std::memcpy(reply.data() + REPLY_BASE_SIZE, utf8_current_text.data(),
-                (std::min)(utf8_current_text.size(), REPLY_UTF8_SIZE));
+    std::memcpy(reply.data() + REPLY_BASE_SIZE, utf8_reply.bytes.data(), utf8_reply.bytes.size());
     std::memcpy(reply.data() + REPLY_BASE_SIZE + REPLY_UTF8_SIZE, &changed_string_arg,
                 sizeof(SwkbdChangedStringArg));
     std::memcpy(reply.data() + REPLY_BASE_SIZE + REPLY_UTF8_SIZE + sizeof(SwkbdChangedStringArg),
@@ -1332,17 +1362,16 @@ void SoftwareKeyboard::ReplyMovedCursorUtf8V2() {
 
     SetReplyBase(reply, swkbd_state, SwkbdReplyType::MovedCursorUtf8V2);
 
-    std::string utf8_current_text = Common::UTF16ToUTF8(current_text);
+    const auto utf8_reply = FitUtf8Reply(current_text);
 
     const SwkbdMovedCursorArg moved_cursor_arg{
-        .text_length{static_cast<u32>((std::min)(current_text.size(), REPLY_UTF8_SIZE))},
+        .text_length{utf8_reply.text_length},
         .cursor_position{current_cursor_position},
     };
 
     constexpr u8 flag = 0;
 
-    std::memcpy(reply.data() + REPLY_BASE_SIZE, utf8_current_text.data(),
-                (std::min)(utf8_current_text.size(), REPLY_UTF8_SIZE));
+    std::memcpy(reply.data() + REPLY_BASE_SIZE, utf8_reply.bytes.data(), utf8_reply.bytes.size());
     std::memcpy(reply.data() + REPLY_BASE_SIZE + REPLY_UTF8_SIZE, &moved_cursor_arg,
                 sizeof(SwkbdMovedCursorArg));
     std::memcpy(reply.data() + REPLY_BASE_SIZE + REPLY_UTF8_SIZE + sizeof(SwkbdMovedCursorArg),
