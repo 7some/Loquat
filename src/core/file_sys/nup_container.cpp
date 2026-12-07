@@ -191,10 +191,11 @@ void RemoveSpillsOfEndedRuns(const std::filesystem::path& dir) {
         if (!leftover) {
             continue;
         }
-        const auto size = entry.file_size(entry_ec);
+        std::error_code size_ec;
+        const auto size = entry.file_size(size_ec);
         if (std::filesystem::remove(entry.path(), entry_ec)) {
             ++removed;
-            bytes += entry_ec ? 0 : size;
+            bytes += size_ec ? 0 : size;
         }
     }
     if (removed != 0) {
