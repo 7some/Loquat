@@ -11011,3 +11011,19 @@ c3c37bc0e marcochiusso-lgtm/Lichii: irrelevant: Windows-only manifest or build/t
 c69cf9886 marcochiusso-lgtm/Lichii: irrelevant: debug tooling, offline profilers, or fork-only diagnostic logging
 de540ed15 marcochiusso-lgtm/Lichii: irrelevant: Windows-only manifest or build/test fixes for files and features absent from Orchid
 e966b4034 marcochiusso-lgtm/Lichii: irrelevant: Windows-only manifest or build/test fixes for files and features absent from Orchid
+31db32ea3 c4k3ss/Lichii: not for Orchid: The Duskbloods network test only; Orchid has no Duskbloods program-id gating or Nx2RemoteMemory handling and the title is not in the project scope
+e2caaf396 c4k3ss/Lichii: not for Orchid: The Duskbloods network test only (sysmix queue gated on its program id); Orchid has no such gating and the title is not in the project scope
+b60e5b908 c4k3ss/Lichii: not for Orchid: The Duskbloods network test session preset; the title is not in the project scope
+8425b7be3 liomaroliveira/Lichii: covered: ResolveStorageBufferBinding with native_limit (up to MaxStorageBufferRange) already binds read-only native compute storage buffers past the old 8 MiB cap
+39abf8feb elkarbeenus/Lichii_improvments_ram: not for Orchid: Orchid retains a destroyed memory's backing until its last GPU alias and image lease retire on purpose (nx2_sparse_mappings.cpp: "destroyed memory retains backing until its last GPU alias"); unmapping the aliases breaks that test and the console-like stale-address behaviour
+9d90f25bf zortos293/Eglantine: not for Orchid: the device range is already released after sub 102 once the last alias retires (Nx2GpuMemoryRegistry::Unregister queues the release, ReleaseBacking); the reused-range refresh targets the alias unmap of 39abf8feb that Orchid does not do
+437963455 liomaroliveira/Lichii: not applicable: Orchid has no SinkStream sysmix path; INx2SysmixUserSession queues up to MaxHostBlocks = 6 blocks (1440 frames), which covers PipeWire's 1024-frame callback
+142d4c713 zortos293/Eglantine: not applicable: Windows-only; std::filesystem::path{std::string} misdecodes UTF-8 only with MSVC's ANSI code page, Linux paths are already UTF-8 bytes
+19deebbcf zortos293/Eglantine: not applicable: Orchid serves NUP add-ons from the game's own NUP (NupContainer::FindAddonPackages / GetAddonRomFS); decrypted_nca.h and BuildAddOnContentNca are absent and no in-scope title ships standalone NUP add-ons
+187a4f4b0 elkarbeenus/Lichii_improvments_ram: covered: OptimizationFlag::DisableVerification is part of all_safe_optimizations (0xFFFF) and no accuracy level clears it, so the IR verification pass never runs in Orchid
+4bf6ce215 elkarbeenus/Lichii_improvments_ram: not for Orchid: the fatal-signal handler calls LOG_CRITICAL and Common::Log::Stop (joins the logger thread), which is not async-signal-safe and can turn a crash into a hang, spoiling the core dump; Device::ReportLoss already waits 15 s for the log
+7d727554a zortos293/Eglantine: irrelevant: MSVC diagnostics level only; Orchid builds Linux
+972b8b6e2 elkarbeenus/Lichii_improvments_ram: not for Orchid: tuned to Ocarina of Time's 24k pipelines; it triples the idle age and keeps up to 10000 never-used prebuilt pipelines (~4.5 GB of driver memory) with no in-scope evidence
+3437efebf elkarbeenus/Lichii_improvments_ram: not applicable: Orchid has no native compute pipeline rebuild after a stale null pointer (StaleNullPointerSlot and the pending entry are absent)
+5fa56df53 zortos293/Eglantine: covered: Orchid's RasterizerVulkan::FlushCommands already returns when draw_counter == 0 (same as skipped 8e5259aa7 and 839a38d37)
+293665293 liomaroliveira/Lichii: not applicable: Windows-only; the system commit room it limits the collector with is reported on Windows only
