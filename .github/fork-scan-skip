@@ -10796,3 +10796,218 @@ a3b4397af zortos293/Eglantine: covered: process.reset() before ShutdownMainProce
 c632a9374 zortos293/Eglantine: fix inside the back-stages A/B prototype, no stage queues on Orchid
 77fb8ff73 BrodXI/Lichii: docs, personal fork README
 dcfc10c96 BrodXI/Lichii: docs, personal fork README
+17baed716 zortos293/Eglantine: irrelevant: fork-only recommended_settings dialog and handheld presets absent from Orchid
+c4379b713 zortos293/Eglantine: irrelevant: fork branding, README, docs, release notes, NixOS shell, or fork repo wipe
+5a061e00f zortos293/Eglantine: irrelevant: fork CI, packaging workflows, or Windows PGO profile data
+879b616b1 zortos293/Eglantine: irrelevant: fork CI, packaging workflows, or Windows PGO profile data
+0e0fdbe85 zortos293/Eglantine: covered: main's src/core/hle/service/nx2_gsv.h never had duplicate Unknown261..272/Unknown427 stubs (261 is BindVsync at L1391, 427 is UnmapNativeImage at L2931)
+7dddff2d0 zortos293/Eglantine: irrelevant: fork UI features, cosmetic overlays, Discord Rich Presence, or deleted UI branches
+76f144b53 zortos293/Eglantine: covered: already in main (src/core/hle/service/am/process_creation.cpp:47-58 sets ErrorNotInitialized before checking out_loader, so src/core/core.cpp:382-386 always calls ShutdownMainProcess; same as skipped ba03ec378)
+31aef110a MycroftGrok/Lichii_Odin: irrelevant: Android-only (Orchid removed Android in f8ff79092d) or AYN Odin/ArmadaOS deployment scripts and docs
+62774ea73 MycroftGrok/Lichii_Odin: irrelevant: Android-only (Orchid removed Android in f8ff79092d) or AYN Odin/ArmadaOS deployment scripts and docs
+64df748b9 MycroftGrok/Lichii_Odin: irrelevant: Android-only (Orchid removed Android in f8ff79092d) or AYN Odin/ArmadaOS deployment scripts and docs
+6f07be34d MycroftGrok/Lichii_Odin: irrelevant: Android-only (Orchid removed Android in f8ff79092d) or AYN Odin/ArmadaOS deployment scripts and docs
+6f14c605c MycroftGrok/Lichii_Odin: irrelevant: Android-only (Orchid removed Android in f8ff79092d) or AYN Odin/ArmadaOS deployment scripts and docs
+abcb6a99c MycroftGrok/Lichii_Odin: irrelevant: Android-only (Orchid removed Android in f8ff79092d) or AYN Odin/ArmadaOS deployment scripts and docs
+c8bdec04c MycroftGrok/Lichii_Odin: irrelevant: Android-only (Orchid removed Android in f8ff79092d) or AYN Odin/ArmadaOS deployment scripts and docs
+f89d09ed7 MycroftGrok/Lichii_Odin: irrelevant: Android-only (Orchid removed Android in f8ff79092d) or AYN Odin/ArmadaOS deployment scripts and docs
+7db0e35f3 goof787lord/Lichii: irrelevant: debug tooling, offline profilers, or fork-only diagnostic logging
+7198657ee Alexios76/Lichii: irrelevant: depends on fork-only texture-cache/SVC paths, masks corrupt dumps, reverts intentional AMDVLK policy (70b39fe1d2), or violates ADR 0026 clear safety (45a2b9e56b)
+027009997 someonesmom17/Lichii: irrelevant: Streamline DLSS or Ocarina-specific upscaler/FPS-patch features absent from Orchid
+637bdb906 someonesmom17/Lichii: irrelevant: fork branding, README, docs, release notes, NixOS shell, or fork repo wipe
+7c0653abc someonesmom17/Lichii: covered: main's src/core/hle/service/nx2_gsv.h never had duplicate Unknown261..272/Unknown427 stubs (261 is BindVsync at L1391, 427 is UnmapNativeImage at L2931)
+90e7262dc someonesmom17/Lichii: irrelevant: fork CI, packaging workflows, or Windows PGO profile data
+b0456f174 someonesmom17/Lichii: duplicate of port candidate 19deebbcf (#1257); track that canonical commit
+b260ea2dc someonesmom17/Lichii: duplicate of port candidate 142d4c713 (#1258); track that canonical commit
+cdaa347b3 someonesmom17/Lichii: irrelevant: fork CI, packaging workflows, or Windows PGO profile data
+16e22abe9 c4k3ss/Lichii: irrelevant: fork CI, packaging workflows, or Windows PGO profile data
+01c9ed272 Ezequiel13man/Lichii: duplicate of port candidates 39abf8feb (#1199) and 9d90f25bf (#1236); track those canonical commits
+0693bc819 Ezequiel13man/Lichii: irrelevant: Streamline DLSS or Ocarina-specific upscaler/FPS-patch features absent from Orchid
+36582a0cb Ezequiel13man/Lichii: irrelevant: Streamline DLSS or Ocarina-specific upscaler/FPS-patch features absent from Orchid
+4968ec80b Ezequiel13man/Lichii: irrelevant: Streamline DLSS or Ocarina-specific upscaler/FPS-patch features absent from Orchid
+8bb07c251 Ezequiel13man/Lichii: irrelevant: fork CI, packaging workflows, or Windows PGO profile data
+afbb583e4 Ezequiel13man/Lichii: duplicate of port candidates 39abf8feb (#1199) and 9d90f25bf (#1236); track those canonical commits
+b81d68c37 Ezequiel13man/Lichii: duplicate of port candidates 39abf8feb (#1199) and 9d90f25bf (#1236); track those canonical commits
+cf822b53f Ezequiel13man/Lichii: irrelevant: fork CI, packaging workflows, or Windows PGO profile data
+ecd500b14 Ezequiel13man/Lichii: duplicate of port candidates 39abf8feb (#1199) and 9d90f25bf (#1236); track those canonical commits
+462a385d6 zibiax/Lichii: irrelevant: fork branding, README, docs, release notes, NixOS shell, or fork repo wipe
+099821a12 lalitshankarch/Lichii: irrelevant: Windows-only manifest or build/test fixes for files and features absent from Orchid
+880115d98 1Shad0w/Lichii: irrelevant: fork UI features, cosmetic overlays, Discord Rich Presence, or deleted UI branches
+8ca641762 1Shad0w/Lichii: irrelevant: fork CI, packaging workflows, or Windows PGO profile data
+9f4a1f6ca 1Shad0w/Lichii: irrelevant: changes fork-only fast-draw, HLE-indirect, or prototype draw-packet/stage-B paths absent from Orchid
+d9c93fb1b 1Shad0w/Lichii: irrelevant: fork UI features, cosmetic overlays, Discord Rich Presence, or deleted UI branches
+f46cc5a50 1Shad0w/Lichii: irrelevant: fork CI, packaging workflows, or Windows PGO profile data
+32ae46162 HattoriHansen/Lichii: irrelevant: debug tooling, offline profilers, or fork-only diagnostic logging
+35d0f23ee HattoriHansen/Lichii: irrelevant: debug tooling, offline profilers, or fork-only diagnostic logging
+85bc86a72 HattoriHansen/Lichii: irrelevant: debug tooling, offline profilers, or fork-only diagnostic logging
+f956f232f HattoriHansen/Lichii: irrelevant: debug tooling, offline profilers, or fork-only diagnostic logging
+08a53f4e7 Revens2/Lichii: irrelevant: depends on fork-only texture-cache/SVC paths, masks corrupt dumps, reverts intentional AMDVLK policy (70b39fe1d2), or violates ADR 0026 clear safety (45a2b9e56b)
+63a7af4f1 Revens2/Lichii: irrelevant: depends on fork-only texture-cache/SVC paths, masks corrupt dumps, reverts intentional AMDVLK policy (70b39fe1d2), or violates ADR 0026 clear safety (45a2b9e56b)
+6e91c4dca Revens2/Lichii: covered: main's Puller::CanResumeAcquire already latches exact releases via Nx2SemaphoreWaiters::Latched and checks PendingSemaphoreRelease (src/video_core/engines/puller.cpp:141-159, e774ba9f87) and has no DeferFlush batching
+9ee07f6e1 Revens2/Lichii: covered: main's Puller::CanResumeAcquire already latches exact releases via Nx2SemaphoreWaiters::Latched and checks PendingSemaphoreRelease (src/video_core/engines/puller.cpp:141-159, e774ba9f87) and has no DeferFlush batching
+dc001dad2 Revens2/Lichii: irrelevant: depends on fork-only texture-cache/SVC paths, masks corrupt dumps, reverts intentional AMDVLK policy (70b39fe1d2), or violates ADR 0026 clear safety (45a2b9e56b)
+82b10cc0a SarChan1/Lichii: irrelevant: fork UI features, cosmetic overlays, Discord Rich Presence, or deleted UI branches
+00ca9a07a Mvii7/Dozerr: irrelevant: fork CI, packaging workflows, or Windows PGO profile data
+04eeb0df4 Mvii7/Dozerr: irrelevant: changes fork-only fast-draw, HLE-indirect, or prototype draw-packet/stage-B paths absent from Orchid
+0c18bbbd5 Mvii7/Dozerr: irrelevant: debug tooling, offline profilers, or fork-only diagnostic logging
+0ef236750 Mvii7/Dozerr: irrelevant: fork branding, README, docs, release notes, NixOS shell, or fork repo wipe
+14824bbb6 Mvii7/Dozerr: irrelevant: changes fork-only fast-draw, HLE-indirect, or prototype draw-packet/stage-B paths absent from Orchid
+259a65cd3 Mvii7/Dozerr: irrelevant: debug tooling, offline profilers, or fork-only diagnostic logging
+3eb5d73fc Mvii7/Dozerr: irrelevant: changes fork-only fast-draw, HLE-indirect, or prototype draw-packet/stage-B paths absent from Orchid
+4b46c5a72 Mvii7/Dozerr: irrelevant: changes fork-only fast-draw, HLE-indirect, or prototype draw-packet/stage-B paths absent from Orchid
+5008ff960 Mvii7/Dozerr: irrelevant: fork branding, README, docs, release notes, NixOS shell, or fork repo wipe
+55f1ed574 Mvii7/Dozerr: irrelevant: fork branding, README, docs, release notes, NixOS shell, or fork repo wipe
+6381efd59 Mvii7/Dozerr: irrelevant: fork branding, README, docs, release notes, NixOS shell, or fork repo wipe
+69a51e66e Mvii7/Dozerr: irrelevant: fork branding, README, docs, release notes, NixOS shell, or fork repo wipe
+6a0894d87 Mvii7/Dozerr: irrelevant: changes fork-only fast-draw, HLE-indirect, or prototype draw-packet/stage-B paths absent from Orchid
+6b63ad2fb Mvii7/Dozerr: irrelevant: fork branding, README, docs, release notes, NixOS shell, or fork repo wipe
+711f2bfcb Mvii7/Dozerr: irrelevant: changes fork-only fast-draw, HLE-indirect, or prototype draw-packet/stage-B paths absent from Orchid
+7d1d56290 Mvii7/Dozerr: irrelevant: changes fork-only fast-draw, HLE-indirect, or prototype draw-packet/stage-B paths absent from Orchid
+810223bec Mvii7/Dozerr: irrelevant: fork branding, README, docs, release notes, NixOS shell, or fork repo wipe
+96966312c Mvii7/Dozerr: irrelevant: changes fork-only fast-draw, HLE-indirect, or prototype draw-packet/stage-B paths absent from Orchid
+993d72414 Mvii7/Dozerr: irrelevant: debug tooling, offline profilers, or fork-only diagnostic logging
+9e30151a6 Mvii7/Dozerr: irrelevant: fork branding, README, docs, release notes, NixOS shell, or fork repo wipe
+a7952a170 Mvii7/Dozerr: irrelevant: changes fork-only fast-draw, HLE-indirect, or prototype draw-packet/stage-B paths absent from Orchid
+c5ece75f1 Mvii7/Dozerr: irrelevant: fork CI, packaging workflows, or Windows PGO profile data
+cb9a8bc2c Mvii7/Dozerr: irrelevant: changes fork-only fast-draw, HLE-indirect, or prototype draw-packet/stage-B paths absent from Orchid
+d732e80a3 Mvii7/Dozerr: irrelevant: fork branding, README, docs, release notes, NixOS shell, or fork repo wipe
+f07a10b9b Mvii7/Dozerr: irrelevant: changes fork-only fast-draw, HLE-indirect, or prototype draw-packet/stage-B paths absent from Orchid
+1246d8f01 LNDF/Lichii: irrelevant: depends on fork-only texture-cache/SVC paths, masks corrupt dumps, reverts intentional AMDVLK policy (70b39fe1d2), or violates ADR 0026 clear safety (45a2b9e56b)
+18dd024c4 AndreaMelk92/Lichii: irrelevant: fork CI, packaging workflows, or Windows PGO profile data
+88b12b57d AndreaMelk92/Lichii: irrelevant: fork CI, packaging workflows, or Windows PGO profile data
+587bf66b5 Nanoc6/Lichii: covered: main's Nx2GpuMemoryRegistry already wraps listener callbacks in Nx2GpuCommandScope::Execute (src/core/hle/service/nvdrv/devices/nx2_stub_device.h:75-301) so GPU work publishes after mutexes drop (same as skipped 4cd10d83f)
+88bb8fe56 Nanoc6/Lichii: covered: main's Nx2GpuMemoryRegistry already wraps listener callbacks in Nx2GpuCommandScope::Execute (src/core/hle/service/nvdrv/devices/nx2_stub_device.h:75-301) so GPU work publishes after mutexes drop (same as skipped 4cd10d83f)
+8c6067acf Nanoc6/Lichii: covered: main's Nx2GpuMemoryRegistry already wraps listener callbacks in Nx2GpuCommandScope::Execute (src/core/hle/service/nvdrv/devices/nx2_stub_device.h:75-301) so GPU work publishes after mutexes drop (same as skipped 4cd10d83f)
+c91cbc7b6 Nanoc6/Lichii: covered: main's Nx2GpuMemoryRegistry already wraps listener callbacks in Nx2GpuCommandScope::Execute (src/core/hle/service/nvdrv/devices/nx2_stub_device.h:75-301) so GPU work publishes after mutexes drop (same as skipped 4cd10d83f)
+6bb0a984c YMalikk/Lichii: irrelevant: fork CI, packaging workflows, or Windows PGO profile data
+daffda54e YMalikk/Lichii: irrelevant: fork CI, packaging workflows, or Windows PGO profile data
+08b9996cb arnaudcouturier/Lichii: irrelevant: changes fork-only fast-draw, HLE-indirect, or prototype draw-packet/stage-B paths absent from Orchid
+0f5640473 arnaudcouturier/Lichii: covered: main has no pending_native_work double-flush and FlushCommands already returns when draw_counter == 0 (same as skipped 8e5259aa7 and 839a38d37)
+30b49f2cd arnaudcouturier/Lichii: irrelevant: debug tooling, offline profilers, or fork-only diagnostic logging
+38d7a7628 arnaudcouturier/Lichii: irrelevant: debug tooling, offline profilers, or fork-only diagnostic logging
+43ad2fb1f arnaudcouturier/Lichii: irrelevant: debug tooling, offline profilers, or fork-only diagnostic logging
+74a1a9495 arnaudcouturier/Lichii: irrelevant: debug tooling, offline profilers, or fork-only diagnostic logging
+829fc08f9 arnaudcouturier/Lichii: irrelevant: fork-only memory/zero-page/handheld experiments, reverted hot-pages, or deleted experimental branches (404)
+f5d9910b3 arnaudcouturier/Lichii: irrelevant: depends on fork-only texture-cache/SVC paths, masks corrupt dumps, reverts intentional AMDVLK policy (70b39fe1d2), or violates ADR 0026 clear safety (45a2b9e56b)
+dfcc3a854 camilobt/Lichii: irrelevant: fork CI, packaging workflows, or Windows PGO profile data
+30c92c28e morrocoy-labs/Lichii: irrelevant: fork-only memory/zero-page/handheld experiments, reverted hot-pages, or deleted experimental branches (404)
+390385c94 morrocoy-labs/Lichii: irrelevant: fork-only memory/zero-page/handheld experiments, reverted hot-pages, or deleted experimental branches (404)
+a339e39b9 morrocoy-labs/Lichii: irrelevant: fork-only memory/zero-page/handheld experiments, reverted hot-pages, or deleted experimental branches (404)
+d465c93bc morrocoy-labs/Lichii: irrelevant: fork-only memory/zero-page/handheld experiments, reverted hot-pages, or deleted experimental branches (404)
+f6f73ebaf morrocoy-labs/Lichii: irrelevant: fork-only memory/zero-page/handheld experiments, reverted hot-pages, or deleted experimental branches (404)
+51f59278a Webmaster-25/Lichii: irrelevant: Android-only (Orchid removed Android in f8ff79092d) or AYN Odin/ArmadaOS deployment scripts and docs
+970118739 Webmaster-25/Lichii: irrelevant: Android-only (Orchid removed Android in f8ff79092d) or AYN Odin/ArmadaOS deployment scripts and docs
+ab3e67ceb Webmaster-25/Lichii: irrelevant: Android-only (Orchid removed Android in f8ff79092d) or AYN Odin/ArmadaOS deployment scripts and docs
+05e02938c elkarbeenus/Lichii_improvments_ram: irrelevant: fork-only recommended_settings dialog and handheld presets absent from Orchid
+0850fc8c9 elkarbeenus/Lichii_improvments_ram: irrelevant: fork branding, README, docs, release notes, NixOS shell, or fork repo wipe
+0adb7e6f2 elkarbeenus/Lichii_improvments_ram: irrelevant: depends on fork-only texture-cache/SVC paths, masks corrupt dumps, reverts intentional AMDVLK policy (70b39fe1d2), or violates ADR 0026 clear safety (45a2b9e56b)
+0c1328054 elkarbeenus/Lichii_improvments_ram: irrelevant: fork branding, README, docs, release notes, NixOS shell, or fork repo wipe
+0d8e22432 elkarbeenus/Lichii_improvments_ram: irrelevant: fork UI features, cosmetic overlays, Discord Rich Presence, or deleted UI branches
+11105f446 elkarbeenus/Lichii_improvments_ram: irrelevant: fork branding, README, docs, release notes, NixOS shell, or fork repo wipe
+145df22a8 elkarbeenus/Lichii_improvments_ram: irrelevant: fork-only memory/zero-page/handheld experiments, reverted hot-pages, or deleted experimental branches (404)
+1916feed3 elkarbeenus/Lichii_improvments_ram: covered: main has no pending_native_work double-flush and FlushCommands already returns when draw_counter == 0 (same as skipped 8e5259aa7 and 839a38d37)
+22a7c6ad8 elkarbeenus/Lichii_improvments_ram: irrelevant: fork UI features, cosmetic overlays, Discord Rich Presence, or deleted UI branches
+23e5c7c61 elkarbeenus/Lichii_improvments_ram: irrelevant: fork-only memory/zero-page/handheld experiments, reverted hot-pages, or deleted experimental branches (404)
+28e086766 elkarbeenus/Lichii_improvments_ram: irrelevant: fork-only recommended_settings dialog and handheld presets absent from Orchid
+35343b453 elkarbeenus/Lichii_improvments_ram: duplicate of port candidates 39abf8feb (#1199) and 9d90f25bf (#1236); track those canonical commits
+3d4d1d57b elkarbeenus/Lichii_improvments_ram: irrelevant: changes fork-only fast-draw, HLE-indirect, or prototype draw-packet/stage-B paths absent from Orchid
+3e7d13eb7 elkarbeenus/Lichii_improvments_ram: duplicate of port candidates 39abf8feb (#1199) and 9d90f25bf (#1236); track those canonical commits
+413fd3bf2 elkarbeenus/Lichii_improvments_ram: irrelevant: fork branding, README, docs, release notes, NixOS shell, or fork repo wipe
+4b7352f33 elkarbeenus/Lichii_improvments_ram: irrelevant: depends on fork-only texture-cache/SVC paths, masks corrupt dumps, reverts intentional AMDVLK policy (70b39fe1d2), or violates ADR 0026 clear safety (45a2b9e56b)
+5765ca14c elkarbeenus/Lichii_improvments_ram: irrelevant: fork-only memory/zero-page/handheld experiments, reverted hot-pages, or deleted experimental branches (404)
+5a0531a34 elkarbeenus/Lichii_improvments_ram: duplicate of port candidates 39abf8feb (#1199) and 9d90f25bf (#1236); track those canonical commits
+5b609b607 elkarbeenus/Lichii_improvments_ram: duplicate of port candidate 187a4f4b0; track that canonical commit
+5db9126a2 elkarbeenus/Lichii_improvments_ram: covered: main has no pending_native_work double-flush and FlushCommands already returns when draw_counter == 0 (same as skipped 8e5259aa7 and 839a38d37)
+6e35a7ea5 elkarbeenus/Lichii_improvments_ram: irrelevant: fork-only memory/zero-page/handheld experiments, reverted hot-pages, or deleted experimental branches (404)
+74841b3bb elkarbeenus/Lichii_improvments_ram: irrelevant: Windows-only manifest or build/test fixes for files and features absent from Orchid
+75055963a elkarbeenus/Lichii_improvments_ram: irrelevant: fork-only memory/zero-page/handheld experiments, reverted hot-pages, or deleted experimental branches (404)
+7a6c942d4 elkarbeenus/Lichii_improvments_ram: irrelevant: fork-only memory/zero-page/handheld experiments, reverted hot-pages, or deleted experimental branches (404)
+7eb43b9fa elkarbeenus/Lichii_improvments_ram: covered: main's Nx2GpuMemoryRegistry already wraps listener callbacks in Nx2GpuCommandScope::Execute (src/core/hle/service/nvdrv/devices/nx2_stub_device.h:75-301) so GPU work publishes after mutexes drop (same as skipped 4cd10d83f)
+7f02b6bf7 elkarbeenus/Lichii_improvments_ram: irrelevant: fork branding, README, docs, release notes, NixOS shell, or fork repo wipe
+7faaa6242 elkarbeenus/Lichii_improvments_ram: duplicate of port candidates 39abf8feb (#1199) and 9d90f25bf (#1236); track those canonical commits
+86ae4ef34 elkarbeenus/Lichii_improvments_ram: irrelevant: debug tooling, offline profilers, or fork-only diagnostic logging
+8aede53a3 elkarbeenus/Lichii_improvments_ram: irrelevant: fork branding, README, docs, release notes, NixOS shell, or fork repo wipe
+926e0a9ec elkarbeenus/Lichii_improvments_ram: covered: already solved in main via 8e9b1d4a20 and 1509486b57 (MainWindow::ExitIfEmulationThreadStuck saves settings and exits without calling QThread::terminate at src/yuzu/main_window.cpp:2459-2490)
+94ff75326 elkarbeenus/Lichii_improvments_ram: irrelevant: Windows-only manifest or build/test fixes for files and features absent from Orchid
+9e858f8b7 elkarbeenus/Lichii_improvments_ram: covered: already solved in main via 8e9b1d4a20 and 1509486b57 (MainWindow::ExitIfEmulationThreadStuck saves settings and exits without calling QThread::terminate at src/yuzu/main_window.cpp:2459-2490)
+a0cf054e0 elkarbeenus/Lichii_improvments_ram: irrelevant: fork CI, packaging workflows, or Windows PGO profile data
+a22b8729d elkarbeenus/Lichii_improvments_ram: irrelevant: fork-only memory/zero-page/handheld experiments, reverted hot-pages, or deleted experimental branches (404)
+ac6a0c39e elkarbeenus/Lichii_improvments_ram: duplicate of port candidate 972b8b6e2; track that canonical commit
+af6df3151 elkarbeenus/Lichii_improvments_ram: irrelevant: fork-only memory/zero-page/handheld experiments, reverted hot-pages, or deleted experimental branches (404)
+b2c1d99e7 elkarbeenus/Lichii_improvments_ram: irrelevant: changes fork-only fast-draw, HLE-indirect, or prototype draw-packet/stage-B paths absent from Orchid
+b58645992 elkarbeenus/Lichii_improvments_ram: irrelevant: fork-only memory/zero-page/handheld experiments, reverted hot-pages, or deleted experimental branches (404)
+b921dc0b8 elkarbeenus/Lichii_improvments_ram: covered: main's Nx2GpuMemoryRegistry already wraps listener callbacks in Nx2GpuCommandScope::Execute (src/core/hle/service/nvdrv/devices/nx2_stub_device.h:75-301) so GPU work publishes after mutexes drop (same as skipped 4cd10d83f)
+b9c699504 elkarbeenus/Lichii_improvments_ram: irrelevant: fork branding, README, docs, release notes, NixOS shell, or fork repo wipe
+bf5f6fb59 elkarbeenus/Lichii_improvments_ram: irrelevant: fork-only memory/zero-page/handheld experiments, reverted hot-pages, or deleted experimental branches (404)
+c84af82a8 elkarbeenus/Lichii_improvments_ram: irrelevant: depends on fork-only texture-cache/SVC paths, masks corrupt dumps, reverts intentional AMDVLK policy (70b39fe1d2), or violates ADR 0026 clear safety (45a2b9e56b)
+cf4350028 elkarbeenus/Lichii_improvments_ram: duplicate of port candidate c3db0ff33 (#1143); track that canonical commit
+cfdb3ae69 elkarbeenus/Lichii_improvments_ram: irrelevant: fork branding, README, docs, release notes, NixOS shell, or fork repo wipe
+d5c50c0dc elkarbeenus/Lichii_improvments_ram: duplicate of port candidate 0d1e04dfb; track that canonical commit
+db24ac6ef elkarbeenus/Lichii_improvments_ram: duplicate of port candidates 39abf8feb (#1199) and 9d90f25bf (#1236); track those canonical commits
+dd986a66c elkarbeenus/Lichii_improvments_ram: irrelevant: changes fork-only fast-draw, HLE-indirect, or prototype draw-packet/stage-B paths absent from Orchid
+dfe98251b elkarbeenus/Lichii_improvments_ram: irrelevant: fork-only recommended_settings dialog and handheld presets absent from Orchid
+e0f55a2c0 elkarbeenus/Lichii_improvments_ram: irrelevant: fork branding, README, docs, release notes, NixOS shell, or fork repo wipe
+e35427b73 elkarbeenus/Lichii_improvments_ram: covered: main's Nx2GpuMemoryRegistry already wraps listener callbacks in Nx2GpuCommandScope::Execute (src/core/hle/service/nvdrv/devices/nx2_stub_device.h:75-301) so GPU work publishes after mutexes drop (same as skipped 4cd10d83f)
+e38a928b6 elkarbeenus/Lichii_improvments_ram: covered: already in main via 60ef6d2750 / 8978d79165 (BreadthFirstSearchPruned in src/shader_recompiler/frontend/ir/breadth_first_search.h:88 and global_memory_to_storage_buffer_pass.cpp:427)
+e865ad8cd elkarbeenus/Lichii_improvments_ram: irrelevant: fork branding, README, docs, release notes, NixOS shell, or fork repo wipe
+ef1853275 elkarbeenus/Lichii_improvments_ram: covered: main's Nx2GpuMemoryRegistry already wraps listener callbacks in Nx2GpuCommandScope::Execute (src/core/hle/service/nvdrv/devices/nx2_stub_device.h:75-301) so GPU work publishes after mutexes drop (same as skipped 4cd10d83f)
+f25e30f6d elkarbeenus/Lichii_improvments_ram: irrelevant: changes fork-only fast-draw, HLE-indirect, or prototype draw-packet/stage-B paths absent from Orchid
+f4253078f elkarbeenus/Lichii_improvments_ram: irrelevant: fork branding, README, docs, release notes, NixOS shell, or fork repo wipe
+f43475ac7 elkarbeenus/Lichii_improvments_ram: irrelevant: debug tooling, offline profilers, or fork-only diagnostic logging
+f730a7cbb elkarbeenus/Lichii_improvments_ram: irrelevant: fork-only memory/zero-page/handheld experiments, reverted hot-pages, or deleted experimental branches (404)
+f9648be52 elkarbeenus/Lichii_improvments_ram: irrelevant: fork branding, README, docs, release notes, NixOS shell, or fork repo wipe
+fa626582a elkarbeenus/Lichii_improvments_ram: duplicate of port candidate 4bf6ce215; track that canonical commit
+fe45adaba elkarbeenus/Lichii_improvments_ram: covered: already in main via 60ef6d2750 / 8978d79165 (BreadthFirstSearchPruned in src/shader_recompiler/frontend/ir/breadth_first_search.h:88 and global_memory_to_storage_buffer_pass.cpp:427)
+005e0ee1c liomaroliveira/Lichii: covered: main's src/core/hle/service/nx2_gsv.h never had duplicate Unknown261..272/Unknown427 stubs (261 is BindVsync at L1391, 427 is UnmapNativeImage at L2931)
+020566c7c liomaroliveira/Lichii: irrelevant: fork-only recommended_settings dialog and handheld presets absent from Orchid
+09ed70363 liomaroliveira/Lichii: irrelevant: fork UI features, cosmetic overlays, Discord Rich Presence, or deleted UI branches
+150d8d08a liomaroliveira/Lichii: irrelevant: Streamline DLSS or Ocarina-specific upscaler/FPS-patch features absent from Orchid
+1f39e372f liomaroliveira/Lichii: duplicate of port candidate 7d727554a (#1126); track that canonical commit
+208490c00 liomaroliveira/Lichii: irrelevant: fork-only recommended_settings dialog and handheld presets absent from Orchid
+246279b30 liomaroliveira/Lichii: covered: all eight opcodes (0xc19, 0x3c2, 0x803, 0x809, 0xc20, 0xc23, 0xc45, 0xb82) are already handled in main's src/shader_recompiler/frontend/ampere/register_pressure.h (L52-220, updated through 5bb4c0ca49/f2c0398e47)
+2763ddef1 liomaroliveira/Lichii: irrelevant: fork UI features, cosmetic overlays, Discord Rich Presence, or deleted UI branches
+2902e8915 liomaroliveira/Lichii: irrelevant: changes fork-only fast-draw, HLE-indirect, or prototype draw-packet/stage-B paths absent from Orchid
+3d77c2760 liomaroliveira/Lichii: covered: main's budget-driven texture cache thresholds already scale with device VRAM and driver budget without a 5/8 cap (src/video_core/texture_cache/memory_budget.h:17-55, texture_cache.h:347-355, commit 322132d379)
+446de9474 liomaroliveira/Lichii: irrelevant: debug tooling, offline profilers, or fork-only diagnostic logging
+4d86048f2 liomaroliveira/Lichii: irrelevant: fork CI, packaging workflows, or Windows PGO profile data
+50d552d2d liomaroliveira/Lichii: irrelevant: fork UI features, cosmetic overlays, Discord Rich Presence, or deleted UI branches
+53a2a61e0 liomaroliveira/Lichii: irrelevant: depends on fork-only texture-cache/SVC paths, masks corrupt dumps, reverts intentional AMDVLK policy (70b39fe1d2), or violates ADR 0026 clear safety (45a2b9e56b)
+5d8c0a774 liomaroliveira/Lichii: irrelevant: Windows-only manifest or build/test fixes for files and features absent from Orchid
+6449c0903 liomaroliveira/Lichii: irrelevant: depends on fork-only texture-cache/SVC paths, masks corrupt dumps, reverts intentional AMDVLK policy (70b39fe1d2), or violates ADR 0026 clear safety (45a2b9e56b)
+677c9620b liomaroliveira/Lichii: duplicate of port candidate 142d4c713 (#1258); track that canonical commit
+6adbad881 liomaroliveira/Lichii: irrelevant: Windows-only manifest or build/test fixes for files and features absent from Orchid
+6f75c5f70 liomaroliveira/Lichii: irrelevant: Streamline DLSS or Ocarina-specific upscaler/FPS-patch features absent from Orchid
+7f2d7172c liomaroliveira/Lichii: duplicate of port candidate 19deebbcf (#1257); track that canonical commit
+824030122 liomaroliveira/Lichii: irrelevant: changes fork-only fast-draw, HLE-indirect, or prototype draw-packet/stage-B paths absent from Orchid
+87d69ad50 liomaroliveira/Lichii: covered: already in main via 5e781548be (src/video_core/gpu.cpp:182-187 skips sync_request_mutex in TickWork via atomic requested_sync_fence == current_sync_fence)
+999d56b6d liomaroliveira/Lichii: irrelevant: fork UI features, cosmetic overlays, Discord Rich Presence, or deleted UI branches
+9d4e012d1 liomaroliveira/Lichii: covered: already in main (src/core/hle/service/am/process_creation.cpp:47-58 sets ErrorNotInitialized before checking out_loader, so src/core/core.cpp:382-386 always calls ShutdownMainProcess; same as skipped ba03ec378)
+a983b7f02 liomaroliveira/Lichii: covered: already in main via 819f8b2522 (exact patch-id & subject match: core: do not wait for the time services when applying settings during loading)
+b0c64b20f liomaroliveira/Lichii: irrelevant: Streamline DLSS or Ocarina-specific upscaler/FPS-patch features absent from Orchid
+c7baa3145 liomaroliveira/Lichii: irrelevant: fork CI, packaging workflows, or Windows PGO profile data
+cabfe1893 liomaroliveira/Lichii: covered: already in main via 45828df513 / e60fd4b68b (src/video_core/vulkan_common/vulkan_memory_allocator.cpp:518-526 already drops VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT and falls back to host memory on VK_ERROR_OUT_OF_DEVICE_MEMORY)
+d0019c374 liomaroliveira/Lichii: duplicate of port candidates 39abf8feb (#1199) and 9d90f25bf (#1236); track those canonical commits
+d595417c5 liomaroliveira/Lichii: irrelevant: fork branding, README, docs, release notes, NixOS shell, or fork repo wipe
+e16957206 liomaroliveira/Lichii: irrelevant: fork-only recommended_settings dialog and handheld presets absent from Orchid
+ef8e4ab67 liomaroliveira/Lichii: covered: all eight opcodes (0xc19, 0x3c2, 0x803, 0x809, 0xc20, 0xc23, 0xc45, 0xb82) are already handled in main's src/shader_recompiler/frontend/ampere/register_pressure.h (L52-220, updated through 5bb4c0ca49/f2c0398e47)
+2545ca566 jschert/Lichii: irrelevant: debug tooling, offline profilers, or fork-only diagnostic logging
+5fab1d9f1 jschert/Lichii: irrelevant: Windows-only manifest or build/test fixes for files and features absent from Orchid
+1ed7d85c0 hellosquishies/Lichii: irrelevant: Streamline DLSS or Ocarina-specific upscaler/FPS-patch features absent from Orchid
+3fb37a05f hellosquishies/Lichii: irrelevant: Streamline DLSS or Ocarina-specific upscaler/FPS-patch features absent from Orchid
+41742f6f2 hellosquishies/Lichii: irrelevant: Streamline DLSS or Ocarina-specific upscaler/FPS-patch features absent from Orchid
+42cb2dd16 hellosquishies/Lichii: irrelevant: Streamline DLSS or Ocarina-specific upscaler/FPS-patch features absent from Orchid
+2bc557461 marcochiusso-lgtm/Lichii: covered: already in main via a97bf8f8e1 (shader_recompiler: read back the output stage buffer (ISBERD.ATTR.32.O))
+37917e822 marcochiusso-lgtm/Lichii: duplicate of port candidate 7d727554a (#1126); track that canonical commit
+4403857dd marcochiusso-lgtm/Lichii: irrelevant: Windows-only manifest or build/test fixes for files and features absent from Orchid
+5e490651f marcochiusso-lgtm/Lichii: irrelevant: depends on fork-only texture-cache/SVC paths, masks corrupt dumps, reverts intentional AMDVLK policy (70b39fe1d2), or violates ADR 0026 clear safety (45a2b9e56b)
+7b96c988a marcochiusso-lgtm/Lichii: irrelevant: Windows-only manifest or build/test fixes for files and features absent from Orchid
+8e0aa220c marcochiusso-lgtm/Lichii: covered: main's Nx2GpuMemoryRegistry already wraps listener callbacks in Nx2GpuCommandScope::Execute (src/core/hle/service/nvdrv/devices/nx2_stub_device.h:75-301) so GPU work publishes after mutexes drop (same as skipped 4cd10d83f)
+9954b9204 marcochiusso-lgtm/Lichii: irrelevant: fork UI features, cosmetic overlays, Discord Rich Presence, or deleted UI branches
+9afbe0658 marcochiusso-lgtm/Lichii: duplicate of port candidate c49d3546c; track that canonical commit
+b48638cdc marcochiusso-lgtm/Lichii: irrelevant: fork-only recommended_settings dialog and handheld presets absent from Orchid
+bc01e9831 marcochiusso-lgtm/Lichii: irrelevant: depends on fork-only texture-cache/SVC paths, masks corrupt dumps, reverts intentional AMDVLK policy (70b39fe1d2), or violates ADR 0026 clear safety (45a2b9e56b)
+bf2ac7219 marcochiusso-lgtm/Lichii: irrelevant: fork CI, packaging workflows, or Windows PGO profile data
+c3c37bc0e marcochiusso-lgtm/Lichii: irrelevant: Windows-only manifest or build/test fixes for files and features absent from Orchid
+c69cf9886 marcochiusso-lgtm/Lichii: irrelevant: debug tooling, offline profilers, or fork-only diagnostic logging
+de540ed15 marcochiusso-lgtm/Lichii: irrelevant: Windows-only manifest or build/test fixes for files and features absent from Orchid
+e966b4034 marcochiusso-lgtm/Lichii: irrelevant: Windows-only manifest or build/test fixes for files and features absent from Orchid
