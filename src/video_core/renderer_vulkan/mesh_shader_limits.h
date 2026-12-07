@@ -5,7 +5,7 @@
 
 #include <span>
 
-#include <vulkan/vulkan.h>
+#include "video_core/vulkan_common/vulkan.h"
 
 #include "shader_recompiler/frontend/ir/program.h"
 

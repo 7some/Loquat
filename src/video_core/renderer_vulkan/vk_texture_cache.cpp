@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 #include <boost/container/small_vector.hpp>
+#include "video_core/vulkan_common/vulkan.h"
 #include <vulkan/utility/vk_format_utils.h>
 #include <bit>
 #include <numeric>

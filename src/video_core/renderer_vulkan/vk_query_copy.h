@@ -8,7 +8,7 @@
 #include <span>
 #include <vector>
 
-#include <vulkan/vulkan.h>
+#include "video_core/vulkan_common/vulkan.h"
 
 namespace Vulkan {
 

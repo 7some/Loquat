@@ -29,6 +29,7 @@
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 #include "video_core/texture_cache/util.h"
 
+#include "video_core/vulkan_common/vulkan.h"
 #include <vulkan/utility/vk_format_utils.h>
 
 namespace Vulkan {

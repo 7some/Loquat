@@ -6,10 +6,10 @@
 #include <algorithm>
 #include <cstdint>
 
+#include "video_core/vulkan_common/vulkan.h"
 #include <vulkan/utility/vk_format_utils.h>
 
 #include "video_core/surface.h"
-#include "video_core/vulkan_common/vulkan.h"
 
 namespace Vulkan {
 
