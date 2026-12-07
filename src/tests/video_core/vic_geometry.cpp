@@ -125,7 +125,7 @@ TEST_CASE("Vic's block-linear swizzle handles the planes its writers pass",
     }
 }
 
-TEST_CASE("Vic's block-linear swizzle handles odd row byte widths",
+TEST_CASE("Vic's block-linear swizzle covers odd row byte width edge cases",
           "[video_core][vic_geometry]") {
     using Tegra::Host1x::VicGeometry::MaxBlockHeight;
     for (u32 block_height = 0; block_height <= MaxBlockHeight; ++block_height) {

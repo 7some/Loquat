@@ -113,6 +113,20 @@ reviewed Vic fixes land cleanly across the Vic commit series) with these reposit
   `bb5e695b96`, `cea28cc42d`)**: Extracted `vic_geometry.{h,cpp}` (prerequisite `d85be79e36`),
   kept all 39 unaligned SSE loads/stores, incorporated the even-row SSE chroma parity and
   luma-before-chroma writeback refinements from `cea28cc42d`, and added `FitBlend`.
+- **A13 review follow-up (`5bec9e1c0a`)**: Fixed the two genuine defects (`InputParcel::ReadInterfaceToken`
+  unspecified evaluation order and clamped `length + 1` off-by-one in `parcel.h`, and
+  `SoftwareKeyboard` multi-byte UTF-8 `text_length` clamping in `applet_software_keyboard.cpp`
+  via `FitUtf8Reply`). Changing `stride_alignment` from `1` to `0` in
+  `VicGeometry::SwizzleBlockLinear` (`src/video_core/host1x/vic_geometry.cpp`) is a
+  behavior-neutral cleanup (no-op) documenting byte-granularity of `row_bytes`, **not** a bugfix,
+  and the accompanying odd-`row_bytes` test in `src/tests/video_core/vic_geometry.cpp` is
+  edge-case coverage rather than a regression test: the suspected OOB read on odd `row_bytes` is
+  unreachable because `Tegra::Texture::SwizzleImpl` (`src/video_core/textures/decoders.cpp`)
+  indexes the linear `input` span strictly by `pitch = width * BYTES_PER_PIXEL` (`row_bytes`,
+  checked by `input.size() < size_t{row_bytes} * height`), never by `stride`; `stride` enters only
+  through `gobs_in_x = Common::DivCeilLog2(stride, 6)`, and `DivCeilLog2(AlignUpLog2(row_bytes, 1), 6)`
+  equals `DivCeilLog2(row_bytes, 6)` for every `row_bytes < 0xFFFFFFC0u` (Vic caps surface
+  dimensions at `MaxSurfaceDimension = 4096`).
 - **Switch 2 `DecodeNativeSwkbdConfig` preserved (`ea31b077f1`)**: Preserved `origin/main`'s
   `DecodeNativeSwkbdConfig` handling for Switch 2 `Version1310736`/`Version1441810` while
   bounding all guest storage `memcpy`s (guarded with `len > 0`) and clamping
