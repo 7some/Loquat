@@ -185,8 +185,17 @@ struct TestRuntime {
     bool HasNativeBgr() const {
         return true;
     }
+    struct RecordedCopy {
+        GPUVAddr dst_addr;
+        GPUVAddr src_addr;
+        VideoCommon::ImageCopy copy;
+    };
+    std::vector<RecordedCopy> recorded_copies;
     template <class Copies>
     void CopyImage(TestImage& dst, TestImage& src, const Copies& guest_copies) {
+        for (const auto& copy : guest_copies) {
+            recorded_copies.push_back({dst.gpu_addr, src.gpu_addr, copy});
+        }
         if (!CanCopyHostFormats(dst, src)) {
             return;
         }
@@ -687,6 +696,114 @@ TEST_CASE("A whole image upload prepares the runtime before taking its staging b
     f.runtime.upload_steps.clear();
     Access::Refresh(f.cache, image);
     CHECK(f.runtime.upload_steps == std::vector<std::string_view>{"prepare", "staging"});
+}
+
+namespace {
+
+VideoCommon::ImageInfo MakeVolumeInfo() {
+    VideoCommon::ImageInfo info{};
+    info.type = VideoCommon::ImageType::e3D;
+    info.format = VideoCore::Surface::PixelFormat::A8B8G8R8_UNORM;
+    info.size = {16, 16, 16};
+    info.resources = {1, 1};
+    info.num_samples = 1;
+    info.block = {0, 1, 1};
+    return info;
+}
+
+Tegra::Engines::Fermi2D::Surface MakeVolumeSurface(GPUVAddr address) {
+    using Tegra::Engines::Fermi2D;
+    Fermi2D::Surface surface{};
+    surface.format = Tegra::RenderTargetFormat::A8B8G8R8_UNORM;
+    surface.linear = Fermi2D::MemoryLayout::BlockLinear;
+    surface.depth = 16;
+    surface.width = 16;
+    surface.height = 16;
+    surface.addr_upper = static_cast<u32>(address >> 32);
+    surface.addr_lower = static_cast<u32>(address);
+    return surface;
+}
+
+Tegra::Engines::Fermi2D::Config MakeWholeSliceCopy() {
+    Tegra::Engines::Fermi2D::Config copy{};
+    copy.dst_x1 = 16;
+    copy.dst_y1 = 16;
+    copy.src_x1 = 16;
+    copy.src_y1 = 16;
+    return copy;
+}
+
+}
+
+TEST_CASE("A 2D copy between block linear volumes copies the slice the address names",
+          "[video_core][texture_cache][volume_blit]") {
+    using Access = VideoCommon::TextureCacheTestAccess;
+    Fixture f;
+    f.CreateChannels();
+    f.cache.BindToChannel(1);
+    const auto info = MakeVolumeInfo();
+    const auto size = VideoCommon::CalculateGuestSizeInBytes(info);
+    constexpr GPUVAddr src_gpu = 0x400000;
+    constexpr GPUVAddr dst_gpu = 0x800000;
+    f.memory.Map(src_gpu, 0x100000, size, Tegra::PTEKind::PITCH, false);
+    f.memory.Map(dst_gpu, 0x300000, size, Tegra::PTEKind::PITCH, false);
+    const auto src = Access::Register(f.cache, info, src_gpu, 0x100000);
+    const auto dst = Access::Register(f.cache, info, dst_gpu, 0x300000);
+    const auto src_offsets = Access::GetImage(f.cache, src).slice_offsets;
+    const auto dst_offsets = Access::GetImage(f.cache, dst).slice_offsets;
+    REQUIRE(src_offsets.size() == 16);
+    REQUIRE(dst_offsets.size() == 16);
+
+    for (const auto [from, to] : {std::pair{0u, 15u}, std::pair{5u, 2u}, std::pair{15u, 0u}}) {
+        f.runtime.recorded_copies.clear();
+        const auto surface_src = MakeVolumeSurface(src_gpu + src_offsets[from]);
+        const auto surface_dst = MakeVolumeSurface(dst_gpu + dst_offsets[to]);
+        REQUIRE(f.cache.CopyVolumeSlice(surface_dst, surface_src, MakeWholeSliceCopy()));
+        REQUIRE(f.runtime.recorded_copies.size() == 1);
+        const auto& recorded = f.runtime.recorded_copies.front();
+        CHECK(recorded.src_addr == src_gpu);
+        CHECK(recorded.dst_addr == dst_gpu);
+        CHECK(recorded.copy.src_offset.z == static_cast<s32>(from));
+        CHECK(recorded.copy.dst_offset.z == static_cast<s32>(to));
+        CHECK(recorded.copy.extent.width == 16);
+        CHECK(recorded.copy.extent.height == 16);
+        CHECK(recorded.copy.extent.depth == 1);
+    }
+}
+
+TEST_CASE("A 2D copy of a volume falls back unless both slices are cached whole",
+          "[video_core][texture_cache][volume_blit]") {
+    using Access = VideoCommon::TextureCacheTestAccess;
+    Fixture f;
+    f.CreateChannels();
+    f.cache.BindToChannel(1);
+    const auto info = MakeVolumeInfo();
+    const auto size = VideoCommon::CalculateGuestSizeInBytes(info);
+    constexpr GPUVAddr src_gpu = 0x400000;
+    constexpr GPUVAddr dst_gpu = 0x800000;
+    f.memory.Map(src_gpu, 0x100000, size, Tegra::PTEKind::PITCH, false);
+    f.memory.Map(dst_gpu, 0x300000, size, Tegra::PTEKind::PITCH, false);
+    const auto src = Access::Register(f.cache, info, src_gpu, 0x100000);
+    const auto src_offsets = Access::GetImage(f.cache, src).slice_offsets;
+    const auto surface_src = MakeVolumeSurface(src_gpu + src_offsets[3]);
+    const auto surface_dst = MakeVolumeSurface(dst_gpu + src_offsets[4]);
+
+    CHECK_FALSE(f.cache.CopyVolumeSlice(surface_dst, surface_src, MakeWholeSliceCopy()));
+
+    const auto dst = Access::Register(f.cache, info, dst_gpu, 0x300000);
+    REQUIRE(Access::GetImage(f.cache, dst).slice_offsets == src_offsets);
+    auto partial = MakeWholeSliceCopy();
+    partial.src_x0 = 1;
+    CHECK_FALSE(f.cache.CopyVolumeSlice(surface_dst, surface_src, partial));
+    auto flat_src = surface_src;
+    flat_src.depth = 1;
+    CHECK_FALSE(f.cache.CopyVolumeSlice(surface_dst, flat_src, MakeWholeSliceCopy()));
+    auto other_format = surface_dst;
+    other_format.format = Tegra::RenderTargetFormat::A8R8G8B8_UNORM;
+    CHECK_FALSE(f.cache.CopyVolumeSlice(other_format, surface_src, MakeWholeSliceCopy()));
+    CHECK(f.runtime.recorded_copies.empty());
+    CHECK(f.cache.CopyVolumeSlice(surface_dst, surface_src, MakeWholeSliceCopy()));
+    CHECK(f.runtime.recorded_copies.size() == 1);
 }
 
 TEST_CASE("A failed upload waits 60 frames for itself without holding back other images",

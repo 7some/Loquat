@@ -362,7 +362,7 @@ f6bbee241 zortos293/Eglantine: not for Orchid: gated on another game
 12062785e zortos293/Eglantine: not for Orchid: gated on OoT code addresses (patch_manager.cpp)
 290da9e8a zortos293/Eglantine: not for Orchid: fork branding/profile UI
 40af7f14f zortos293/Eglantine: not for Orchid: DLSS not in Orchid
-017c82c29 zortos293/Eglantine: not for Orchid: Orchid fermi_2d.cpp:91 only logs UNIMPLEMENTED; justification is Duskbloods grading table only
+017c82c29 zortos293/Eglantine: ported as e911b4b29 (same patch, cherry-picked from cerroverb/Lichii); Orbitals hits "Source depth is not one" 126 times per run
 fd1dbecca zortos293/Eglantine: not for Orchid: Orchid sink_stream.cpp has no TryAppendOutputBlock/Sysmix queue (grep empty), patched code absent
 80197189d zortos293/Eglantine: already in main: Orchid vulkan_memory_allocator.cpp:479-487 already retries into host memory on OUT_OF_DEVICE_MEMORY (only pressure_events counting missing, minor)
 9703d5e29 zortos293/Eglantine: not for Orchid: Linux GCC already correct (ips_layer.cpp:131), MSVC only
