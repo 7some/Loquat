@@ -66,6 +66,8 @@ constexpr u8 CodecZstd = 1;
 constexpr u8 CodecChunked = 3;
 constexpr size_t ChunkSize = 64 * 1024;
 constexpr u32 ChunkRawFlag = 0x80000000;
+constexpr u64 ChunkMinGainDivisor = 32;
+constexpr u64 ChunkProbeBlocks = 64;
 
 constexpr u16 TlvNpdm = 0x0001;
 constexpr u16 TlvNacp = 0x0002;
@@ -1165,6 +1167,7 @@ bool EncodeChunked(ZstdContext& zstd, u64 size, Feed&& feed, Emit&& emit, WriteT
     std::vector<u8> packed(ZSTD_compressBound(ChunkSize));
     emit(table.data(), table.size());
     stored = table_bytes;
+    const u64 limit = size - size / ChunkMinGainDivisor;
     u64 block = 0;
     bool fits = true;
     const auto flush = [&] {
@@ -1181,7 +1184,10 @@ bool EncodeChunked(ZstdContext& zstd, u64 size, Feed&& feed, Emit&& emit, WriteT
         stored += len;
         ++block;
         pending.clear();
-        return stored < size;
+        const u64 consumed = block * ChunkSize;
+        const bool hopeless =
+            block >= ChunkProbeBlocks && stored - table_bytes > consumed - consumed / ChunkMinGainDivisor;
+        return stored < limit && !hopeless;
     };
     feed([&](const u8* data, size_t n) {
         while (n > 0) {
@@ -1566,12 +1572,13 @@ private:
         extent.offset = start;
 
         bool compressed = false;
-        if ((options.chunked || extent.size <= options.raw_threshold) && options.zstd_level > 0) {
+        const bool as_chunks = options.chunked && extent.size > options.chunk_min_size;
+        if ((as_chunks || extent.size <= options.raw_threshold) && options.zstd_level > 0) {
             u64 stored = 0;
-            compressed = options.chunked ? WriteChunked(in, extent.size, start, stored)
-                                         : WriteCompressed(in, extent.size, stored);
+            compressed = as_chunks ? WriteChunked(in, extent.size, start, stored)
+                               : WriteCompressed(in, extent.size, stored);
             if (compressed) {
-                extent.codec = options.chunked ? CodecChunked : CodecZstd;
+                extent.codec = as_chunks ? CodecChunked : CodecZstd;
                 extent.stored_size = stored;
                 extent.sha256 = hash.Final();
             }
@@ -2420,7 +2427,6 @@ public:
         Report();
         WriteZeros(blob_offset);
         ZstdContext zstd{options.zstd_level};
-        Sha256 hash;
         std::vector<u8> buffer(ReadBufferSize);
         u64 cursor = blob_offset;
         for (auto& [key, item] : items) {
@@ -2434,50 +2440,54 @@ public:
             const u64 start = AlignUp(cursor, ExtentAlignment);
             Seek(cursor);
             WriteZeros(start - cursor);
-            const auto feed = [&](const auto& sink) {
-                for (u64 at = 0; at < item.content_size;) {
-                    const auto n =
-                        static_cast<size_t>(std::min<u64>(buffer.size(), item.content_size - at));
-                    if (content->Read(buffer.data(), n, static_cast<size_t>(at)) != n) {
-                        throw PackError(PackResult::IoError,
-                                        "cannot decode a member of " + ToUtf8(archive));
-                    }
-                    hash.Update(buffer.data(), n);
-                    at += n;
-                    if (!sink(buffer.data(), n)) {
-                        return;
-                    }
-                }
-            };
+            const u8 old_codec = toc[files_at + item.first * FileRecordSize + 0x40];
             u64 stored = 0;
-            u8 codec = CodecChunked;
-            hash.Reset();
-            const bool chunked =
-                options.zstd_level > 0 &&
-                EncodeChunked(
-                    zstd, item.content_size, feed,
-                    [&](const u8* data, size_t n) { Emit({data, n}); },
-                    [&](const std::vector<u8>& table) {
-                        Seek(start);
-                        Emit(table);
-                    },
-                    stored);
-            if (!chunked) {
-                Seek(start);
-                hash.Reset();
-                feed([&](const u8* data, size_t n) {
-                    Emit({data, n});
-                    return true;
-                });
-                codec = CodecRaw;
-                stored = item.content_size;
-            }
-            const auto digest = hash.Final();
-            const auto expected = toc.begin() + static_cast<std::ptrdiff_t>(
-                                                    files_at + item.first * FileRecordSize + 0x20);
-            if (!std::equal(digest.begin(), digest.end(), expected)) {
-                throw PackError(PackResult::IoError,
-                                "a member does not match its SHA-256 in " + ToUtf8(archive));
+            u8 codec = old_codec;
+            if (item.content_size <= options.chunk_min_size) {
+                stored = key.second;
+                for (u64 at = 0; at < stored;) {
+                    const auto n = static_cast<size_t>(std::min<u64>(buffer.size(), stored - at));
+                    if (file->Read(buffer.data(), n, static_cast<size_t>(key.first + at)) != n) {
+                        throw PackError(PackResult::IoError, "cannot read " + ToUtf8(archive));
+                    }
+                    Emit({buffer.data(), n});
+                    at += n;
+                }
+            } else {
+                const auto feed = [&](const auto& sink) {
+                    for (u64 at = 0; at < item.content_size;) {
+                        const auto n = static_cast<size_t>(
+                            std::min<u64>(buffer.size(), item.content_size - at));
+                        if (content->Read(buffer.data(), n, static_cast<size_t>(at)) != n) {
+                            throw PackError(PackResult::IoError,
+                                            "cannot decode a member of " + ToUtf8(archive));
+                        }
+                        at += n;
+                        if (!sink(buffer.data(), n)) {
+                            return;
+                        }
+                    }
+                };
+                codec = CodecChunked;
+                const bool chunked =
+                    options.zstd_level > 0 &&
+                    EncodeChunked(
+                        zstd, item.content_size, feed,
+                        [&](const u8* data, size_t n) { Emit({data, n}); },
+                        [&](const std::vector<u8>& table) {
+                            Seek(start);
+                            Emit(table);
+                        },
+                        stored);
+                if (!chunked) {
+                    Seek(start);
+                    feed([&](const u8* data, size_t n) {
+                        Emit({data, n});
+                        return true;
+                    });
+                    codec = CodecRaw;
+                    stored = item.content_size;
+                }
             }
             for (const size_t user : item.users) {
                 const u64 record = files_at + user * FileRecordSize;
@@ -2501,9 +2511,9 @@ public:
             Emit(block);
             cursor += block.size();
         }
-        hash.Reset();
-        hash.Update(toc.data(), toc.size());
-        PutBytes(super, 0x18, hash.Final());
+        Sha256 toc_hash;
+        toc_hash.Update(toc.data(), toc.size());
+        PutBytes(super, 0x18, toc_hash.Final());
         PutLE(super, 0x40, cursor, 8);
         Seek(0);
         Emit(super);
@@ -2513,9 +2523,18 @@ public:
             throw PackError(PackResult::IoError, "cannot sync " + ToUtf8(part));
         }
         out.Close();
-        if (NupContainer{vfs.OpenFile(Common::FS::PathToUTF8String(part), OpenMode::Read)}
-                .GetStatus() != Loader::ResultStatus::Success) {
+        NupContainer written{vfs.OpenFile(Common::FS::PathToUTF8String(part), OpenMode::Read)};
+        if (written.GetStatus() != Loader::ResultStatus::Success) {
             throw PackError(PackResult::IoError, "the recoded archive does not parse");
+        }
+        if (written.VerifyIntegrity([&](size_t, size_t) {
+                return !(cancel && cancel->load());
+            }) != Loader::ResultStatus::Success) {
+            if (cancel && cancel->load()) {
+                throw PackError(PackResult::Cancelled, "cancelled");
+            }
+            throw PackError(PackResult::IoError,
+                            "the recoded archive does not match the stored SHA-256 of its members");
         }
         fs::rename(part, output, ec);
         if (ec) {

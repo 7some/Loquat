@@ -29,6 +29,7 @@ struct LaunchParams {
     std::optional<std::string> extract_nup_source{};
     bool nup_chunked = false;
     std::optional<std::string> chunk_nup_source{};
+    std::optional<u64> nup_chunk_min{};
     u16 port = Network::DefaultRoomPort;
     bool use_multiplayer = false;
     bool fullscreen = false;

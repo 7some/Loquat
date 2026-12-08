@@ -531,11 +531,14 @@ private:
 class NupChunkedVfsFile final : public VfsFile {
 public:
     NupChunkedVfsFile(VirtualFile backing_, u64 extent_offset_, u64 extent_size_,
-                      u64 uncompressed_size_, std::string name_)
+                      u64 uncompressed_size_, std::string name_,
+                      std::shared_ptr<NupDecompressCache> cache_)
         : backing(std::move(backing_)), extent_offset(extent_offset_), extent_size(extent_size_),
-          uncompressed_size(uncompressed_size_), name(std::move(name_)) {}
+          uncompressed_size(uncompressed_size_), name(std::move(name_)),
+          cache(std::move(cache_)) {}
 
     std::string GetName() const override {
+        std::scoped_lock lock{mutex};
         return name;
     }
 
@@ -580,11 +583,9 @@ public:
                     return done;
                 }
             } else {
-                const auto* decoded = CachedBlock(block);
-                if (decoded == nullptr) {
+                if (!ReadPartialBlock(block, in_block, count, data + done)) {
                     return done;
                 }
-                std::memcpy(data + done, decoded->data() + in_block, count);
             }
             done += count;
         }
@@ -596,15 +597,14 @@ public:
     }
 
     bool Rename(std::string_view new_name) override {
+        std::scoped_lock lock{mutex};
         name = std::string(new_name);
         return true;
     }
 
 private:
-    static constexpr std::size_t CachedBlocks = 8;
-
-    std::size_t BlockCount() const {
-        return static_cast<std::size_t>((uncompressed_size + ChunkSize - 1) / ChunkSize);
+    u64 BlockCount() const {
+        return uncompressed_size / ChunkSize + (uncompressed_size % ChunkSize != 0 ? 1 : 0);
     }
 
     std::size_t BlockLength(std::size_t block) const {
@@ -617,13 +617,14 @@ private:
             return table_state > 0;
         }
         table_state = -1;
-        const std::size_t blocks = BlockCount();
-        const u64 table_bytes = static_cast<u64>(blocks) * sizeof(u32);
-        if (table_bytes >= extent_size || extent_size > backing->GetSize() ||
-            extent_offset > backing->GetSize() - extent_size) {
+        const u64 block_count = BlockCount();
+        if (extent_size > backing->GetSize() || extent_offset > backing->GetSize() - extent_size ||
+            block_count >= extent_size / sizeof(u32)) {
             LOG_ERROR(Loader, "NUP chunk table of {} is out of range", name);
             return false;
         }
+        const auto blocks = static_cast<std::size_t>(block_count);
+        const u64 table_bytes = block_count * sizeof(u32);
         std::vector<u32_le> sizes(blocks);
         if (backing->Read(reinterpret_cast<u8*>(sizes.data()), table_bytes,
                           static_cast<std::size_t>(extent_offset)) != table_bytes) {
@@ -667,7 +668,11 @@ private:
         if (backing->Read(compressed.data(), stored, at) != stored) {
             return false;
         }
-        const std::size_t result = ZSTD_decompress(out, want, compressed.data(), stored);
+        if (!dctx) {
+            dctx.reset(ZSTD_createDCtx());
+        }
+        const std::size_t result =
+            ZSTD_decompressDCtx(dctx.get(), out, want, compressed.data(), stored);
         if (ZSTD_isError(result) || result != want) {
             LOG_ERROR(Loader, "NUP zstd decompression failed for block {} of {}", block, name);
             return false;
@@ -675,22 +680,29 @@ private:
         return true;
     }
 
-    const std::vector<u8>* CachedBlock(std::size_t block) const {
-        for (auto it = recent.begin(); it != recent.end(); ++it) {
-            if (it->first == block) {
-                recent.splice(recent.begin(), recent, it);
-                return &recent.front().second;
+    std::size_t CacheKey(std::size_t block) const {
+        return (std::size_t{1} << 63) | static_cast<std::size_t>((extent_offset >> 4) << 20) |
+               block;
+    }
+
+    bool ReadPartialBlock(std::size_t block, std::size_t in_block, std::size_t count,
+                          u8* out) const {
+        const std::size_t key = CacheKey(block);
+        {
+            std::scoped_lock lock{cache->mutex};
+            if (const auto* cached = cache->Find(key)) {
+                std::memcpy(out, cached->data() + in_block, count);
+                return true;
             }
         }
         std::vector<u8> decoded(BlockLength(block));
         if (!DecodeBlock(block, decoded.data())) {
-            return nullptr;
+            return false;
         }
-        recent.emplace_front(block, std::move(decoded));
-        if (recent.size() > CachedBlocks) {
-            recent.pop_back();
-        }
-        return &recent.front().second;
+        std::memcpy(out, decoded.data() + in_block, count);
+        std::scoped_lock lock{cache->mutex};
+        cache->Insert(key, decoded);
+        return true;
     }
 
     VirtualFile backing;
@@ -698,13 +710,14 @@ private:
     u64 extent_size;
     u64 uncompressed_size;
     std::string name;
+    std::shared_ptr<NupDecompressCache> cache;
 
     mutable std::mutex mutex;
     mutable int table_state{};
     mutable std::vector<u64> block_offsets;
     mutable std::vector<bool> block_flags;
     mutable std::vector<u8> compressed;
-    mutable std::list<std::pair<std::size_t, std::vector<u8>>> recent;
+    mutable std::unique_ptr<ZSTD_DCtx, decltype(&ZSTD_freeDCtx)> dctx{nullptr, &ZSTD_freeDCtx};
 };
 
 } // namespace
@@ -1376,7 +1389,7 @@ VirtualFile NupContainer::OpenFile(std::size_t file_index) {
     }
     if (node.codec == CodecChunked) {
         return std::make_shared<NupChunkedVfsFile>(file, node.extent_offset, node.extent_size,
-                                                   node.size, node.name);
+                                                   node.size, node.name, cache);
     }
     return std::make_shared<NupVfsFile>(file, node.extent_offset, node.extent_size, node.size,
                                         node.name, cache, file_index);
@@ -1617,7 +1630,7 @@ Loader::ResultStatus NupContainer::VerifyIntegrity(
             content = ReadExtentRaw(node);
         } else if (node.codec == CodecChunked) {
             NupChunkedVfsFile view(file, node.extent_offset, node.extent_size, node.size,
-                                   node.name);
+                                   node.name, cache);
             content = view.ReadAllBytes();
         } else {
             NupVfsFile view(file, node.extent_offset, node.extent_size, node.size, node.name,

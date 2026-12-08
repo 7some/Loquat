@@ -7,7 +7,6 @@
 #include <filesystem>
 #include <functional>
 #include <list>
-#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -203,14 +202,6 @@ public:
 
     std::size_t GetFileCount() const {
         return files.size();
-    }
-
-    std::map<std::array<u8, 0x20>, u8> MemberCodecs() const {
-        std::map<std::array<u8, 0x20>, u8> result;
-        for (const FileNode& node : files) {
-            result.emplace(node.sha256, node.codec);
-        }
-        return result;
     }
 
     /// Visits every directory and file below a package's root, parents first, with its path

@@ -298,12 +298,22 @@ static bool RunNupJob(const std::filesystem::path& result_path, const char* verb
 }
 
 // eden-cli --pack-nup <dump> [<out.nup>]; the output defaults to <dump>.nup next to the dump.
-static bool PackNup(const std::string& source, const std::string& output, bool chunked) {
+static FileSys::Nup::PackOptions NupOptions(bool chunked, std::optional<u64> chunk_min) {
+    FileSys::Nup::PackOptions options{.chunked = chunked};
+    if (chunk_min) {
+        options.chunk_min_size = *chunk_min;
+    }
+    return options;
+}
+
+static bool PackNup(const std::string& source, const std::string& output,
+                    const FileSys::Nup::PackOptions& options) {
     const auto dump_root = Utf8Path(source);
     const auto archive =
         output.empty() ? FileSys::Nup::DefaultArchivePath(dump_root) : Utf8Path(output);
     return RunNupJob(archive, "Packing", [&](const auto& progress, std::string* error) {
-        return FileSys::Nup::PackDump(dump_root, archive, {.chunked = chunked}, progress, &pack_nup_cancel, error);
+        return FileSys::Nup::PackDump(dump_root, archive, options, progress, &pack_nup_cancel,
+                                      error);
     });
 }
 
@@ -317,11 +327,16 @@ static bool ExtractNup(const std::string& source, const std::string& output) {
     });
 }
 
-static bool ChunkNup(const std::string& source, const std::string& output) {
+static bool ChunkNup(const std::string& source, const std::string& output,
+                     const FileSys::Nup::PackOptions& options) {
+    if (output.empty()) {
+        std::fprintf(stderr, "--chunk-nup needs an output file: --chunk-nup <in.nup> <out.nup>\n");
+        return false;
+    }
     const auto archive = Utf8Path(source);
     const auto result = Utf8Path(output);
     return RunNupJob(result, "Recoding", [&](const auto& progress, std::string* error) {
-        return FileSys::Nup::ChunkNup(archive, result, {}, progress, &pack_nup_cancel, error);
+        return FileSys::Nup::ChunkNup(archive, result, options, progress, &pack_nup_cancel, error);
     });
 }
 
@@ -378,10 +393,15 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     Core::ApplyLaunchParams(lp);
 
     if (lp.pack_nup_source) {
-        return PackNup(*lp.pack_nup_source, lp.filepath, lp.nup_chunked) ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
+        return PackNup(*lp.pack_nup_source, lp.filepath,
+                       NupOptions(lp.nup_chunked, lp.nup_chunk_min))
+                   ? SDL_APP_SUCCESS
+                   : SDL_APP_FAILURE;
     }
     if (lp.chunk_nup_source) {
-        return ChunkNup(*lp.chunk_nup_source, lp.filepath) ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
+        return ChunkNup(*lp.chunk_nup_source, lp.filepath, NupOptions(true, lp.nup_chunk_min))
+                   ? SDL_APP_SUCCESS
+                   : SDL_APP_FAILURE;
     }
     if (lp.extract_nup_source) {
         return ExtractNup(*lp.extract_nup_source, lp.filepath) ? SDL_APP_SUCCESS

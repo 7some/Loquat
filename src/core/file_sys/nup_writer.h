@@ -29,6 +29,7 @@ enum class PackResult { Success, Cancelled, InvalidSource, IoError };
 // cache; a larger one is decompressed to a temporary file on first read, which costs time and
 // disk space. Files above this size are therefore stored raw.
 constexpr u64 DefaultRawThreshold = 256ULL * 1024 * 1024;
+constexpr u64 DefaultChunkMinSize = 64ULL * 1024;
 
 // Application metadata written to the base package (or the first package when there is no base).
 // In PackOptions an empty field keeps what the dump supplies; ProbeMetadata fills all of them.
@@ -49,6 +50,7 @@ struct PackOptions {
     // Files larger than this are always stored raw.
     u64 raw_threshold = DefaultRawThreshold;
     bool chunked = false;
+    u64 chunk_min_size = DefaultChunkMinSize;
     // Overrides for the name, icon and display version found in the dump.
     Metadata metadata;
 };

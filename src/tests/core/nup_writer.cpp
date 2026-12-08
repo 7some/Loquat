@@ -7,23 +7,22 @@
 #include <array>
 #include <atomic>
 #include <chrono>
-#include <cstdlib>
 #include <thread>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <list>
 #include <map>
+#include <memory>
 #include <optional>
 #include <random>
-#include <set>
 #include <string>
 #include <vector>
 
 #include <fmt/format.h>
 #include <openssl/evp.h>
 #ifndef _WIN32
-#include <fcntl.h>
 #include <unistd.h>
 #endif
 
@@ -636,7 +635,7 @@ TEST_CASE("NUP codec 3 packs 64 KiB blocks and reads them at any offset", "[nup]
     Put(root / "Base/RomFS/mixed.bin", mixed);
     Put(root / "Base/RomFS/tiny.bin", std::string(100, 'z'));
     const auto archive = t.path / "Game.nup";
-    FileSys::Nup::PackOptions options{.chunked = true};
+    FileSys::Nup::PackOptions options{.chunked = true, .chunk_min_size = 0};
     REQUIRE(FileSys::Nup::PackDump(root, archive, options) == FileSys::Nup::PackResult::Success);
     std::map<std::string, int> codecs;
     for (const auto& file : RawFiles(ReadAll(archive))) {
@@ -681,135 +680,219 @@ TEST_CASE("NUP codec 3 packs 64 KiB blocks and reads them at any offset", "[nup]
     REQUIRE(member->GetName() == "renamed.bin");
 }
 
-TEST_CASE("NUP random reads on compressed members", "[.nupbench]") {
-    const char* path = std::getenv("NUP_BENCH_FILE");
-    REQUIRE(path != nullptr);
-    const char* reads_env = std::getenv("NUP_BENCH_READS");
-    const int reads = reads_env ? std::atoi(reads_env) : 20000;
-    using Clock = std::chrono::steady_clock;
-    const auto drop_cache = [&] {
-#ifdef __linux__
-        const int fd = ::open(path, O_RDONLY);
-        if (fd >= 0) {
-            ::posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
-            ::close(fd);
+std::string CompressibleText(size_t size, u32 seed) {
+    std::string text;
+    u32 x = seed;
+    while (text.size() < size) {
+        x = x * 1664525 + 1013904223;
+        text += std::string(1 + (x >> 29), static_cast<char>('a' + ((x >> 24) & 7)));
+    }
+    return text;
+}
+
+struct BrokenArchive {
+    fs::path path;
+    std::string text;
+    std::string bytes;
+    RawFile member;
+    u64 record{};
+};
+
+BrokenArchive ChunkedArchiveWithText(const fs::path& dir) {
+    const auto root = dir / "Game";
+    MakeDump(root);
+    BrokenArchive result;
+    result.text = CompressibleText(4 * 65536 + 321, 9);
+    Put(root / "Base/RomFS/text.bin", result.text);
+    result.path = dir / "Game.nup";
+    REQUIRE(FileSys::Nup::PackDump(root, result.path, {.chunked = true, .chunk_min_size = 0}) ==
+            FileSys::Nup::PackResult::Success);
+    result.bytes = ReadAll(result.path);
+    const auto files = RawFiles(result.bytes);
+    const u64 toc = Le(result.bytes, 0x08, 8);
+    const u64 packages = Le(result.bytes, toc + 0x04, 4);
+    const u64 dirs = Le(result.bytes, toc + 0x08, 8);
+    for (size_t i = 0; i < files.size(); ++i) {
+        if (files[i].name == "text.bin") {
+            result.member = files[i];
+            result.record = toc + 0x30 + packages * 0x40 + dirs * 0x18 + i * 0x50;
         }
-#endif
+    }
+    REQUIRE(result.member.codec == 3);
+    return result;
+}
+
+void SealToc(std::string& bytes) {
+    const auto toc = bytes.substr(Le(bytes, 0x08, 8), Le(bytes, 0x10, 8));
+    const auto hash = Sha256(toc);
+    std::copy(hash.begin(), hash.end(), bytes.begin() + 0x18);
+}
+
+FileSys::VirtualFile OpenBrokenText(const BrokenArchive& archive, const std::string& bytes,
+                                    std::unique_ptr<NupContainer>& keep,
+                                    FileSys::RealVfsFilesystem& real) {
+    const auto broken = archive.path.parent_path() / "broken.nup";
+    {
+        std::ofstream out{broken, std::ios::binary | std::ios::trunc};
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    }
+    keep = std::make_unique<NupContainer>(real.OpenFile(broken.string(), FileSys::OpenMode::Read));
+    if (keep->GetStatus() != Loader::ResultStatus::Success) {
+        return nullptr;
+    }
+    return keep->GetRomFSDir(0)->GetFile("text.bin");
+}
+
+TEST_CASE("NUP codec 3 reader refuses broken block tables without reading out of bounds",
+          "[nup]") {
+    TempDir t;
+    auto archive = ChunkedArchiveWithText(t.path);
+    const u64 table = archive.member.extent_offset;
+    const auto read_all = [](const FileSys::VirtualFile& file, size_t offset, size_t length) {
+        std::string got(length, '\0');
+        got.resize(file->Read(reinterpret_cast<u8*>(got.data()), length, offset));
+        return got;
     };
-    const auto run = [&](bool cold) {
-        if (cold) {
-            drop_cache();
-        }
-        FileSys::RealVfsFilesystem real;
-        const auto t_open = Clock::now();
-        NupContainer nup{real.OpenFile(path, FileSys::OpenMode::Read)};
-        REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
-        const double open_ms =
-            std::chrono::duration<double, std::milli>(Clock::now() - t_open).count();
-        const auto codecs = nup.MemberCodecs();
-        std::set<std::string> wanted;
-        if (const char* list = std::getenv("NUP_BENCH_LIST")) {
-            std::ifstream in{list};
-            for (std::string line; std::getline(in, line);) {
-                wanted.insert(line);
-            }
-        }
-        std::map<std::string, FileSys::VirtualFile> members;
-        for (std::size_t p = 0; p < 16; ++p) {
-            nup.ForEachMember(p, [&](const std::string& member, const std::string&,
-                                     const FileSys::VirtualFile& file, const auto& sha) {
-                if (file == nullptr || file->GetSize() < 4096) {
-                    return true;
-                }
-                const auto key = fmt::format("{}:{}", p, member);
-                if (wanted.empty() ? codecs.at(sha) != 0 : wanted.contains(key)) {
-                    members.emplace(key, file);
-                }
-                return true;
-            });
-        }
-        std::vector<std::pair<FileSys::VirtualFile, u64>> list;
-        u64 total = 0;
-        for (const auto& [name, file] : members) {
-            list.emplace_back(file, total);
-            total += file->GetSize();
-        }
-        REQUIRE(total > 0);
-        if (const char* dump = std::getenv("NUP_BENCH_DUMP_LIST"); dump && cold) {
-            std::ofstream out{dump};
-            for (const auto& [name, file] : members) {
-                out << name << '\n';
-            }
-        }
-        std::mt19937_64 rng{1};
-        std::vector<double> us;
-        std::vector<u8> buffer(64 * 1024);
-        u64 digest = 1469598103934665603ULL;
-        u64 bytes = 0;
-        const auto t_all = Clock::now();
-        for (int i = 0; i < reads; ++i) {
-            const std::size_t length = std::size_t{4096} << (2 * (rng() % 3));
-            const u64 global = rng() % total;
-            auto it = std::upper_bound(list.begin(), list.end(), global,
-                                       [](u64 v, const auto& e) { return v < e.second; });
-            --it;
-            const auto size = it->first->GetSize();
-            const std::size_t offset = std::min<u64>(global - it->second, size - 1);
-            const auto t0 = Clock::now();
-            const auto n = it->first->Read(buffer.data(), length, offset);
-            us.push_back(std::chrono::duration<double, std::micro>(Clock::now() - t0).count());
-            bytes += n;
-            for (std::size_t k = 0; k < n; k += 61) {
-                digest = (digest ^ buffer[k]) * 1099511628211ULL;
-            }
-        }
-        const double seconds = std::chrono::duration<double>(Clock::now() - t_all).count();
-        std::sort(us.begin(), us.end());
-        std::error_code ec;
-        fmt::print("NUPBENCH {} {} archive_mb={:.1f} members={} member_mb={:.1f} open_ms={:.1f} "
-                   "reads={} read_mb={:.1f} total_s={:.3f} p50_us={:.0f} p99_us={:.0f} "
-                   "max_us={:.0f} digest={:016x}\n",
-                   cold ? "cold" : "warm", path,
-                   static_cast<double>(fs::file_size(path, ec)) / 1048576.0, list.size(),
-                   static_cast<double>(total) / 1048576.0, open_ms, reads,
-                   static_cast<double>(bytes) / 1048576.0, seconds, us[us.size() / 2],
-                   us[us.size() * 99 / 100], us.back(), digest);
+
+    FileSys::RealVfsFilesystem real;
+    std::unique_ptr<NupContainer> keep;
+    {
+        const auto intact = OpenBrokenText(archive, archive.bytes, keep, real);
+        REQUIRE(intact != nullptr);
+        REQUIRE(read_all(intact, 0, archive.text.size() + 100) == archive.text);
+        REQUIRE(read_all(intact, archive.text.size(), 10).empty());
+        REQUIRE(read_all(intact, archive.text.size() + 5, 10).empty());
+        REQUIRE(read_all(intact, 65536 - 3, 6) == archive.text.substr(65536 - 3, 6));
+    }
+
+    struct Case {
+        const char* name;
+        std::function<void(std::string&)> patch;
     };
-    run(true);
-    run(false);
+    const std::vector<Case> cases{
+        {"size near 2^64 wraps the block count",
+         [&](std::string& b) { SetLe(b, archive.record + 0x08, 0xFFFFFFFFFFFF0002ULL, 8); }},
+        {"size larger than the table can describe",
+         [&](std::string& b) { SetLe(b, archive.record + 0x08, archive.text.size() * 4, 8); }},
+        {"zero-sized block", [&](std::string& b) { SetLe(b, table, 0, 4); }},
+        {"block larger than any zstd frame of 64 KiB",
+         [&](std::string& b) { SetLe(b, table, 0x7FFFFFFF, 4); }},
+        {"raw block of the wrong length",
+         [&](std::string& b) { SetLe(b, table, 0x80000000u | 100, 4); }},
+        {"table sum differs from the extent",
+         [&](std::string& b) { SetLe(b, table, Le(b, table, 4) + 1, 4); }},
+        {"extent shorter than its table",
+         [&](std::string& b) { SetLe(b, archive.record + 0x18, 8, 8); }},
+    };
+    for (const auto& c : cases) {
+        DYNAMIC_SECTION(c.name) {
+            auto bytes = archive.bytes;
+            c.patch(bytes);
+            SealToc(bytes);
+            const auto file = OpenBrokenText(archive, bytes, keep, real);
+            if (file != nullptr) {
+                REQUIRE(read_all(file, 0, 4096).empty());
+                REQUIRE(read_all(file, 200000, 4096).empty());
+                REQUIRE(read_all(file, 0, archive.text.size()).empty());
+            }
+        }
+    }
+
+    SECTION("damaged compressed block keeps the intact blocks readable") {
+        auto bytes = archive.bytes;
+        const u64 first = Le(bytes, table, 4);
+        const u64 table_bytes = 5 * 4;
+        const u64 second_block = table + table_bytes + first;
+        for (u64 i = 0; i < 8; ++i) {
+            bytes[second_block + i] = static_cast<char>(0xA5 + i);
+        }
+        const auto file = OpenBrokenText(archive, bytes, keep, real);
+        REQUIRE(file != nullptr);
+        REQUIRE(read_all(file, 0, 65536) == archive.text.substr(0, 65536));
+        REQUIRE(read_all(file, 65536, 100).empty());
+        REQUIRE(read_all(file, 0, archive.text.size()).size() == 65536);
+        REQUIRE(keep->VerifyIntegrity({}) != Loader::ResultStatus::Success);
+        REQUIRE(read_all(file, 2 * 65536, 100) == archive.text.substr(2 * 65536, 100));
+    }
+
+    SECTION("a block cut off at the end of the archive") {
+        auto bytes = archive.bytes;
+        bytes.resize(bytes.size() - 40);
+        const auto file = OpenBrokenText(archive, bytes, keep, real);
+        if (file != nullptr) {
+            REQUIRE(read_all(file, 0, archive.text.size()).size() < archive.text.size());
+        }
+    }
 }
 
 TEST_CASE("NUP chunks an existing archive without changing its content", "[nup]") {
     TempDir t;
     const auto root = t.path / "Game";
     MakeDump(root);
-    std::string text;
-    u32 x = 3;
-    while (text.size() < 3 * 65536 + 99) {
+    const std::string text = CompressibleText(3 * 65536 + 99, 3);
+    std::string noise(2 * 65536 + 5, '\0');
+    u32 x = 17;
+    for (auto& c : noise) {
         x = x * 1664525 + 1013904223;
-        text += std::string(1 + (x >> 29), static_cast<char>('a' + ((x >> 24) & 7)));
+        c = static_cast<char>(x >> 24);
     }
     Put(root / "Base/RomFS/a.bin", text);
     Put(root / "Base/RomFS/copy.bin", text);
+    Put(root / "Base/RomFS/noise.bin", noise);
+    Put(root / "Base/RomFS/empty.bin", "");
+    Put(root / "Base/RomFS/small.bin", CompressibleText(3000, 5));
     const auto archive = t.path / "Game.nup";
-    const auto chunked = t.path / "Game.chunked.nup";
     REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
-    REQUIRE(FileSys::Nup::ChunkNup(archive, chunked) == FileSys::Nup::PackResult::Success);
-    REQUIRE(FileSys::Nup::ChunkNup(archive, chunked) == FileSys::Nup::PackResult::InvalidSource);
-    REQUIRE(fs::file_size(chunked) < fs::file_size(archive) + 64);
 
-    std::map<std::string, int> codecs;
-    for (const auto& file : RawFiles(ReadAll(chunked))) {
-        codecs[file.name] = file.codec;
+    const auto find = [](const std::vector<RawFile>& files, std::string_view name) {
+        for (const auto& file : files) {
+            if (file.name == name) {
+                return file;
+            }
+        }
+        FAIL("member missing: " << name);
+        return RawFile{};
+    };
+    const auto check = [&](const fs::path& chunked) {
+        FileSys::RealVfsFilesystem real;
+        NupContainer nup{real.OpenFile(chunked.string(), FileSys::OpenMode::Read)};
+        REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+        REQUIRE(PackedTree(nup.GetRomFSDir(0)) == SourceTree(root / "Base/RomFS"));
+        REQUIRE(nup.VerifyIntegrity({}) == Loader::ResultStatus::Success);
+        REQUIRE(FileSys::Nup::ReadNupMetadata(chunked).has_value());
+    };
+
+    const auto everything = t.path / "everything.nup";
+    REQUIRE(FileSys::Nup::ChunkNup(archive, everything, {.chunk_min_size = 0}) ==
+            FileSys::Nup::PackResult::Success);
+    REQUIRE(FileSys::Nup::ChunkNup(archive, everything, {.chunk_min_size = 0}) ==
+            FileSys::Nup::PackResult::InvalidSource);
+    check(everything);
+    auto files = RawFiles(ReadAll(everything));
+    REQUIRE(find(files, "a.bin").codec == 3);
+    REQUIRE(find(files, "small.bin").codec == 3);
+    REQUIRE(find(files, "noise.bin").codec == 0);
+    REQUIRE(find(files, "empty.bin").size == 0);
+    REQUIRE(find(files, "empty.bin").extent_size == 0);
+    REQUIRE(find(files, "copy.bin").extent_offset == find(files, "a.bin").extent_offset);
+    REQUIRE(find(files, "a.bin").extent_size < text.size() / 2);
+
+    const auto mixed = t.path / "mixed.nup";
+    REQUIRE(FileSys::Nup::ChunkNup(archive, mixed, {.chunk_min_size = 4000}) ==
+            FileSys::Nup::PackResult::Success);
+    check(mixed);
+    files = RawFiles(ReadAll(mixed));
+    REQUIRE(find(files, "small.bin").codec == 1);
+    REQUIRE(find(files, "a.bin").codec == 3);
+    REQUIRE(find(files, "noise.bin").codec == 0);
+
+    const auto untouched = t.path / "untouched.nup";
+    REQUIRE(FileSys::Nup::ChunkNup(archive, untouched, {.chunk_min_size = 1 << 20}) ==
+            FileSys::Nup::PackResult::Success);
+    check(untouched);
+    for (const auto& file : RawFiles(ReadAll(untouched))) {
+        REQUIRE(file.codec != 3);
     }
-    REQUIRE(codecs["a.bin"] == 3);
-
-    FileSys::RealVfsFilesystem real;
-    NupContainer nup{real.OpenFile(chunked.string(), FileSys::OpenMode::Read)};
-    REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
-    REQUIRE(PackedTree(nup.GetRomFSDir(0)) == SourceTree(root / "Base/RomFS"));
-    REQUIRE(nup.VerifyIntegrity({}) == Loader::ResultStatus::Success);
-    REQUIRE(FileSys::Nup::ReadNupMetadata(chunked).has_value());
 }
 
 TEST_CASE("NUP rejects a TOC whose counts or offsets wrap", "[nup]") {
