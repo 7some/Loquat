@@ -1006,8 +1006,37 @@ bool NupContainer::ValidateDirTree() const {
     };
     // BuildDirTree expands every reference to a directory, so a directory listed by two parents
     // (or twice by one) lets a chain of them grow exponentially. Each one may have one parent.
+    std::vector<bool> reachable(dirs.size(), false);
+    std::vector<u32> pending;
+    for (const auto& package : packages) {
+        for (const u32 dir : {package.root_dir, package.exefs_dir, package.romfs_dir}) {
+            if (dir != NoDir) {
+                pending.push_back(dir);
+            }
+        }
+    }
+    while (!pending.empty()) {
+        const u32 dir = pending.back();
+        pending.pop_back();
+        if (reachable[dir]) {
+            continue;
+        }
+        reachable[dir] = true;
+        const DirNode& node = dirs[dir];
+        for (u32 slot = 0; slot < node.child_count; ++slot) {
+            const u32 child = children[static_cast<std::size_t>(node.first_child) + slot];
+            if (child < dirs.size()) {
+                pending.push_back(child);
+            }
+        }
+    }
+
     std::vector<bool> listed(dirs.size(), false);
-    for (const DirNode& node : dirs) {
+    for (u32 dir = 0; dir < dirs.size(); ++dir) {
+        if (!reachable[dir]) {
+            continue;
+        }
+        const DirNode& node = dirs[dir];
         for (u32 slot = 0; slot < node.child_count; ++slot) {
             const u32 child = children[static_cast<std::size_t>(node.first_child) + slot];
             if (child >= dirs.size()) {

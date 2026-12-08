@@ -14,6 +14,16 @@ Facts behind the ports in this batch that the code does not show.
 
 `memcpy` takes no null pointers, not even for zero bytes. An empty `std::span` can hold one, so `PutBytes` skips the copy. Only UBSan shows it.
 
+## NUP directory parents (`NupContainer::ValidateDirTree`)
+
+`BuildDirTree` expands every reference to a directory, so a chain of directories listed by two
+parents grows exponentially; the reader rejects such a directory. Only directories reachable from a
+package's root, ExeFS or RomFS directory count. Real dumps carry unreachable directory records that
+list children of the real tree: the Breath of the Wild NUP (01007EF00011E000, five packages) has
+three of them, and its reachable tree has no directory with two parents. `BuildDirTree` never
+visits an unreachable record, so it cannot cause the blow-up. The cycle and depth checks still
+cover every record.
+
 ## Play time (`src/frontend_common/play_time_manager.cpp`)
 
 `pdm:qry`'s `IQueryService` keeps its own `PlayTimeManager`, which reads `playtime.bin` when the services start and never changes it. The frontend's manager records the session and saves it when the game stops. Closing the services ran the destructor of `pdm:qry`'s manager, which used to save unconditionally and wrote the boot-time values over the session just saved. Only a manager that changed the database (`modified`) saves on destruction.

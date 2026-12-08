@@ -970,6 +970,58 @@ TEST_CASE("NUP rejects a directory listed by more than one parent", "[nup]") {
             }) == Loader::ResultStatus::ErrorNUPBadFormat);
 }
 
+namespace {
+
+u64 DirRecordNamed(const std::string& buf, u64 toc, std::string_view name) {
+    const u64 dirs = toc + 0x30 + Le(buf, toc + 0x04, 4) * 0x40;
+    const u64 pool = toc + Le(buf, toc + 0x18, 8);
+    for (u64 i = 0; i < Le(buf, toc + 0x08, 8); ++i) {
+        const u64 record = dirs + i * 0x18;
+        if (buf.substr(pool + Le(buf, record, 4), Le(buf, record + 0x04, 4)) == name) {
+            return record;
+        }
+    }
+    FAIL("no directory named " << name);
+    return 0;
+}
+
+}
+
+TEST_CASE("NUP rejects nested directories that share children", "[nup]") {
+    TempDir t;
+    const auto root = t.path / "Game";
+    MakeDump(root);
+    const auto archive = t.path / "Game.nup";
+    REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
+
+    REQUIRE(StatusAfterPatch(ReadAll(archive), [](std::string& buf, u64 toc) {
+                const u64 copy = DirRecordNamed(buf, toc, "copy");
+                const u64 system = DirRecordNamed(buf, toc, "System");
+                SetLe(buf, copy + 0x08, Le(buf, system + 0x08, 4), 4);
+                SetLe(buf, copy + 0x0C, Le(buf, system + 0x0C, 4), 4);
+            }) == Loader::ResultStatus::ErrorNUPBadFormat);
+}
+
+TEST_CASE("NUP accepts unreachable directories that share children", "[nup]") {
+    TempDir t;
+    const auto root = t.path / "Game";
+    MakeDump(root);
+    const auto archive = t.path / "Game.nup";
+    REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
+
+    REQUIRE(StatusAfterPatch(ReadAll(archive), [](std::string& buf, u64 toc) {
+                const u64 dirs = toc + 0x30 + Le(buf, toc + 0x04, 4) * 0x40;
+                const u64 root_dir = Le(buf, toc + 0x30 + 0x08, 4);
+                const u64 exefs_dir = Le(buf, toc + 0x30 + 0x0C, 4);
+                const u64 romfs_dir = Le(buf, toc + 0x30 + 0x10, 4);
+                const u64 root_record = dirs + root_dir * 0x18;
+                const u64 romfs_record = dirs + romfs_dir * 0x18;
+                SetLe(buf, toc + 0x30 + 0x08, exefs_dir, 4);
+                SetLe(buf, root_record + 0x08, Le(buf, romfs_record + 0x08, 4), 4);
+                SetLe(buf, root_record + 0x0C, Le(buf, romfs_record + 0x0C, 4), 4);
+            }) == Loader::ResultStatus::Success);
+}
+
 TEST_CASE("NUP marks updates standalone when the dump has no base", "[nup]") {
     TempDir t;
     const auto root = t.path / "Game";
