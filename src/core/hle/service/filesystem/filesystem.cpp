@@ -369,6 +369,13 @@ std::vector<u64> FileSystemController::ListProcessBootContent(
                                      : std::vector<u64>{};
 }
 
+std::vector<u64> FileSystemController::ListProcessUpgradePacks(ProcessId process_id) {
+    std::scoped_lock lk{registration_lock};
+    const auto it = registrations.find(process_id);
+    return it != registrations.end() ? it->second.romfs_factory->ListBootUpgradePacks()
+                                     : std::vector<u64>{};
+}
+
 Result FileSystemController::OpenProcess(
     ProgramId* out_program_id, std::shared_ptr<SaveDataController>* out_save_data_controller,
     std::shared_ptr<RomFsController>* out_romfs_controller, ProcessId process_id) {

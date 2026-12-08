@@ -84,6 +84,14 @@ static std::vector<u64> AccumulateAOCTitleIDs(Core::System& system, u64 process_
     return add_on_content;
 }
 
+static std::vector<u64> ListCallerAddOnContent(Core::System& system,
+                                               const ClientProcessId& process_id) {
+    if (IsCallerDlcDisabled(system, process_id)) {
+        return system.GetFileSystemController().ListProcessUpgradePacks(*process_id);
+    }
+    return AccumulateAOCTitleIDs(system, *process_id);
+}
+
 IAddOnContentManager::IAddOnContentManager(Core::System& system_)
     : ServiceFramework{system_, "aoc:u"},
       service_context{system_, "aoc:u"} {
@@ -128,13 +136,8 @@ Result IAddOnContentManager::CountAddOnContent(Out<u32> out_count, ClientProcess
 
     const auto current = GetCallerBaseTitleID(system, process_id);
 
-    if (IsCallerDlcDisabled(system, process_id)) {
-        *out_count = 0;
-        R_SUCCEED();
-    }
-
     // The service outlives a single boot; pick up add-on content registered by the current load.
-    const auto add_on_content = AccumulateAOCTitleIDs(system, *process_id);
+    const auto add_on_content = ListCallerAddOnContent(system, process_id);
     *out_count = static_cast<u32>(
         std::count_if(add_on_content.begin(), add_on_content.end(),
                       [current](u64 tid) { return CheckAOCTitleIDMatchesBase(tid, current); }));
@@ -151,15 +154,12 @@ Result IAddOnContentManager::ListAddOnContent(Out<u32> out_count,
     const auto current = GetCallerBaseTitleID(system, process_id);
 
     std::vector<u32> out;
-    if (!IsCallerDlcDisabled(system, process_id)) {
-        const auto add_on_content = AccumulateAOCTitleIDs(system, *process_id);
-        for (u64 content_id : add_on_content) {
-            if (FileSys::GetBaseTitleID(content_id) != current) {
-                continue;
-            }
-
-            out.push_back(static_cast<u32>(FileSys::GetAOCID(content_id)));
+    for (u64 content_id : ListCallerAddOnContent(system, process_id)) {
+        if (FileSys::GetBaseTitleID(content_id) != current) {
+            continue;
         }
+
+        out.push_back(static_cast<u32>(FileSys::GetAOCID(content_id)));
     }
 
     LOG_INFO(Service_AOC, "{} add-on content entries for {:016X}", out.size(), current);

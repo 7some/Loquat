@@ -45,6 +45,7 @@ struct BootContent {
     u64 title_id{};
     ContentRecordType type{};
     VirtualDir romfs;
+    bool upgrade_pack{};
 };
 
 /// File system interface to the RomFS archive
@@ -56,6 +57,7 @@ public:
 
     void SetBootContent(std::vector<BootContent> entries);
     [[nodiscard]] std::vector<u64> ListBootContent(ContentRecordType type) const;
+    [[nodiscard]] std::vector<u64> ListBootUpgradePacks() const;
     [[nodiscard]] VirtualFile OpenBootContent(u64 title_id, ContentRecordType type) const;
 
     void SetPackedUpdate(VirtualFile packed_update_raw);

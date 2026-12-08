@@ -85,6 +85,17 @@ std::vector<u64> RomFSFactory::ListBootContent(ContentRecordType type) const {
     return ids;
 }
 
+std::vector<u64> RomFSFactory::ListBootUpgradePacks() const {
+    std::scoped_lock lk{boot_content_mutex};
+    std::vector<u64> ids;
+    for (const auto& entry : boot_content) {
+        if (entry.upgrade_pack) {
+            ids.push_back(entry.title_id);
+        }
+    }
+    return ids;
+}
+
 VirtualFile RomFSFactory::OpenBootContent(u64 title_id, ContentRecordType type) const {
     std::scoped_lock lk{boot_content_mutex};
     if (const auto it = boot_content_romfs.find({title_id, type}); it != boot_content_romfs.end()) {

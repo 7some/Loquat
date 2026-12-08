@@ -113,3 +113,31 @@ implemented:
    logs `saved index 0` and the complete device list on the same line, so a software renderer at
    index 0 is already visible without adding a special-case branch (which would also have to guard
    against software-only systems where `best == 0`).
+
+## Amendment 2026-12-08: upgrade pack in the Add-ons tab and under the DLC toggle (Orca item 288)
+
+The upgrade pack is also an add-on package, so `AppLoader_NUP::ReadEmbeddedPatches` listed it as
+a switchable `DLC (embedded)` row (TotK `0400F2C0115B6001` with `0100F2C0115B7001`, which has no
+classic DLC). Switching that row off removed the pack from the boot content and made
+`aoc:u` `CountAddOnContent` / `ListAddOnContent` report nothing, while `ReadRomFS` still layered
+it. The toggle disabled half of the pack. The BotW Switch 2 Edition also reads its upgrade pack
+`01007EF00011F003` as add-on content, and item 266 found that pack mandatory, so it cannot be
+switched off on its own either.
+
+Decision: the pack that `FindUpgradePack` selects belongs to the Switch 2 Edition, like its
+RomFS layering above.
+
+- `ReadEmbeddedPatches` reports it as an informational `PatchType::Edition` row
+  `Switch 2 Upgrade Pack` (Qt shows `Switch 2 Upgrade Pack (embedded)` with its version and no
+  checkbox) and leaves it out of the `DLC` rows. Add-ons without the marker (BotW `F001`/`F002`)
+  stay `DLC (embedded)`.
+- `RegisterProcessRomFS` always registers the pack as boot content and flags it
+  (`BootContent::upgrade_pack`). The `DLC` toggle removes only unflagged add-ons.
+- With `DLC` switched off, `aoc:u` lists only the flagged upgrade packs of the calling process
+  (`FileSystemController::ListProcessUpgradePacks`) instead of nothing. Installed and other
+  loaders' DLC stay hidden as before, since nothing else sets the flag.
+
+Verification: three `[nup-upgrade-pack]` cases in `src/tests/core/nup_writer.cpp` (pack only,
+plain DLC only, both) check rows, the program RomFS and `aoc:u` count and list with `DLC` on and
+off. Against the previous code, the pack-only and the combined case fail and the plain DLC case
+passes.

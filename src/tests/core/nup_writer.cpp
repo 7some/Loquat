@@ -7089,6 +7089,166 @@ TEST_CASE("NUP keeps non-upgrade add-on content out of the program RomFS",
     }
 }
 
+namespace {
+
+constexpr u64 EditionProgramId = TitleId + 1;
+constexpr u64 UpgradePackId = 0x0100ABCD00011001ULL;
+constexpr u64 PlainDlcId = 0x0100ABCD00011002ULL;
+
+fs::path PackEditionWithAddons(const fs::path& dir, bool upgrade_pack, bool plain_dlc) {
+    const auto root = dir / "dump";
+    Put(root / "base/exefs/main", "main");
+    Put(root / "base/exefs/main.npdm", Npdm(EditionProgramId));
+    Put(root / "base/romfs/title.bin", "base title");
+    if (upgrade_pack) {
+        Put(root / "dlc/0100ABCD00011001/0/romfs/System/AoCUpgradeVersion.txt", "120");
+        Put(root / "dlc/0100ABCD00011001/0/romfs/title.bin", "pack title");
+    }
+    if (plain_dlc) {
+        Put(root / "dlc/0100ABCD00011002/65536/romfs/dlc.bin", "dlc data");
+    }
+    const auto archive = dir / "game.nup";
+    REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
+    return archive;
+}
+
+struct EditionAddons {
+    std::vector<std::string> rows;
+    std::vector<u32> listed;
+    u32 counted{};
+    std::optional<std::string> title;
+};
+
+EditionAddons BootEditionAddons(const fs::path& archive, bool dlc_disabled) {
+    auto& disabled = Settings::values.disabled_addons[EditionProgramId];
+    const auto saved = disabled;
+    disabled = dlc_disabled ? std::vector<std::string>{"DLC"} : std::vector<std::string>{};
+    SCOPE_EXIT {
+        disabled = saved;
+    };
+
+    EditionAddons out;
+    FileSys::RealVfsFilesystem real;
+    Loader::AppLoader_NUP loader{real.OpenFile(archive.string(), FileSys::OpenMode::Read)};
+    for (const auto& patch : loader.ReadEmbeddedPatches()) {
+        if (patch.type == FileSys::PatchType::Edition || patch.type == FileSys::PatchType::DLC) {
+            out.rows.push_back(fmt::format(
+                "{} {} {:016X} {}", patch.type == FileSys::PatchType::DLC ? "dlc" : "info",
+                patch.name, patch.title_id, patch.enabled ? "on" : "off"));
+        }
+    }
+    FileSys::VirtualFile romfs_file;
+    REQUIRE(loader.ReadRomFS(romfs_file) == Loader::ResultStatus::Success);
+    if (const auto file = FileSys::ExtractRomFS(romfs_file)->GetFile("title.bin")) {
+        out.title = Read(file);
+    }
+
+    ScopedSystemTestContext environment;
+    Core::System system;
+    system.Initialize();
+    auto& kernel = system.Kernel();
+    Kernel::KThread bootstrap{kernel};
+    REQUIRE(Kernel::KThread::InitializeDummyThread(system, &bootstrap, nullptr).IsSuccess());
+    kernel.SetCurrentEmuThread(&bootstrap);
+    kernel.Initialize();
+    SCOPE_EXIT {
+        system.CoreTiming().ClearPendingEvents();
+        kernel.Shutdown();
+        kernel.SetCurrentEmuThread(nullptr);
+        kernel.UnregisterKernelObject(&bootstrap);
+    };
+    auto* process = Kernel::KProcess::Create(kernel);
+    Kernel::Svc::CreateProcessParameter params{};
+    params.program_id = EditionProgramId;
+    REQUIRE(process->Initialize(kernel, params, kernel.GetSystemResourceLimit(), false)
+                .IsSuccess());
+    Kernel::KProcess::Register(kernel, process);
+    kernel.AppendNewProcess(process);
+    SCOPE_EXIT {
+        kernel.RemoveProcess(process);
+        process->Close(kernel);
+    };
+    const u64 pid = process->GetProcessId();
+    REQUIRE(loader.RegisterProcessRomFS(system, pid).IsSuccess());
+    SCOPE_EXIT {
+        system.GetFileSystemController().UnregisterProcess(pid);
+    };
+
+    Service::AOC::IAddOnContentManager aoc{system};
+    REQUIRE(aoc.CountAddOnContent(&out.counted, {pid}).IsSuccess());
+    std::array<u32, 8> ids{};
+    u32 listed{};
+    REQUIRE(aoc.ListAddOnContent(&listed,
+                                 std::span<u8>{reinterpret_cast<u8*>(ids.data()), sizeof(ids)},
+                                 0, static_cast<u32>(ids.size()), {pid})
+                .IsSuccess());
+    out.listed.assign(ids.begin(), ids.begin() + listed);
+    return out;
+}
+
+}
+
+TEST_CASE("NUP shows a Switch 2 Edition's upgrade pack as part of the edition, not as DLC",
+          "[nup][nup-upgrade-pack]") {
+    TempDir tmp;
+    const auto archive = PackEditionWithAddons(tmp.path, true, false);
+    const std::vector<std::string> rows{
+        "info Switch 2 Edition 0400ABCD00010001 on",
+        "info Switch 2 Upgrade Pack 0100ABCD00011001 on",
+    };
+
+    for (const bool dlc_disabled : {false, true}) {
+        CAPTURE(dlc_disabled);
+        const auto addons = BootEditionAddons(archive, dlc_disabled);
+        CHECK(addons.rows == rows);
+        CHECK(addons.title == "pack title");
+        CHECK(addons.counted == 1);
+        CHECK(addons.listed == std::vector<u32>{UpgradePackId & 0x7FF});
+    }
+}
+
+TEST_CASE("NUP keeps a Switch 2 Edition's plain DLC switchable", "[nup][nup-upgrade-pack]") {
+    TempDir tmp;
+    const auto archive = PackEditionWithAddons(tmp.path, false, true);
+
+    const auto enabled = BootEditionAddons(archive, false);
+    CHECK(enabled.rows == std::vector<std::string>{"info Switch 2 Edition 0400ABCD00010001 on",
+                                                   "dlc DLC 0100ABCD00011002 on"});
+    CHECK(enabled.title == "base title");
+    CHECK(enabled.counted == 1);
+    CHECK(enabled.listed == std::vector<u32>{PlainDlcId & 0x7FF});
+
+    const auto disabled = BootEditionAddons(archive, true);
+    CHECK(disabled.rows == std::vector<std::string>{"info Switch 2 Edition 0400ABCD00010001 on",
+                                                    "dlc DLC 0100ABCD00011002 off"});
+    CHECK(disabled.counted == 0);
+    CHECK(disabled.listed.empty());
+}
+
+TEST_CASE("NUP switches off a Switch 2 Edition's DLC without its upgrade pack",
+          "[nup][nup-upgrade-pack]") {
+    TempDir tmp;
+    const auto archive = PackEditionWithAddons(tmp.path, true, true);
+
+    const auto enabled = BootEditionAddons(archive, false);
+    CHECK(enabled.rows ==
+          std::vector<std::string>{"info Switch 2 Edition 0400ABCD00010001 on",
+                                   "info Switch 2 Upgrade Pack 0100ABCD00011001 on",
+                                   "dlc DLC 0100ABCD00011002 on"});
+    CHECK(enabled.title == "pack title");
+    CHECK(enabled.counted == 2);
+    CHECK(enabled.listed == std::vector<u32>{UpgradePackId & 0x7FF, PlainDlcId & 0x7FF});
+
+    const auto disabled = BootEditionAddons(archive, true);
+    CHECK(disabled.rows ==
+          std::vector<std::string>{"info Switch 2 Edition 0400ABCD00010001 on",
+                                   "info Switch 2 Upgrade Pack 0100ABCD00011001 on",
+                                   "dlc DLC 0100ABCD00011002 off"});
+    CHECK(disabled.title == "pack title");
+    CHECK(disabled.counted == 1);
+    CHECK(disabled.listed == std::vector<u32>{UpgradePackId & 0x7FF});
+}
+
 TEST_CASE("NUP removes only Orchid temporary spill files left by earlier runs",
           "[nup][nup_spill_cleanup]") {
     TempDir t;

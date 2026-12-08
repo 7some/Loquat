@@ -477,10 +477,18 @@ Result AppLoader_NUP::RegisterProcessRomFS(Core::System& system, u64 process_id)
     const u64 addon_application_id = nacp_file && nacp_file->GetDLCBaseTitleId() != 0
                                          ? FileSys::GetBaseTitleID(nacp_file->GetDLCBaseTitleId())
                                          : base_title_id;
+    const auto upgrade_pack = nup->FindUpgradePack(base_title_id);
+    const auto upgrade_pack_id =
+        upgrade_pack ? std::optional{FileSys::WithPlatformOf(
+                           nup->GetPackages()[*upgrade_pack].title_id, addon_application_id)}
+                     : std::nullopt;
+    const bool dlc_enabled = !FileSys::IsAddonDisabled(base_title_id, "DLC");
     std::vector<FileSys::BootContent> boot_content;
-    if (!FileSys::IsAddonDisabled(base_title_id, "DLC")) {
-        for (auto& [id, romfs] : nup->GetAddonRomFS(addon_application_id)) {
-            boot_content.push_back({id, FileSys::ContentRecordType::Data, std::move(romfs)});
+    for (auto& [id, romfs] : nup->GetAddonRomFS(addon_application_id)) {
+        const bool is_upgrade_pack = id == upgrade_pack_id;
+        if (dlc_enabled || is_upgrade_pack) {
+            boot_content.push_back(
+                {id, FileSys::ContentRecordType::Data, std::move(romfs), is_upgrade_pack});
         }
     }
     for (auto& [id, romfs] : nup->GetSiblingProgramRomFS(base_index)) {
@@ -560,9 +568,24 @@ std::vector<FileSys::Patch> AppLoader_NUP::ReadEmbeddedPatches() const {
     const u64 application_id = nacp_file && nacp_file->GetDLCBaseTitleId() != 0
                                    ? FileSys::GetBaseTitleID(nacp_file->GetDLCBaseTitleId())
                                    : base_title_id;
+    const auto upgrade_pack = nup->FindUpgradePack(base_title_id);
+    if (upgrade_pack) {
+        const auto& package = packages[*upgrade_pack];
+        patches.push_back({.enabled = true,
+                           .name = "Switch 2 Upgrade Pack",
+                           .version = DecodeVersion(package.version),
+                           .type = FileSys::PatchType::Edition,
+                           .program_id = base_title_id,
+                           .title_id = package.title_id,
+                           .source = FileSys::PatchSource::Embedded,
+                           .numeric_version = package.version});
+    }
     const bool dlc_enabled = !FileSys::IsAddonDisabled(base_title_id, "DLC");
     for (const auto index : nup->FindAddonPackages(application_id)) {
         const auto& package = packages[index];
+        if (upgrade_pack && package.title_id == packages[*upgrade_pack].title_id) {
+            continue;
+        }
         patches.push_back({.enabled = dlc_enabled,
                            .name = "DLC",
                            .version = fmt::format("{}", package.title_id & 0x7FF),

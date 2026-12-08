@@ -76,6 +76,7 @@ public:
     void UnregisterProcess(ProcessId process_id);
     Result SetProcessBootContent(ProcessId process_id, std::vector<FileSys::BootContent> entries);
     std::vector<u64> ListProcessBootContent(ProcessId process_id, FileSys::ContentRecordType type);
+    std::vector<u64> ListProcessUpgradePacks(ProcessId process_id);
     Result OpenProcess(ProgramId* out_program_id,
                        std::shared_ptr<SaveDataController>* out_save_data_controller,
                        std::shared_ptr<RomFsController>* out_romfs_controller,
