@@ -11041,8 +11041,8 @@ bfe81d105 intellq/Lichii: not for Orchid: restores the separate render window ge
 b8dedbcc9 intellq/Lichii: not for Orchid: follow-up of 504be7df4a and 7be2b8aaf4, which make settings pages scrollable on Linux; Orchid's configuration dialog already shows a scroll bar on its General page
 48d3f61f6 intellq/Lichii: not for Orchid: follow-up of b8dedbcc9, same series as 504be7df4a and 7be2b8aaf4
 6d491dce1 QuincyForbes/Lichii: not applicable: dynarmic arm64 backend only; Orchid ships x86-64 builds, so the fix cannot be compiled or run on the test host
-d28cc662c QuincyForbes/Lichii: covered: same patch as 05ca85f28, ported as 73b6ed2f94
-ea7478f3c QuincyForbes/Lichii: covered: same patch as 05ca85f28, ported as 73b6ed2f94
+d28cc662c QuincyForbes/Lichii: covered: 05ca85f28 plus 128-byte alignment on Apple arm64, which Orchid does not build; ported as 73b6ed2f94
+ea7478f3c QuincyForbes/Lichii: covered: 05ca85f28 plus 128-byte alignment on Apple arm64, which Orchid does not build; ported as 73b6ed2f94
 b3cb3e83a zejiran/Lichii: not for Orchid: shortens the guest core idle spin that cost 20 % of the guest cores in Mario Kart World (out of scope, GPU hang risk); __sched_yield is 0.15 % of the samples of a 25 s Wonder profile
 504be7df4a intellq/Lichii: not for Orchid: makes the Graphics settings page scrollable on Linux; Orchid's configuration dialog already shows a scroll bar (checked on the private display with the Configure dialog)
 7be2b8aaf4 intellq/Lichii: not for Orchid: wraps the other configuration pages in the same scroll area as 504be7df4a, which Orchid does not need

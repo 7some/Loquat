@@ -49,9 +49,10 @@ turned down.
 - Ported: `05ca85f28` (one cache line per processor in the exclusive monitor). The hidden test
   `[.jit_exclusive_reservation_benchmark]` measures LDADDAL through the fastmem path: four threads
   on a word each go from 72-83 ns to 7-8 ns per iteration, four threads on one word from 431-547
-  to 275-290 ns. The mutation runner skips `src/dynarmic`; six manual mutants of the monitor (inverted
-  check, value slot 0, no-op `Clear`, no-op `ClearProcessor`, `CheckAndClear` keeping other
-  reservations) all fail the test.
+  to 275-290 ns. The mutation runner skips `src/dynarmic`; seven manual mutants of the monitor (inverted
+  check, value written through slot 0, value read through slot 0, no-op `Clear`, no-op
+  `ClearProcessor`, `CheckAndClear` keeping other reservations, the x64 friend header ignoring the
+  index) all fail the test.
 - Ported: `7fcfb6412` (barrier and dispatch in one scheduler command). Wonder is at the 60 fps cap
   with and without it (16.665 ms mean frame work, median difference 0.006 %), so the change is
   neutral there; Yoshi renders the same scene with the same log error groups.
@@ -62,5 +63,5 @@ turned down.
   compile stalls and cannot be measured on the RADV test host.
 - Turned down as policy: Delio Azeredo's Linux Qt series. The window commits change what Orchid
   does at boot (no forced 1280x720 resize, fullscreen not restored), the Any-device commit adds a
-  900-line input factory without a reproduced Orchid report, and the scroll commits make settings pages
+  input factory of 348 lines without a reproduced Orchid report, and the scroll commits make settings pages
   scrollable, which Orchid's configuration dialog already is.
