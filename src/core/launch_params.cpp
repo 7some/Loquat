@@ -45,6 +45,7 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
         {"filter", no_argument, 0, 'x'},
         {"pack-nup", required_argument, 0, 'N'},
         {"extract-nup", required_argument, 0, 'X'},
+        {"nup-chunked", no_argument, 0, 'C'},
         {0, 0, 0, 0},
         // clang-format on
     };
@@ -88,6 +89,9 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
                 break;
             case 'X':
                 p.extract_nup_source = std::string(optarg);
+                break;
+            case 'C':
+                p.nup_chunked = true;
                 break;
             case 'i': {
                 p.input_profile = std::string(optarg);
@@ -237,7 +241,8 @@ void ApplyLaunchParams(LaunchParams const& lp) noexcept {
             "--pack-nup <dump> [<out.nup>]"
             " Pack a loose dump with all its updates and DLC into a NUP file and exit\n"
             "--extract-nup <in.nup> [<folder>]"
-            " Extract and verify every package of a NUP file and exit\n",
+            " Extract and verify every package of a NUP file and exit\n"
+            "--nup-chunked         With --pack-nup: store members as zstd-chunked (64 KiB blocks)\n",
             lp.argv0
         );
     }

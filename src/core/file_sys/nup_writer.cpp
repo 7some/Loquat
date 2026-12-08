@@ -63,6 +63,9 @@ constexpr u8 KindAddon = 2;
 constexpr u8 FlagStandaloneUpdate = 0x01;
 constexpr u8 CodecRaw = 0;
 constexpr u8 CodecZstd = 1;
+constexpr u8 CodecChunked = 3;
+constexpr size_t ChunkSize = 64 * 1024;
+constexpr u32 ChunkRawFlag = 0x80000000;
 
 constexpr u16 TlvNpdm = 0x0001;
 constexpr u16 TlvNacp = 0x0002;
@@ -1454,6 +1457,63 @@ private:
         return drain(empty, ZSTD_e_end);
     }
 
+    bool WriteChunked(Common::FS::IOFile& in, u64 size, u64 start, u64& stored) {
+        auto& zstd = Compressor();
+        const u64 blocks = (size + ChunkSize - 1) / ChunkSize;
+        const u64 table_bytes = blocks * sizeof(u32);
+        if (table_bytes >= size) {
+            return false;
+        }
+        std::vector<u8> table(static_cast<size_t>(table_bytes));
+        std::vector<u8> pending;
+        pending.reserve(ChunkSize);
+        std::vector<u8> packed(ZSTD_compressBound(ChunkSize));
+        WriteZeros(table_bytes);
+        stored = table_bytes;
+        u64 block = 0;
+        bool fits = true;
+        const auto flush = [&] {
+            const size_t n = ZSTD_compress2(zstd.get(), packed.data(), packed.size(),
+                                            pending.data(), pending.size());
+            if (ZSTD_isError(n)) {
+                throw PackError(PackResult::IoError,
+                                std::string{"zstd: "} + ZSTD_getErrorName(n));
+            }
+            const bool raw = n >= pending.size();
+            const size_t len = raw ? pending.size() : n;
+            const u32 entry = static_cast<u32>(len) | (raw ? ChunkRawFlag : 0);
+            std::memcpy(table.data() + block * sizeof(u32), &entry, sizeof(entry));
+            Write(raw ? pending.data() : packed.data(), len);
+            stored += len;
+            ++block;
+            pending.clear();
+            return stored < size;
+        };
+        hash.Reset();
+        ReadSource(in, size, [&](const u8* data, size_t n) {
+            hash.Update(data, n);
+            while (n > 0) {
+                const size_t take = std::min(n, ChunkSize - pending.size());
+                pending.insert(pending.end(), data, data + take);
+                data += take;
+                n -= take;
+                if (pending.size() == ChunkSize && !(fits = flush())) {
+                    return false;
+                }
+            }
+            return true;
+        });
+        if (fits && !pending.empty()) {
+            fits = flush();
+        }
+        if (!fits) {
+            return false;
+        }
+        Seek(start);
+        Write(table.data(), table.size());
+        return true;
+    }
+
     void PackFile(size_t index) {
         const auto source = SourceOf(index);
         Common::FS::IOFile in{source, Common::FS::FileAccessMode::Read};
@@ -1491,11 +1551,12 @@ private:
         extent.offset = start;
 
         bool compressed = false;
-        if (extent.size <= options.raw_threshold && options.zstd_level > 0) {
+        if ((options.chunked || extent.size <= options.raw_threshold) && options.zstd_level > 0) {
             u64 stored = 0;
-            compressed = WriteCompressed(in, extent.size, stored);
+            compressed = options.chunked ? WriteChunked(in, extent.size, start, stored)
+                                         : WriteCompressed(in, extent.size, stored);
             if (compressed) {
-                extent.codec = CodecZstd;
+                extent.codec = options.chunked ? CodecChunked : CodecZstd;
                 extent.stored_size = stored;
                 extent.sha256 = hash.Final();
             }

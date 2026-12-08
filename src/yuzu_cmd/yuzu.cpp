@@ -298,12 +298,12 @@ static bool RunNupJob(const std::filesystem::path& result_path, const char* verb
 }
 
 // eden-cli --pack-nup <dump> [<out.nup>]; the output defaults to <dump>.nup next to the dump.
-static bool PackNup(const std::string& source, const std::string& output) {
+static bool PackNup(const std::string& source, const std::string& output, bool chunked) {
     const auto dump_root = Utf8Path(source);
     const auto archive =
         output.empty() ? FileSys::Nup::DefaultArchivePath(dump_root) : Utf8Path(output);
     return RunNupJob(archive, "Packing", [&](const auto& progress, std::string* error) {
-        return FileSys::Nup::PackDump(dump_root, archive, {}, progress, &pack_nup_cancel, error);
+        return FileSys::Nup::PackDump(dump_root, archive, {.chunked = chunked}, progress, &pack_nup_cancel, error);
     });
 }
 
@@ -370,7 +370,7 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     Core::ApplyLaunchParams(lp);
 
     if (lp.pack_nup_source) {
-        return PackNup(*lp.pack_nup_source, lp.filepath) ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
+        return PackNup(*lp.pack_nup_source, lp.filepath, lp.nup_chunked) ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
     }
     if (lp.extract_nup_source) {
         return ExtractNup(*lp.extract_nup_source, lp.filepath) ? SDL_APP_SUCCESS

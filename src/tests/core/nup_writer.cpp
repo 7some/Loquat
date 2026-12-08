@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <thread>
 #include <filesystem>
 #include <fstream>
@@ -21,6 +22,7 @@
 #include <fmt/format.h>
 #include <openssl/evp.h>
 #ifndef _WIN32
+#include <fcntl.h>
 #include <unistd.h>
 #endif
 
@@ -610,6 +612,141 @@ TEST_CASE("NUP reads zstd members above the memory cache through a temporary fil
         REQUIRE(nup.VerifyIntegrity({}) == Loader::ResultStatus::Success);
     }
     REQUIRE(std::distance(fs::directory_iterator(spill_dir), fs::directory_iterator{}) == 0);
+}
+
+TEST_CASE("NUP codec 3 packs 64 KiB blocks and reads them at any offset", "[nup]") {
+    TempDir t;
+    const auto root = t.path / "Game";
+    MakeDump(root);
+    std::string text;
+    u32 x = 11;
+    while (text.size() < 5 * 65536 + 1234) {
+        x = x * 1664525 + 1013904223;
+        text += std::string(1 + (x >> 29), static_cast<char>('a' + ((x >> 24) & 7)));
+    }
+    std::string noise(3 * 65536 + 77, '\0');
+    for (auto& c : noise) {
+        x = x * 1664525 + 1013904223;
+        c = static_cast<char>(x >> 24);
+    }
+    std::string mixed = text.substr(0, 2 * 65536) + noise.substr(0, 65536) + text.substr(0, 1000);
+    Put(root / "Base/RomFS/text.bin", text);
+    Put(root / "Base/RomFS/noise.bin", noise);
+    Put(root / "Base/RomFS/mixed.bin", mixed);
+    Put(root / "Base/RomFS/tiny.bin", std::string(100, 'z'));
+    const auto archive = t.path / "Game.nup";
+    FileSys::Nup::PackOptions options{.chunked = true};
+    REQUIRE(FileSys::Nup::PackDump(root, archive, options) == FileSys::Nup::PackResult::Success);
+    std::map<std::string, int> codecs;
+    for (const auto& file : RawFiles(ReadAll(archive))) {
+        codecs[file.name] = file.codec;
+    }
+    REQUIRE(codecs["text.bin"] == 3);
+    REQUIRE(codecs["mixed.bin"] == 3);
+    REQUIRE(codecs["noise.bin"] == 0);
+
+    FileSys::RealVfsFilesystem real;
+    NupContainer nup{real.OpenFile(archive.string(), FileSys::OpenMode::Read)};
+    REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+    REQUIRE(PackedTree(nup.GetRomFSDir(0)) == SourceTree(root / "Base/RomFS"));
+    REQUIRE(nup.VerifyIntegrity({}) == Loader::ResultStatus::Success);
+
+    std::mt19937 rng{5};
+    for (const auto& [name, content] : {std::pair{"text.bin", text}, std::pair{"mixed.bin", mixed}}) {
+        const auto file = nup.GetRomFSDir(0)->GetFile(name);
+        REQUIRE(file != nullptr);
+        for (int i = 0; i < 300; ++i) {
+            const size_t offset = rng() % (content.size() + 10);
+            const size_t length = 1 + rng() % 150000;
+            std::string got(length, '\0');
+            const size_t count = file->Read(reinterpret_cast<u8*>(got.data()), length, offset);
+            const size_t expected =
+                offset >= content.size() ? 0 : std::min(length, content.size() - offset);
+            REQUIRE(count == expected);
+            REQUIRE(got.compare(0, count, content, offset, count) == 0);
+        }
+    }
+}
+
+TEST_CASE("NUP random reads on compressed members", "[.nupbench]") {
+    const char* path = std::getenv("NUP_BENCH_FILE");
+    REQUIRE(path != nullptr);
+    const char* reads_env = std::getenv("NUP_BENCH_READS");
+    const int reads = reads_env ? std::atoi(reads_env) : 20000;
+    using Clock = std::chrono::steady_clock;
+    const auto drop_cache = [&] {
+#ifdef __linux__
+        const int fd = ::open(path, O_RDONLY);
+        if (fd >= 0) {
+            ::posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+            ::close(fd);
+        }
+#endif
+    };
+    const auto run = [&](bool cold) {
+        if (cold) {
+            drop_cache();
+        }
+        FileSys::RealVfsFilesystem real;
+        const auto t_open = Clock::now();
+        NupContainer nup{real.OpenFile(path, FileSys::OpenMode::Read)};
+        REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+        const double open_ms =
+            std::chrono::duration<double, std::milli>(Clock::now() - t_open).count();
+        const auto codecs = nup.MemberCodecs();
+        std::map<std::string, FileSys::VirtualFile> members;
+        for (std::size_t p = 0; p < 16; ++p) {
+            nup.ForEachMember(p, [&](const std::string& member, const std::string&,
+                                     const FileSys::VirtualFile& file, const auto& sha) {
+                if (file != nullptr && file->GetSize() >= 4096 && codecs.at(sha) != 0) {
+                    members.emplace(fmt::format("{}:{}", p, member), file);
+                }
+                return true;
+            });
+        }
+        std::vector<std::pair<FileSys::VirtualFile, u64>> list;
+        u64 total = 0;
+        for (const auto& [name, file] : members) {
+            list.emplace_back(file, total);
+            total += file->GetSize();
+        }
+        REQUIRE(total > 0);
+        std::mt19937_64 rng{1};
+        std::vector<double> us;
+        std::vector<u8> buffer(64 * 1024);
+        u64 digest = 1469598103934665603ULL;
+        u64 bytes = 0;
+        const auto t_all = Clock::now();
+        for (int i = 0; i < reads; ++i) {
+            const std::size_t length = std::size_t{4096} << (2 * (rng() % 3));
+            const u64 global = rng() % total;
+            auto it = std::upper_bound(list.begin(), list.end(), global,
+                                       [](u64 v, const auto& e) { return v < e.second; });
+            --it;
+            const auto size = it->first->GetSize();
+            const std::size_t offset = std::min<u64>(global - it->second, size - 1);
+            const auto t0 = Clock::now();
+            const auto n = it->first->Read(buffer.data(), length, offset);
+            us.push_back(std::chrono::duration<double, std::micro>(Clock::now() - t0).count());
+            bytes += n;
+            for (std::size_t k = 0; k < n; k += 61) {
+                digest = (digest ^ buffer[k]) * 1099511628211ULL;
+            }
+        }
+        const double seconds = std::chrono::duration<double>(Clock::now() - t_all).count();
+        std::sort(us.begin(), us.end());
+        std::error_code ec;
+        fmt::print("NUPBENCH {} {} archive_mb={:.1f} members={} member_mb={:.1f} open_ms={:.1f} "
+                   "reads={} read_mb={:.1f} total_s={:.3f} p50_us={:.0f} p99_us={:.0f} "
+                   "max_us={:.0f} digest={:016x}\n",
+                   cold ? "cold" : "warm", path,
+                   static_cast<double>(fs::file_size(path, ec)) / 1048576.0, list.size(),
+                   static_cast<double>(total) / 1048576.0, open_ms, reads,
+                   static_cast<double>(bytes) / 1048576.0, seconds, us[us.size() / 2],
+                   us[us.size() * 99 / 100], us.back(), digest);
+    };
+    run(true);
+    run(false);
 }
 
 TEST_CASE("NUP rejects a TOC whose counts or offsets wrap", "[nup]") {

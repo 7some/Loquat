@@ -48,6 +48,7 @@ struct PackOptions {
     int zstd_level = 3;
     // Files larger than this are always stored raw.
     u64 raw_threshold = DefaultRawThreshold;
+    bool chunked = false;
     // Overrides for the name, icon and display version found in the dump.
     Metadata metadata;
 };
