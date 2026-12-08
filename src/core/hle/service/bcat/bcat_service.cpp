@@ -14,6 +14,7 @@
 #include "core/hle/service/bcat/bcat_util.h"
 #include "core/hle/service/bcat/delivery_cache_progress_service.h"
 #include "core/hle/service/bcat/delivery_cache_storage_service.h"
+#include "core/hle/service/bcat/delivery_task_suspension_service.h"
 #include "core/hle/service/cmif_serialization.h"
 
 namespace Service::BCAT {
@@ -93,8 +94,11 @@ Result IBcatService::RequestSyncDeliveryCacheWithDirectoryName(
     R_SUCCEED();
 }
 
-Result IBcatService::RequestSuspendDeliveryTask() {
-    LOG_WARNING(Service_BCAT, "(STUBBED) called");
+Result IBcatService::RequestSuspendDeliveryTask(
+    u64 application_id, OutInterface<IDeliveryTaskSuspensionService> out_interface) {
+    LOG_WARNING(Service_BCAT, "(STUBBED) called, application_id={:016X}", application_id);
+
+    *out_interface = std::make_shared<IDeliveryTaskSuspensionService>(system);
     R_SUCCEED();
 }
 
