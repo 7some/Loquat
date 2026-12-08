@@ -120,8 +120,21 @@ TEST_CASE("Ampere register shadowing covers R2UR, uniform FMUL and FFMA, IMNMX a
     // IMNMX R217, R226, c[0x3][0x10] and IMNMX R217, R226, R220.
     CheckShadowed({{0xe2d97a17, 0x00c00400, 0x03800000, 0}}, {{16, 1}, {24, 1}});
     CheckShadowed({{0xe2d97217, 0xdc, 0x03800000, 0}}, {{16, 1}, {24, 1}, {32, 1}});
-    // LEA R217, R226, 0x8000.
-    CheckShadowed({{0xe2d97811, 0x00008000, 0x078e80ff, 0}}, {{16, 1}, {24, 1}, {64, 1}});
+    // LEA R217, R226, 0x8000 with a stray Rc field the lowering never reads.
+    CheckShadowed({{0xe2d97811, 0x00008000, 0x078e80dc, 0}}, {{16, 1}, {24, 1}});
+}
+
+TEST_CASE("Ampere LEA immediate lists its third register only in the high form",
+          "[video_core][ampere]") {
+    const auto has_third = [](Instruction instruction) {
+        const auto operands = Shader::Ampere::RegisterOperands(instruction);
+        REQUIRE(operands.has_value());
+        return std::ranges::any_of(*operands, [](const auto& operand) {
+            return operand.bit == 64 && operand.count == 1;
+        });
+    };
+    CHECK_FALSE(has_third({{0xe2d97811, 0x00008000, 0x078e80dc, 0}}));
+    CHECK(has_third({{0xe2d97811, 0x00008000, 0x078f80dc, 0}}));
 }
 
 TEST_CASE("Ampere register shadowing covers FMNMX and FADD without a register B, F2F and IDP",

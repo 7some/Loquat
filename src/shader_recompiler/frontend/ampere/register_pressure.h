@@ -244,7 +244,9 @@ inline std::optional<std::vector<RegisterOperand>> RegisterOperands(const Instru
     case 0x811: // LEA: B is the immediate in words[1]
         operand(16);
         operand(24);
-        operand(64);
+        if (input.Bits(80, 1)) {
+            operand(64);
+        }
         break;
     case 0x225:
     case 0x227:
