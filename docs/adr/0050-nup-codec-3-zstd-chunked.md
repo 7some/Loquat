@@ -1,4 +1,4 @@
-# 0049. NUP codec 3: zstd in 64 KiB blocks
+# 0050. NUP codec 3: zstd in 64 KiB blocks
 
 Status: accepted, 2026-12-08.
 
