@@ -157,20 +157,20 @@ desktop free. If a measurement requires the active desktop, report the limitatio
 requires explicit permission for that individual run. Include the private-display requirement in
 every test brief.
 
-### Every emulator run goes to the Sol test subagent
+### Every emulator run goes to the Haiku test subagent
 
 Every run that starts the emulator (boot a game, drive the `orchid` MCP, `orchid-test-run`,
 repro and diagnosis runs while debugging, screenshots, sound recordings, collecting logs, CSV
-and `summary.txt`) goes to a test subagent on GPT-6.2 Sol (`gpt-6.2-sol`), reasoning effort
-`medium` (not the default `low`), started with `delegate_task` on the Codex provider. It runs on
-the maintainer's ChatGPT subscription and spares the Claude limits.
+and `summary.txt`) goes to a test subagent on Claude Haiku 5.5 (`claude-haiku-5-5`, model
+`haiku`), started with the Agent tool (`model: haiku`) or as an Orca worker
+(`--agent claude --model haiku`), at reasoning effort `medium` where the harness lets you set
+it. Haiku is cheap, which spares the main agent's limits.
 
 - This section is the maintainer's standing, explicit request for that subagent. It holds in
   every harness, also where the harness's own rules allow subagents only when the user asks
   (Devin ran a whole debugging session's boots itself on that ground, 2026-11-19).
-- `delegate_task` is a T3 Code tool. Where it is not among your tools, call it on the `t3-code`
-  MCP server (`orchestrator_capabilities` first, for the provider and option names). If Sol
-  cannot be reached, report that and run a test yourself only with the maintainer's go-ahead.
+- If the Haiku subagent cannot be started or reached, report that and run a test yourself only
+  with the maintainer's go-ahead.
 - The main agent (Fable or Opus) writes the brief up front: game, scene, exact steps, what to
   record, return format (file paths, raw numbers, screenshot paths). While debugging, one brief
   per experiment (build, snapshot, settings, environment variables, what to wait for).
