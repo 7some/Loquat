@@ -157,28 +157,24 @@ desktop free. If a measurement requires the active desktop, report the limitatio
 requires explicit permission for that individual run. Include the private-display requirement in
 every test brief.
 
-### Every emulator run goes to the Haiku test subagent
+### Emulator runs: yourself or a Haiku test subagent
 
-Every run that starts the emulator (boot a game, drive the `orchid` MCP, `orchid-test-run`,
-repro and diagnosis runs while debugging, screenshots, sound recordings, collecting logs, CSV
-and `summary.txt`) goes to a test subagent on Claude Haiku 5.5 (`claude-haiku-5-5`, model
-`haiku`), started with the Agent tool (`model: haiku`) or as an Orca worker
-(`--agent claude --model haiku`), at reasoning effort `medium` where the harness lets you set
-it. Haiku is cheap, which spares the main agent's limits.
+Run short boots and checks yourself. Delegate a run to a test subagent on Claude Haiku 5.5
+(Agent tool with `model: haiku`, or an Orca worker `--agent claude --model haiku`, effort
+`medium` where the harness lets you set it) when it runs long, when its logs, CSVs or screenshots
+would flood your context, or when it can run in parallel with your own work. Haiku is cheap and
+keeps the raw output out of the main agent's context.
 
-- This section is the maintainer's standing, explicit request for that subagent. It holds in
-  every harness, also where the harness's own rules allow subagents only when the user asks
-  (Devin ran a whole debugging session's boots itself on that ground, 2026-11-19).
-- If the Haiku subagent cannot be started or reached, report that and run a test yourself only
-  with the maintainer's go-ahead.
-- The main agent (Fable or Opus) writes the brief up front: game, scene, exact steps, what to
-  record, return format (file paths, raw numbers, screenshot paths). While debugging, one brief
-  per experiment (build, snapshot, settings, environment variables, what to wait for).
-- The subagent returns data only. The main agent decides: regression or not, root cause, code
-  changes, whether to ship. When a screenshot decides the outcome, look at it yourself. Check fine
-  rendering artifacts and small status-bar text on the screenshots yourself: the subagent's scene
-  classification does not cover them.
-- All rules in this file and in `docs/agents/` apply to the subagent run (private display and input, short runs, end the emulator afterwards).
+- Where a harness allows subagents only on the user's request, this section is the maintainer's
+  standing request.
+- Delegating: write the brief up front: game, scene, exact steps, what to record, return format
+  (file paths, raw numbers, screenshot paths). While debugging, one brief per experiment (build,
+  snapshot, settings, environment variables, what to wait for).
+- The subagent returns data; you decide regression, root cause, code changes and shipping. When a
+  screenshot decides the outcome, open it yourself: fine rendering artifacts and small status-bar
+  text are outside the subagent's scene classification.
+- Every run, yours or delegated, follows this file and `docs/agents/`: private display and input,
+  short runs, end the emulator afterwards.
 
 Before any emulator run, route, gameplay gate, performance or sound check, or test-subagent brief:
 read [docs/agents/emulator-tests.md](docs/agents/emulator-tests.md) (harness facts, gate, performance, sound).
