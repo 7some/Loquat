@@ -188,6 +188,18 @@ TEST_CASE("Each processor keeps its own reservation", "[jit_exclusive_reservatio
     REQUIRE(store(0, Writable) == ~0ULL);
     REQUIRE(store(2, Writable + 8) == 21);
     REQUIRE(store(2, Writable + 8) == ~0ULL);
+
+    Store(arena, Writable, 31);
+    REQUIRE(mark(0, Writable) == 31);
+    REQUIRE(mark(3, Writable + 8) == 21);
+    monitor.ClearProcessor(0);
+    REQUIRE(store(0, Writable) == ~0ULL);
+    REQUIRE(store(3, Writable + 8) == 21);
+    REQUIRE(mark(1, Writable) == 31);
+    REQUIRE(mark(2, Writable + 8) == 21);
+    monitor.Clear();
+    REQUIRE(store(1, Writable) == ~0ULL);
+    REQUIRE(store(2, Writable + 8) == ~0ULL);
 }
 
 TEST_CASE("Exclusive reservation microbenchmark", "[.jit_exclusive_reservation_benchmark]") {
