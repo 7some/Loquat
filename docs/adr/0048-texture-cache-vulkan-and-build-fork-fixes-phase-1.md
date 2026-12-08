@@ -62,5 +62,5 @@ turned down.
   compile stalls and cannot be measured on the RADV test host.
 - Turned down as policy: Delio Azeredo's Linux Qt series. The window commits change what Orchid
   does at boot (no forced 1280x720 resize, fullscreen not restored), the Any-device commit adds a
-  900-line input factory without a reproduced Orchid report, and the scroll commits add a header no
-  settings page includes.
+  900-line input factory without a reproduced Orchid report, and the scroll commits make settings pages
+  scrollable, which Orchid's configuration dialog already is.

@@ -168,6 +168,23 @@ TEST_CASE("Each processor keeps its own reservation", "[jit_exclusive_reservatio
     REQUIRE(jit.GetRegister(2) == 0);
     REQUIRE(Load(arena, Writable) == 8);
 
+    Environment loader;
+    loader.memory = arena.base;
+    loader.code = {Ldaxr(3, 0, 1), Svc};
+    Dynarmic::A64::Jit loading_jit{Config(loader, monitor, 3)};
+    loading_jit.SetRegister(0, Writable);
+    Run(loader, loading_jit);
+    u64 seen{};
+    const auto take = [&](size_t processor) {
+        return monitor.DoExclusiveOperation<u64>(processor, Writable, [&](u64 expected) {
+            seen = expected;
+            return true;
+        });
+    };
+    REQUIRE_FALSE(take(0));
+    REQUIRE(take(3));
+    REQUIRE(seen == 8);
+
     const auto mark = [&](size_t processor, u64 address) {
         return monitor.ReadAndMark<u64>(processor, address, [&] { return Load(arena, address); });
     };
