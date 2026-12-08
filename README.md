@@ -656,14 +656,17 @@ source and author in its message.
   [zortos293/Eglantine](https://github.com/zortos293/Eglantine) (Zortos, capy-ai[bot]: `63cde5321e`
   #2498, `be90b497d6` #2662) and
   [Sssnowyyy/Eglantine](https://github.com/Sssnowyyy/Eglantine) (Sssnowyyy: `0413ca25fe`).
-- Texture cache, Vulkan and build fixes of the fork-scan item 24, phase 1 (2D-engine copies
+- Texture cache, Vulkan, JIT and build fixes of the fork-scan item 24, phase 1 (2D-engine copies
   between block-linear 3D surfaces slice by slice, an evicted graphics pipeline's storage buffer
-  pointers kept for its next translation, and the ZBIC decoder kept out of clang PGO training and
-  use):
+  pointers kept for its next translation, the ZBIC decoder kept out of clang PGO training and use,
+  a compute dispatch's barrier recorded in the dispatch's own command, and one cache line per
+  processor in the exclusive monitor):
   [liomaroliveira/Lichii](https://github.com/liomaroliveira/Lichii) (cerroverb: `e911b4b29`;
-  Liomar Oliveira: `c49d3546c`) and
+  Liomar Oliveira: `c49d3546c`),
   [elkarbeenus/Lichii_improvments_ram](https://github.com/elkarbeenus/Lichii_improvments_ram)
-  (Zortos, capy-ai[bot]: `c3db0ff33`).
+  (Zortos, capy-ai[bot]: `c3db0ff33`) and
+  [zortos293/Eglantine](https://github.com/zortos293/Eglantine) (jpkto: `7fcfb6412`; zortos293,
+  capy-ai[bot]: `05ca85f28`).
 
 ## License
 

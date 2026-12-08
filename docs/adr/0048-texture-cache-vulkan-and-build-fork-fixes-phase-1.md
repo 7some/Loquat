@@ -40,8 +40,27 @@ down with a reason in `.github/fork-scan-skip`.
 - `4bf6ce215` (log flush in a signal handler): not async-signal-safe, can turn a crash into a hang.
 - The remaining reasons (Windows-only, covered, tuned to Ocarina of Time) are in the skip file.
 
-## Deferred, not decided
+## Phase 1b: perf candidates measured against a Wonder profile
 
-Perf candidates with no in-scope measurement yet: `4d7412ac7`, `7fcfb6412`, `550200027`,
-`d987c275f`, `0d1e04dfb`, `d3062aa77`, `05ca85f28`, `9f9e10d9e`, `746227394`; and the Linux Qt
-window/Any-device series by Delio Azeredo.
+A 25 s uncapped CPU profile of Wonder (3890 samples, private harness display) gives the share of
+the code each candidate touches. Candidates whose whole target is under 1 % of the samples are
+turned down.
+
+- Ported: `05ca85f28` (one cache line per processor in the exclusive monitor). The hidden test
+  `[.jit_exclusive_reservation_benchmark]` measures LDADDAL through the fastmem path: four threads
+  on a word each go from 72-83 ns to 7-8 ns per iteration, four threads on one word from 431-547
+  to 275-290 ns. The mutation runner skips `src/dynarmic`; six manual mutants of the monitor (inverted
+  check, value slot 0, no-op `Clear`, no-op `ClearProcessor`, `CheckAndClear` keeping other
+  reservations) all fail the test.
+- Ported: `7fcfb6412` (barrier and dispatch in one scheduler command). Wonder is at the 60 fps cap
+  with and without it (16.665 ms mean frame work, median difference 0.006 %), so the change is
+  neutral there; Yoshi renders the same scene with the same log error groups.
+- Turned down with numbers: `0d1e04dfb` (`GpuToCpuAddress` 0.9 %), `4d7412ac7` (`CopyBuffer` under
+  0.2 %, its barrier part is already in Orchid), `9f9e10d9e` and `b3cb3e83a` (`__sched_yield` 0.15 %,
+  both aimed at Mario Kart World), `d3062aa77` (uniform refresh path 0.4 %), `746227394` (Android
+  boot time, up to 8 GiB of kept spill files). `550200027` and `d987c275f` remove NVIDIA driver
+  compile stalls and cannot be measured on the RADV test host.
+- Turned down as policy: Delio Azeredo's Linux Qt series. The window commits change what Orchid
+  does at boot (no forced 1280x720 resize, fullscreen not restored), the Any-device commit adds a
+  900-line input factory without a reproduced Orchid report, and the scroll commits add a header no
+  settings page includes.

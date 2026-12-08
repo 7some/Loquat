@@ -11040,3 +11040,7 @@ d987c275f liomaroliveira/Lichii: not measurable here: same NVIDIA compile-stall 
 bfe81d105 intellq/Lichii: not for Orchid: restores the separate render window geometry on Linux; goes with 652011498 and its window policy
 b8dedbcc9 intellq/Lichii: not for Orchid: adds linux_scrollable_page.h but no settings page includes it in this series
 48d3f61f6 intellq/Lichii: not for Orchid: edits linux_scrollable_page.h of b8dedbcc9, which no page includes
+6d491dce1 QuincyForbes/Lichii: not applicable: dynarmic arm64 backend only; Orchid ships x86-64 builds, so the fix cannot be compiled or run on the test host
+d28cc662c QuincyForbes/Lichii: covered: same patch as 05ca85f28, ported as 73b6ed2f94
+ea7478f3c QuincyForbes/Lichii: covered: same patch as 05ca85f28, ported as 73b6ed2f94
+b3cb3e83a zejiran/Lichii: not for Orchid: shortens the guest core idle spin that cost 20 % of the guest cores in Mario Kart World (out of scope, GPU hang risk); __sched_yield is 0.15 % of the samples of a 25 s Wonder profile
