@@ -659,8 +659,7 @@ TEST_CASE("NUP codec 3 packs 64 KiB blocks and reads them at any offset", "[nup]
     REQUIRE_FALSE(member->Resize(10));
     REQUIRE(member->Write(reinterpret_cast<const u8*>("x"), 1, 0) == 0);
     REQUIRE(member->GetContainingDirectory() == nullptr);
-    REQUIRE(member->Rename("renamed.bin"));
-    REQUIRE(member->GetName() == "renamed.bin");
+    REQUIRE(member->GetName() == "text.bin");
     REQUIRE(member->GetSize() == text.size());
 
     std::mt19937 rng{5};
@@ -678,6 +677,8 @@ TEST_CASE("NUP codec 3 packs 64 KiB blocks and reads them at any offset", "[nup]
             REQUIRE(got.compare(0, count, content, offset, count) == 0);
         }
     }
+    REQUIRE(member->Rename("renamed.bin"));
+    REQUIRE(member->GetName() == "renamed.bin");
 }
 
 TEST_CASE("NUP random reads on compressed members", "[.nupbench]") {
