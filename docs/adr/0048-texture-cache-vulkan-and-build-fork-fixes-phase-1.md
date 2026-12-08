@@ -15,7 +15,9 @@ down with a reason in `.github/fork-scan-skip`.
    `TextureCache::CopyVolumeSlice` finds the cached 3D images, maps the address to a slice with
    `slice_offsets` and copies that slice; with no cached volume, a partial rectangle, a flat source or
    mixed formats it returns false and the generic path runs as before. The `depth != 1`
-   UNIMPLEMENTED check is removed; layer, operation and clip checks stay.
+   UNIMPLEMENTED check is removed; layer, operation and clip checks stay. Measured on Orbitals
+   (`orbitals-gameplay-v5`, 1x, private display, ~280 s into the opening): 126 assertions
+   without the port, 0 with it, cutscene rendered correctly.
 2. **Evicted pipeline pointers (`c3db0ff33`, #1143)**: `EvictUnusedPipelines` drops a graphics
    pipeline idle for 9000 frames. Translating it again classifies each constant buffer slot by what
    it holds now (`IsCbufStorageBufferPointer`), so a slot that is null or unmapped around an area
