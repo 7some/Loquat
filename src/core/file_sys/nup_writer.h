@@ -72,6 +72,11 @@ PackResult PackDump(const std::filesystem::path& dump_root, const std::filesyste
                     const std::function<void(const PackProgress&)>& progress = {},
                     const std::atomic_bool* cancel = nullptr, std::string* error_out = nullptr);
 
+PackResult ChunkNup(const std::filesystem::path& archive, const std::filesystem::path& output,
+                    const PackOptions& options = {},
+                    const std::function<void(const PackProgress&)>& progress = {},
+                    const std::atomic_bool* cancel = nullptr, std::string* error_out = nullptr);
+
 bool HasResumableJournal(const std::filesystem::path& archive);
 
 // Writes every package of a NUP back to the folder layout PackDump reads: base/ (or

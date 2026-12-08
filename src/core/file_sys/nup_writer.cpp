@@ -1151,6 +1151,60 @@ void RemoveEmptyParents(fs::path path, const fs::path& dump_root) {
     }
 }
 
+template <typename Feed, typename Emit, typename WriteTable>
+bool EncodeChunked(ZstdContext& zstd, u64 size, Feed&& feed, Emit&& emit, WriteTable&& write_table,
+                   u64& stored) {
+    const u64 blocks = (size + ChunkSize - 1) / ChunkSize;
+    const u64 table_bytes = blocks * sizeof(u32);
+    if (table_bytes >= size) {
+        return false;
+    }
+    std::vector<u8> table(static_cast<size_t>(table_bytes));
+    std::vector<u8> pending;
+    pending.reserve(ChunkSize);
+    std::vector<u8> packed(ZSTD_compressBound(ChunkSize));
+    emit(table.data(), table.size());
+    stored = table_bytes;
+    u64 block = 0;
+    bool fits = true;
+    const auto flush = [&] {
+        const size_t n = ZSTD_compress2(zstd.get(), packed.data(), packed.size(), pending.data(),
+                                        pending.size());
+        if (ZSTD_isError(n)) {
+            throw PackError(PackResult::IoError, std::string{"zstd: "} + ZSTD_getErrorName(n));
+        }
+        const bool raw = n >= pending.size();
+        const size_t len = raw ? pending.size() : n;
+        const u32 entry = static_cast<u32>(len) | (raw ? ChunkRawFlag : 0);
+        std::memcpy(table.data() + block * sizeof(u32), &entry, sizeof(entry));
+        emit(raw ? pending.data() : packed.data(), len);
+        stored += len;
+        ++block;
+        pending.clear();
+        return stored < size;
+    };
+    feed([&](const u8* data, size_t n) {
+        while (n > 0) {
+            const size_t take = std::min(n, ChunkSize - pending.size());
+            pending.insert(pending.end(), data, data + take);
+            data += take;
+            n -= take;
+            if (pending.size() == ChunkSize && !(fits = flush())) {
+                return false;
+            }
+        }
+        return true;
+    });
+    if (fits && !pending.empty()) {
+        fits = flush();
+    }
+    if (!fits) {
+        return false;
+    }
+    write_table(table);
+    return true;
+}
+
 class Packer {
 public:
     Packer(const fs::path& dump_root_, const fs::path& archive_, const PackOptions& options_,
@@ -1458,60 +1512,21 @@ private:
     }
 
     bool WriteChunked(Common::FS::IOFile& in, u64 size, u64 start, u64& stored) {
-        auto& zstd = Compressor();
-        const u64 blocks = (size + ChunkSize - 1) / ChunkSize;
-        const u64 table_bytes = blocks * sizeof(u32);
-        if (table_bytes >= size) {
-            return false;
-        }
-        std::vector<u8> table(static_cast<size_t>(table_bytes));
-        std::vector<u8> pending;
-        pending.reserve(ChunkSize);
-        std::vector<u8> packed(ZSTD_compressBound(ChunkSize));
-        WriteZeros(table_bytes);
-        stored = table_bytes;
-        u64 block = 0;
-        bool fits = true;
-        const auto flush = [&] {
-            const size_t n = ZSTD_compress2(zstd.get(), packed.data(), packed.size(),
-                                            pending.data(), pending.size());
-            if (ZSTD_isError(n)) {
-                throw PackError(PackResult::IoError,
-                                std::string{"zstd: "} + ZSTD_getErrorName(n));
-            }
-            const bool raw = n >= pending.size();
-            const size_t len = raw ? pending.size() : n;
-            const u32 entry = static_cast<u32>(len) | (raw ? ChunkRawFlag : 0);
-            std::memcpy(table.data() + block * sizeof(u32), &entry, sizeof(entry));
-            Write(raw ? pending.data() : packed.data(), len);
-            stored += len;
-            ++block;
-            pending.clear();
-            return stored < size;
-        };
         hash.Reset();
-        ReadSource(in, size, [&](const u8* data, size_t n) {
-            hash.Update(data, n);
-            while (n > 0) {
-                const size_t take = std::min(n, ChunkSize - pending.size());
-                pending.insert(pending.end(), data, data + take);
-                data += take;
-                n -= take;
-                if (pending.size() == ChunkSize && !(fits = flush())) {
-                    return false;
-                }
-            }
-            return true;
-        });
-        if (fits && !pending.empty()) {
-            fits = flush();
-        }
-        if (!fits) {
-            return false;
-        }
-        Seek(start);
-        Write(table.data(), table.size());
-        return true;
+        return EncodeChunked(
+            Compressor(), size,
+            [&](const auto& sink) {
+                ReadSource(in, size, [&](const u8* data, size_t n) {
+                    hash.Update(data, n);
+                    return sink(data, n);
+                });
+            },
+            [&](const u8* data, size_t n) { Write(data, n); },
+            [&](const std::vector<u8>& table) {
+                Seek(start);
+                Write(table.data(), table.size());
+            },
+            stored);
     }
 
     void PackFile(size_t index) {
@@ -2342,6 +2357,211 @@ private:
     PackProgress progress{};
 };
 
+class Recoder {
+public:
+    Recoder(const fs::path& archive_, const fs::path& output_, const PackOptions& options_,
+            const std::function<void(const PackProgress&)>& progress_,
+            const std::atomic_bool* cancel_)
+        : archive{archive_}, output{output_}, part{WithSuffix(output_, ".part")},
+          options{options_}, progress_cb{progress_}, cancel{cancel_} {}
+
+    void Run() {
+        std::error_code ec;
+        if (fs::exists(output, ec) || fs::exists(part, ec)) {
+            throw PackError(PackResult::InvalidSource,
+                            ToUtf8(output) + " or its .part already exists");
+        }
+        RealVfsFilesystem vfs;
+        const auto file = vfs.OpenFile(Common::FS::PathToUTF8String(archive), OpenMode::Read);
+        if (!file) {
+            throw PackError(PackResult::IoError, "cannot open " + ToUtf8(archive));
+        }
+        NupContainer nup{file};
+        if (nup.GetStatus() != Loader::ResultStatus::Success) {
+            throw PackError(PackResult::InvalidSource, "not a valid NUP file: " + ToUtf8(archive));
+        }
+        const auto& packages = nup.GetPackages();
+        auto super = file->ReadBytes(SuperblockSize, 0);
+        const u64 toc_offset = GetLE(super, 0x08, 8);
+        auto toc = file->ReadBytes(static_cast<size_t>(GetLE(super, 0x10, 8)),
+                                   static_cast<size_t>(toc_offset));
+        const u64 blob_offset = GetLE(super, 0x38, 8);
+        const u64 dir_count = GetLE(toc, 0x08, 8);
+        const u64 file_count = GetLE(toc, 0x10, 8);
+        const u64 files_at =
+            TocHeaderSize + packages.size() * PackageRecordSize + dir_count * DirRecordSize;
+
+        struct Item {
+            u64 content_size{};
+            size_t first{};
+            std::vector<size_t> users;
+        };
+        std::map<std::pair<u64, u64>, Item> items;
+        for (u64 i = 0; i < file_count; ++i) {
+            const u64 record = files_at + i * FileRecordSize;
+            const u64 content_size = GetLE(toc, record + 0x08, 8);
+            if (content_size == 0) {
+                continue;
+            }
+            const u64 extent_offset = GetLE(toc, record + 0x10, 8);
+            const u64 extent_size = GetLE(toc, record + 0x18, 8);
+            auto& item = items[{extent_offset, extent_size}];
+            if (item.users.empty()) {
+                item.content_size = content_size;
+                item.first = static_cast<size_t>(i);
+                progress.bytes_total += content_size;
+            }
+            item.users.push_back(static_cast<size_t>(i));
+        }
+        out.Open(part, Common::FS::FileAccessMode::Write);
+        if (!out.IsOpen()) {
+            throw PackError(PackResult::IoError, "cannot create " + ToUtf8(part));
+        }
+        Report();
+        WriteZeros(blob_offset);
+        ZstdContext zstd{options.zstd_level};
+        Sha256 hash;
+        std::vector<u8> buffer(ReadBufferSize);
+        u64 cursor = blob_offset;
+        for (auto& [key, item] : items) {
+            if (cancel && cancel->load()) {
+                throw PackError(PackResult::Cancelled, "cancelled");
+            }
+            const auto content = nup.OpenFile(item.first);
+            if (!content || content->GetSize() != item.content_size) {
+                throw PackError(PackResult::IoError, "cannot read a member of " + ToUtf8(archive));
+            }
+            const u64 start = AlignUp(cursor, ExtentAlignment);
+            Seek(cursor);
+            WriteZeros(start - cursor);
+            const auto feed = [&](const auto& sink) {
+                for (u64 at = 0; at < item.content_size;) {
+                    const auto n =
+                        static_cast<size_t>(std::min<u64>(buffer.size(), item.content_size - at));
+                    if (content->Read(buffer.data(), n, static_cast<size_t>(at)) != n) {
+                        throw PackError(PackResult::IoError,
+                                        "cannot decode a member of " + ToUtf8(archive));
+                    }
+                    hash.Update(buffer.data(), n);
+                    at += n;
+                    if (!sink(buffer.data(), n)) {
+                        return;
+                    }
+                }
+            };
+            u64 stored = 0;
+            u8 codec = CodecChunked;
+            hash.Reset();
+            const bool chunked =
+                options.zstd_level > 0 &&
+                EncodeChunked(
+                    zstd, item.content_size, feed,
+                    [&](const u8* data, size_t n) { Emit({data, n}); },
+                    [&](const std::vector<u8>& table) {
+                        Seek(start);
+                        Emit(table);
+                    },
+                    stored);
+            if (!chunked) {
+                Seek(start);
+                hash.Reset();
+                feed([&](const u8* data, size_t n) {
+                    Emit({data, n});
+                    return true;
+                });
+                codec = CodecRaw;
+                stored = item.content_size;
+            }
+            const auto digest = hash.Final();
+            const auto expected = toc.begin() + static_cast<std::ptrdiff_t>(
+                                                    files_at + item.first * FileRecordSize + 0x20);
+            if (!std::equal(digest.begin(), digest.end(), expected)) {
+                throw PackError(PackResult::IoError,
+                                "a member does not match its SHA-256 in " + ToUtf8(archive));
+            }
+            for (const size_t user : item.users) {
+                const u64 record = files_at + user * FileRecordSize;
+                PutLE(toc, record + 0x10, start, 8);
+                PutLE(toc, record + 0x18, stored, 8);
+                PutLE(toc, record + 0x40, codec, 1);
+            }
+            cursor = start + stored;
+            progress.bytes_done += item.content_size;
+            Report();
+        }
+
+        Seek(cursor);
+        for (size_t i = 0; i < packages.size(); ++i) {
+            if (packages[i].meta_size == 0) {
+                continue;
+            }
+            const auto block = file->ReadBytes(packages[i].meta_size,
+                                               static_cast<size_t>(packages[i].meta_offset));
+            PutLE(toc, TocHeaderSize + i * PackageRecordSize + 0x20, cursor, 8);
+            Emit(block);
+            cursor += block.size();
+        }
+        hash.Reset();
+        hash.Update(toc.data(), toc.size());
+        PutBytes(super, 0x18, hash.Final());
+        PutLE(super, 0x40, cursor, 8);
+        Seek(0);
+        Emit(super);
+        Seek(toc_offset);
+        Emit(toc);
+        if (!out.Commit()) {
+            throw PackError(PackResult::IoError, "cannot sync " + ToUtf8(part));
+        }
+        out.Close();
+        if (NupContainer{vfs.OpenFile(Common::FS::PathToUTF8String(part), OpenMode::Read)}
+                .GetStatus() != Loader::ResultStatus::Success) {
+            throw PackError(PackResult::IoError, "the recoded archive does not parse");
+        }
+        fs::rename(part, output, ec);
+        if (ec) {
+            throw PackError(PackResult::IoError, "cannot move the archive: " + ec.message());
+        }
+    }
+
+    void Abort() {
+        out.Close();
+        RemoveFile(part);
+    }
+
+private:
+    void Seek(u64 offset) {
+        if (!out.Seek(static_cast<s64>(offset))) {
+            throw PackError(PackResult::IoError, "cannot seek " + ToUtf8(part));
+        }
+    }
+
+    void Emit(std::span<const u8> data) {
+        if (out.WriteSpan(data) != data.size()) {
+            throw PackError(PackResult::IoError, "write failed, the disk may be full");
+        }
+    }
+
+    void WriteZeros(u64 count) {
+        const std::vector<u8> zeros(static_cast<size_t>(count));
+        Emit(zeros);
+    }
+
+    void Report() {
+        if (progress_cb) {
+            progress_cb(progress);
+        }
+    }
+
+    fs::path archive;
+    fs::path output;
+    fs::path part;
+    PackOptions options;
+    std::function<void(const PackProgress&)> progress_cb;
+    const std::atomic_bool* cancel;
+    Common::FS::IOFile out;
+    PackProgress progress{};
+};
+
 // Runs a job and turns its exceptions into a result, letting the job clean up first.
 template <typename Job>
 PackResult RunJob(Job& job, std::string* error_out) {
@@ -2396,6 +2616,13 @@ PackResult EditNupMetadata(const fs::path& archive, const Metadata& metadata,
                            const std::atomic_bool* cancel, std::string* error_out) {
     MetadataEditor editor{archive, metadata, progress, cancel};
     return RunJob(editor, error_out);
+}
+
+PackResult ChunkNup(const fs::path& archive, const fs::path& output, const PackOptions& options,
+                    const std::function<void(const PackProgress&)>& progress,
+                    const std::atomic_bool* cancel, std::string* error_out) {
+    Recoder recoder{archive, output, options, progress, cancel};
+    return RunJob(recoder, error_out);
 }
 
 PackResult PackDump(const fs::path& dump_root, const fs::path& archive, const PackOptions& options,

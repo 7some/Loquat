@@ -16,6 +16,7 @@
 #include <map>
 #include <optional>
 #include <random>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -694,12 +695,23 @@ TEST_CASE("NUP random reads on compressed members", "[.nupbench]") {
         const double open_ms =
             std::chrono::duration<double, std::milli>(Clock::now() - t_open).count();
         const auto codecs = nup.MemberCodecs();
+        std::set<std::string> wanted;
+        if (const char* list = std::getenv("NUP_BENCH_LIST")) {
+            std::ifstream in{list};
+            for (std::string line; std::getline(in, line);) {
+                wanted.insert(line);
+            }
+        }
         std::map<std::string, FileSys::VirtualFile> members;
         for (std::size_t p = 0; p < 16; ++p) {
             nup.ForEachMember(p, [&](const std::string& member, const std::string&,
                                      const FileSys::VirtualFile& file, const auto& sha) {
-                if (file != nullptr && file->GetSize() >= 4096 && codecs.at(sha) != 0) {
-                    members.emplace(fmt::format("{}:{}", p, member), file);
+                if (file == nullptr || file->GetSize() < 4096) {
+                    return true;
+                }
+                const auto key = fmt::format("{}:{}", p, member);
+                if (wanted.empty() ? codecs.at(sha) != 0 : wanted.contains(key)) {
+                    members.emplace(key, file);
                 }
                 return true;
             });
@@ -711,6 +723,12 @@ TEST_CASE("NUP random reads on compressed members", "[.nupbench]") {
             total += file->GetSize();
         }
         REQUIRE(total > 0);
+        if (const char* dump = std::getenv("NUP_BENCH_DUMP_LIST"); dump && cold) {
+            std::ofstream out{dump};
+            for (const auto& [name, file] : members) {
+                out << name << '\n';
+            }
+        }
         std::mt19937_64 rng{1};
         std::vector<double> us;
         std::vector<u8> buffer(64 * 1024);
@@ -747,6 +765,39 @@ TEST_CASE("NUP random reads on compressed members", "[.nupbench]") {
     };
     run(true);
     run(false);
+}
+
+TEST_CASE("NUP chunks an existing archive without changing its content", "[nup]") {
+    TempDir t;
+    const auto root = t.path / "Game";
+    MakeDump(root);
+    std::string text;
+    u32 x = 3;
+    while (text.size() < 3 * 65536 + 99) {
+        x = x * 1664525 + 1013904223;
+        text += std::string(1 + (x >> 29), static_cast<char>('a' + ((x >> 24) & 7)));
+    }
+    Put(root / "Base/RomFS/a.bin", text);
+    Put(root / "Base/RomFS/copy.bin", text);
+    const auto archive = t.path / "Game.nup";
+    const auto chunked = t.path / "Game.chunked.nup";
+    REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
+    REQUIRE(FileSys::Nup::ChunkNup(archive, chunked) == FileSys::Nup::PackResult::Success);
+    REQUIRE(FileSys::Nup::ChunkNup(archive, chunked) == FileSys::Nup::PackResult::InvalidSource);
+    REQUIRE(fs::file_size(chunked) < fs::file_size(archive) + 64);
+
+    std::map<std::string, int> codecs;
+    for (const auto& file : RawFiles(ReadAll(chunked))) {
+        codecs[file.name] = file.codec;
+    }
+    REQUIRE(codecs["a.bin"] == 3);
+
+    FileSys::RealVfsFilesystem real;
+    NupContainer nup{real.OpenFile(chunked.string(), FileSys::OpenMode::Read)};
+    REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+    REQUIRE(PackedTree(nup.GetRomFSDir(0)) == SourceTree(root / "Base/RomFS"));
+    REQUIRE(nup.VerifyIntegrity({}) == Loader::ResultStatus::Success);
+    REQUIRE(FileSys::Nup::ReadNupMetadata(chunked).has_value());
 }
 
 TEST_CASE("NUP rejects a TOC whose counts or offsets wrap", "[nup]") {

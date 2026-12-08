@@ -317,6 +317,14 @@ static bool ExtractNup(const std::string& source, const std::string& output) {
     });
 }
 
+static bool ChunkNup(const std::string& source, const std::string& output) {
+    const auto archive = Utf8Path(source);
+    const auto result = Utf8Path(output);
+    return RunNupJob(result, "Recoding", [&](const auto& progress, std::string* error) {
+        return FileSys::Nup::ChunkNup(archive, result, {}, progress, &pack_nup_cancel, error);
+    });
+}
+
 extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     FrontendCommon::SetUpShaderDiskCaches();
 #ifdef _WIN32
@@ -371,6 +379,9 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
 
     if (lp.pack_nup_source) {
         return PackNup(*lp.pack_nup_source, lp.filepath, lp.nup_chunked) ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
+    }
+    if (lp.chunk_nup_source) {
+        return ChunkNup(*lp.chunk_nup_source, lp.filepath) ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
     }
     if (lp.extract_nup_source) {
         return ExtractNup(*lp.extract_nup_source, lp.filepath) ? SDL_APP_SUCCESS
