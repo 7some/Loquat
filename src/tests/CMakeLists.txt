@@ -12,6 +12,7 @@ list(REMOVE_ITEM test_sources
     common/host_memory_commit.cpp
     core/jit_emit_exception.cpp
     core/jit_exclusive_fpsr.cpp
+    core/jit_exclusive_reservations.cpp
     core/jit_fp_to_fixed.cpp
     core/ssl_peek.cpp
     debug_stream_contract.cpp
@@ -78,7 +79,8 @@ endif()
 if (TARGET dynarmic::dynarmic)
     target_sources(tests PRIVATE core/jit_fp_to_fixed.cpp)
     if (LINUX AND ARCHITECTURE_x86_64)
-        target_sources(tests PRIVATE core/jit_emit_exception.cpp core/jit_exclusive_fpsr.cpp)
+        target_sources(tests PRIVATE core/jit_emit_exception.cpp core/jit_exclusive_fpsr.cpp
+                                     core/jit_exclusive_reservations.cpp)
         add_test(NAME jit_exclusive_fpsr COMMAND tests "[exclusive_fpsr]")
     endif()
     target_link_libraries(tests PRIVATE dynarmic::dynarmic)
