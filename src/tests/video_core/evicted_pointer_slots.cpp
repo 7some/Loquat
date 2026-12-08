@@ -1,9 +1,16 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
 #include <array>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <stop_token>
+#include <vector>
 #include <catch2/catch_test_macros.hpp>
 
+#include "shader_recompiler/stage.h"
 #include "video_core/evicted_pointer_slots.h"
 #include "video_core/shader_environment.h"
 
@@ -46,6 +53,42 @@ public:
 private:
     u32 value;
 };
+
+
+template <typename T>
+void Put(std::vector<char>& out, T value) {
+    const auto* bytes = reinterpret_cast<const char*>(&value);
+    out.insert(out.end(), bytes, bytes + sizeof(T));
+}
+
+std::vector<char> ComputeRecordWithPointers(const std::vector<std::pair<u64, u8>>& pointers) {
+    std::vector<char> out;
+    Put<u32>(out, 1);
+    Put<u64>(out, 16);
+    Put<u64>(out, 0);
+    Put<u64>(out, 0);
+    Put<u64>(out, 0);
+    Put<u64>(out, pointers.size());
+    Put<u64>(out, 0);
+    Put<u32>(out, 0);
+    Put<u32>(out, 0);
+    Put<u32>(out, ~0U);
+    Put<u32>(out, 0x10);
+    Put<u32>(out, 0x10);
+    Put<u32>(out, 0x18);
+    Put<u32>(out, 1);
+    Put<u32>(out, static_cast<u32>(Shader::Stage::Compute));
+    Put<u64>(out, 0x1111);
+    Put<u64>(out, 0x2222);
+    for (const auto& [key, value] : pointers) {
+        Put<u64>(out, key);
+        Put<u8>(out, value);
+    }
+    for (int i = 0; i < 4; ++i) {
+        Put<u32>(out, 1);
+    }
+    return out;
+}
 
 }
 
@@ -98,4 +141,34 @@ TEST_CASE("Evicted pointer slots are taken once and bounded",
     REQUIRE(evicted.Size() == EvictedPointerSlots::MaxEntries);
     evicted.Remember(EvictedPointerSlots::MaxEntries + 50, slots);
     REQUIRE(evicted.Size() == EvictedPointerSlots::MaxEntries);
+}
+
+TEST_CASE("A cached environment reports only the pointer slots that were mapped",
+          "[video_core][evicted_pointer_slots]") {
+    constexpr u32 Version = 0x7e570002;
+    const auto path = std::filesystem::temp_directory_path() /
+                      ("evicted-pointer-slots-" +
+                       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    {
+        std::ofstream file{path, std::ios::binary};
+        file.write("yuzucach", 8);
+        file.write(reinterpret_cast<const char*>(&Version), sizeof(Version));
+        const auto record =
+            ComputeRecordWithPointers({{SlotKey(0, 0x10), 1}, {SlotKey(0, 0x20), 0},
+                                       {SlotKey(3, 0x30), 1}});
+        file.write(record.data(), static_cast<std::streamsize>(record.size()));
+    }
+
+    std::vector<u64> keys;
+    VideoCommon::LoadPipelines(
+        std::stop_token{}, path, Version,
+        [&keys](std::ifstream&, VideoCommon::FileEnvironment env) {
+            keys = env.MappedStoragePointerKeys();
+        },
+        [](std::ifstream&, std::vector<VideoCommon::FileEnvironment>) {});
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+
+    std::ranges::sort(keys);
+    REQUIRE(keys == std::vector<u64>{SlotKey(0, 0x10), SlotKey(3, 0x30)});
 }
