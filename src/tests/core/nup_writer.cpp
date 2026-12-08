@@ -779,6 +779,15 @@ TEST_CASE("NUP codec 3 reader refuses broken block tables without reading out of
          [&](std::string& b) { SetLe(b, table, 0x7FFFFFFF, 4); }},
         {"raw block of the wrong length",
          [&](std::string& b) { SetLe(b, table, 0x80000000u | 100, 4); }},
+        {"zero-sized block behind intact ones, sum kept",
+         [&](std::string& b) {
+             SetLe(b, table + 12, 0, 4);
+             SetLe(b, table + 16, Le(b, table + 16, 4) + Le(archive.bytes, table + 12, 4), 4);
+         }},
+        {"oversized block behind intact ones",
+         [&](std::string& b) { SetLe(b, table + 12, 0x7FFFFFFF, 4); }},
+        {"raw block of the wrong length behind intact ones",
+         [&](std::string& b) { SetLe(b, table + 12, 0x80000000u | 100, 4); }},
         {"table sum differs from the extent",
          [&](std::string& b) { SetLe(b, table, Le(b, table, 4) + 1, 4); }},
         {"extent shorter than its table",
