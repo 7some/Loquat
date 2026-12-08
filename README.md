@@ -54,6 +54,7 @@ Orchid's support and development focus is on demonstrably improving these games:
 - Kirby and the Forgotten Land
 - Xenoblade Chronicles: Definitive Edition, 2 and X: Definitive Edition (Switch 1 and Switch 2
   Editions)
+- The Legend of Zelda: Breath of the Wild and Tears of the Kingdom, Nintendo Switch 2 Editions
 - Orbitals
 
 These are the project's target games; inclusion here does not mean a game is already fully

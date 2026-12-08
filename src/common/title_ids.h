@@ -29,5 +29,7 @@ inline constexpr u64 XenobladeDeSwitch2 = 0x0400FF500E34A001ULL;
 inline constexpr u64 XenobladeX = 0x0100453019AA8000ULL;
 inline constexpr u64 XenobladeXSwitch2 = 0x0400453019AA8001ULL;
 inline constexpr u64 YoshiMysteriousBook = 0x0400245021D2C000ULL;
+inline constexpr u64 ZeldaBreathOfTheWildSwitch2 = 0x04007EF00011E001ULL;
+inline constexpr u64 ZeldaTearsOfTheKingdomSwitch2 = 0x0400F2C0115B6001ULL;
 
 }

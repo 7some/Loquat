@@ -161,6 +161,8 @@ inline constexpr u64 SupportedGamesWithoutPreset[] = {
     Common::TitleId::Xenoblade2Switch2,
     Common::TitleId::XenobladeX,
     Common::TitleId::XenobladeXSwitch2,
+    Common::TitleId::ZeldaBreathOfTheWildSwitch2,
+    Common::TitleId::ZeldaTearsOfTheKingdomSwitch2,
 };
 
 /// Support follows the README project scope, independently of available graphics presets.
