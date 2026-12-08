@@ -139,8 +139,11 @@ TEST_CASE("Evicted pointer slots are taken once and bounded",
         evicted.Remember(hash, slots);
     }
     REQUIRE(evicted.Size() == EvictedPointerSlots::MaxEntries);
-    evicted.Remember(EvictedPointerSlots::MaxEntries + 50, slots);
+    constexpr u64 NewKey = 1'000'000;
+    REQUIRE_FALSE(evicted.Take(NewKey).has_value());
+    evicted.Remember(NewKey, slots);
     REQUIRE(evicted.Size() == EvictedPointerSlots::MaxEntries);
+    REQUIRE(evicted.Take(NewKey).has_value());
 }
 
 TEST_CASE("A cached environment reports only the pointer slots that were mapped",

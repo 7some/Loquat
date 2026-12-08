@@ -1635,6 +1635,15 @@ bool TextureCache<P>::CopyVolumeSlice(const Tegra::Engines::Fermi2D::Surface& ds
         }
         return false;
     }
+    const auto needs_generic_path = [](const Image& image) {
+        return True(image.flags & ImageFlagBits::Rescaled) || image.host_level_offset != 0 ||
+               (True(image.flags & ImageFlagBits::UnwrittenSparse) &&
+                False(image.flags & ImageFlagBits::Remapped));
+    };
+    if (needs_generic_path(slot_images[src_slice->id]) ||
+        needs_generic_path(slot_images[dst_slice->id])) {
+        return false;
+    }
     runtime.FlushDeferredClear();
     PrepareImage(src_slice->id, false, false);
     PrepareImage(dst_slice->id, true, false);

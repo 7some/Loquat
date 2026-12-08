@@ -806,6 +806,53 @@ TEST_CASE("A 2D copy of a volume falls back unless both slices are cached whole"
     CHECK(f.runtime.recorded_copies.size() == 1);
 }
 
+TEST_CASE("A 2D copy of a volume leaves rescaled, trimmed and unwritten sparse images to the generic path",
+          "[video_core][texture_cache][volume_blit]") {
+    using Access = VideoCommon::TextureCacheTestAccess;
+    using VideoCommon::ImageFlagBits;
+    Fixture f;
+    f.CreateChannels();
+    f.cache.BindToChannel(1);
+    const auto info = MakeVolumeInfo();
+    const auto size = VideoCommon::CalculateGuestSizeInBytes(info);
+    constexpr GPUVAddr src_gpu = 0x400000;
+    constexpr GPUVAddr dst_gpu = 0x800000;
+    f.memory.Map(src_gpu, 0x100000, size, Tegra::PTEKind::PITCH, false);
+    f.memory.Map(dst_gpu, 0x300000, size, Tegra::PTEKind::PITCH, false);
+    const auto src = Access::Register(f.cache, info, src_gpu, 0x100000);
+    const auto dst = Access::Register(f.cache, info, dst_gpu, 0x300000);
+    const auto offsets = Access::GetImage(f.cache, src).slice_offsets;
+    const auto surface_src = MakeVolumeSurface(src_gpu + offsets[1]);
+    const auto surface_dst = MakeVolumeSurface(dst_gpu + offsets[2]);
+    const auto copy_recorded = [&] {
+        f.runtime.recorded_copies.clear();
+        return f.cache.CopyVolumeSlice(surface_dst, surface_src, MakeWholeSliceCopy());
+    };
+    REQUIRE(copy_recorded());
+
+    for (const ImageFlagBits flag : {ImageFlagBits::Rescaled, ImageFlagBits::UnwrittenSparse}) {
+        for (const auto image : {src, dst}) {
+            Access::SetFlag(f.cache, image, flag);
+            CHECK_FALSE(copy_recorded());
+            CHECK(f.runtime.recorded_copies.empty());
+            Access::ClearFlag(f.cache, image, flag);
+        }
+    }
+    Access::SetFlag(f.cache, dst, ImageFlagBits::UnwrittenSparse);
+    Access::SetFlag(f.cache, dst, ImageFlagBits::Remapped);
+    CHECK(copy_recorded());
+    Access::ClearFlag(f.cache, dst, ImageFlagBits::UnwrittenSparse);
+    Access::ClearFlag(f.cache, dst, ImageFlagBits::Remapped);
+
+    for (const auto image : {src, dst}) {
+        Access::GetImage(f.cache, image).host_level_offset = 1;
+        CHECK_FALSE(copy_recorded());
+        CHECK(f.runtime.recorded_copies.empty());
+        Access::GetImage(f.cache, image).host_level_offset = 0;
+    }
+    CHECK(copy_recorded());
+}
+
 TEST_CASE("A failed upload waits 60 frames for itself without holding back other images",
           "[video_core][texture_cache]") {
     using namespace Common::Literals;
