@@ -86,6 +86,10 @@ bool EffectiveAttachmentBlendEnable(size_t attachment_index,
                                     const FixedPipelineState::BlendingAttachment& blend,
                                     Tegra::RenderTargetFormat color_format) noexcept;
 
+[[nodiscard]] std::array<f32, 4> GetHostViewport0(const Device& device,
+                                                  const Tegra::Engines::Maxwell3D::Regs& regs,
+                                                  bool is_rescaling);
+
 class GraphicsPipeline {
     static constexpr size_t NUM_STAGES = Tegra::Engines::Maxwell3D::Regs::MaxShaderStage;
 

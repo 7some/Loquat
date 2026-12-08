@@ -2057,7 +2057,7 @@ d590d5182 zortos293/Eglantine: Older combined ASTC proposal overlaps the focused
 1c81a9bcc myshadowww/Lichii: duplicate of 0b06b1998 (port Buffer deletion scrub)
 1c99307ba myshadowww/Lichii: Adds or changes only files main lacks (src/video_core/shader_jobs.cpp): fork-only feature, nothing to apply
 1ca10a528 atmanli/Lichii: tests for HostMemory move operations plus docstrings; test-only for the fork's guest RAM release after each game (main already has the move ctor/assignment), no behaviour fix
-1cc42a3f9 MorpheusCode117/Lichii: bulk 56-file import (texture_cache.h minus 1200 lines, position_varying_pass.cpp, xc2_cloud_policy.h, NUP add-on code) on another fork's texture cache base; not applicable as a commit, its DLSS to FSR part is covered by 25722ce6f
+1cc42a3f9 MorpheusCode117/Lichii: bulk 56-file import on another fork's texture cache base; not applicable as a commit. Taken: LEA.HI register shadowing and the XC2 AMD cloud position_varying_pass/xc2_cloud_policy.h (ADR 0049); rest (texture_cache.h minus 1200 lines, NUP add-on code) not applicable, its DLSS to FSR part is covered by 25722ce6f
 1cd779acc joebenberry-afk/Eglantine: changes cli_settings.cpp of the fork's control channel (get/set commands); main has no src/yuzu_cmd/cli_settings.cpp or EnumChoices
 1cea6c8da danieljesus/Lichii: same subject as cf70d2b6a: Avoids stack exhaustion in split tests.
 1cfc4bdff QuincyForbes/Lichii: Metal/macOS backend (src/video_core/renderer_metal) does not exist in Orchid main (Vulkan only)

@@ -390,6 +390,8 @@ class RenderAreaPushConstant {
 public:
     bool uses_render_area{};
     std::array<f32, 4> words{};
+    bool uses_host_viewport{};
+    std::array<f32, 4> host_viewport{};
 };
 
 inline void PushImageDescriptors(TextureCache& texture_cache,

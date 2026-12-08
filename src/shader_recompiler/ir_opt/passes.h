@@ -35,6 +35,7 @@ bool UniformBarrierPass(IR::Program& program, ObjectPool<IR::Block>& block_pool,
 void ConstantPropagationPass(Environment& env, IR::Program& program);
 void DeadCodeEliminationPass(IR::Program& program);
 void GeometryCompactionPass(IR::Program& program, const HostTranslateInfo& host_info);
+void PositionVaryingPass(IR::Program& vertex, IR::Program& fragment);
 void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
                                      const HostTranslateInfo& host_info);
 void IdentityRemovalPass(IR::Program& program);

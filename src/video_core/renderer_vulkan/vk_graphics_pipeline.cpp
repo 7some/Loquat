@@ -47,6 +47,7 @@ namespace {
 using boost::container::small_vector;
 using boost::container::static_vector;
 using Shader::ImageBufferDescriptor;
+using Shader::Backend::SPIRV::HOST_VIEWPORT_LAYOUT_OFFSET;
 using Shader::Backend::SPIRV::RENDERAREA_LAYOUT_OFFSET;
 using Shader::Backend::SPIRV::RESCALING_LAYOUT_DOWN_FACTOR_OFFSET;
 using Shader::Backend::SPIRV::RESCALING_LAYOUT_WORDS_OFFSET;
@@ -615,6 +616,11 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                                  rescaling, samplers_it, views_it);
         }
         const auto& info{stage_infos[stage]};
+        if (info.uses_host_viewport) {
+            render_area.uses_host_viewport = true;
+            render_area.host_viewport =
+                GetHostViewport0(device, regs, texture_cache.IsRescaling());
+        }
         if (info.uses_render_area) {
             render_area.uses_render_area = true;
             // Switch 2 titles may never program the surface clip; use colour target 0 then.
@@ -715,7 +721,9 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
                       descriptor_buffer_offset, descriptor_buffer_chunk, bind_descriptor_buffer,
                       rescaling_data = rescaling.Data(), is_rescaling, update_rescaling,
                       uses_render_area = render_area.uses_render_area,
-                      render_area_data = render_area.words](vk::CommandBuffer cmdbuf) {
+                      render_area_data = render_area.words,
+                      uses_host_viewport = render_area.uses_host_viewport,
+                      host_viewport = render_area.host_viewport](vk::CommandBuffer cmdbuf) {
         if (bind_descriptor_buffer) {
             const VkDescriptorBufferBindingInfoEXT binding_info{
                 descriptor_buffer_ring.BindingInfo(descriptor_buffer_chunk)};
@@ -740,6 +748,10 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
             cmdbuf.PushConstants(*pipeline_layout, push_stages,
                                  RESCALING_LAYOUT_DOWN_FACTOR_OFFSET, sizeof(scale_down_factor),
                                  &scale_down_factor);
+        }
+        if (uses_host_viewport) {
+            cmdbuf.PushConstants(*pipeline_layout, push_stages, HOST_VIEWPORT_LAYOUT_OFFSET,
+                                 sizeof(host_viewport), host_viewport.data());
         }
         if (uses_render_area) {
             cmdbuf.PushConstants(*pipeline_layout, push_stages, RENDERAREA_LAYOUT_OFFSET,

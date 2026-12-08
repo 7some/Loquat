@@ -425,6 +425,10 @@ F32 IREmitter::RenderAreaWidth() {
     return F32(CompositeExtract(Inst<Value>(Opcode::RenderArea), 0));
 }
 
+F32 IREmitter::HostViewport(size_t component) {
+    return F32(CompositeExtract(Inst<Value>(Opcode::HostViewport), component));
+}
+
 F32 IREmitter::RenderAreaHeight() {
     return F32(CompositeExtract(Inst<Value>(Opcode::RenderArea), 1));
 }

@@ -77,6 +77,7 @@ Default means the behaviour when the variable is unset.
 | `EDEN_NX2_NO_MESH_FILE` | unset | toggle | Skip task/mesh draws while this file exists. |
 | `EDEN_NX2_NO_NATIVE_ASTC` | off (set = on) | toggle | Report no native ASTC support so the transcode path runs (lavapipe tests). |
 | `EDEN_NX2_NO_PUSH_DESCRIPTORS` | off (set = on) | toggle | Lavapipe only: drop push descriptors. |
+| `EDEN_NX2_NO_XC2_CLOUDS` | on (1 = off) | toggle | Turn off the Xenoblade 2 AMD cloud fix (position varyings rebuilt from the fragment coordinate, ADR 0049); A/B comparisons. |
 | `EDEN_NX2_PARK_SPLIT_METHODS` | off (set = on) | toggle | Park methods split across command list entries. |
 | `EDEN_NX2_PB_CHECK` | off (set = on) | debug | Check that command lists do not change after submit; keep the parsed entries for dumps. |
 | `EDEN_NX2_PBFLUSH` | on (0 = off) | toggle | Flush macro parameters read from GPU-written command memory. |

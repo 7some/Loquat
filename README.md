@@ -241,6 +241,8 @@ source and author in its message.
   the registered updates, so Restart boots the updated version.
 - [MorpheusCode117/Lichii](https://github.com/MorpheusCode117/Lichii) (eyeshield117, [1cc42a3f9](https://github.com/MorpheusCode117/Lichii/commit/1cc42a3f95ac30be864264cd9521aeebf49ca8d6)):
   register shadowing of an Ampere `LEA` reads its third register only for `LEA.HI`.
+  Xenoblade Chronicles 2 cloud flicker on AMD: `PositionVaryingPass`, adapted from Eden PR 4575 in
+  the same commit and re-fitted to Orchid's shader translation key (ADR 0049).
 - [Djihads80/Eglantine](https://github.com/Djihads80/Eglantine) and its contributors: merged
   regularly. Idle staging buffers freed (Takoroka), the RangeSet empty-query guard (néo Luigi),
   test fixes (kraibse).

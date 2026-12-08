@@ -331,6 +331,7 @@ public:
 
     Id render_area_push_constant{};
     u32 render_are_member_index{};
+    u32 host_viewport_member_index{};
 
     Id local_memory{};
     u32 local_memory_words{};
@@ -452,7 +453,7 @@ private:
     void DefineWriteStorageCasLoopFunction(const Info& info);
     void DefineGlobalMemoryFunctions(const IR::Program& program);
     void DefineRescalingInput(const Info& info);
-    void DefineRescalingInputPushConstant();
+    void DefineRescalingInputPushConstant(const Info& info);
     void DefineRescalingInputUniformConstant();
     void DefineRenderArea(const Info& info);
 

@@ -119,6 +119,7 @@ public:
 
     [[nodiscard]] F32 RenderAreaWidth();
     [[nodiscard]] F32 RenderAreaHeight();
+    [[nodiscard]] F32 HostViewport(size_t component);
 
     [[nodiscard]] U32 LaneId();
 

@@ -127,6 +127,17 @@ VkViewport GetViewportState(const Device& device, const Maxwell& regs, size_t in
     return viewport;
 }
 
+std::array<f32, 4> GetSurfaceClipViewport(const Maxwell& regs, float scale) {
+    float y = static_cast<float>(regs.surface_clip.y);
+    float height = (std::max)(1.0f, static_cast<float>(regs.surface_clip.height));
+    if (regs.window_origin.mode != Maxwell::WindowOrigin::Mode::UpperLeft) {
+        y += height;
+        height = -height;
+    }
+    return {static_cast<float>(regs.surface_clip.x) * scale, y * scale,
+            (std::max)(1.0f, static_cast<float>(regs.surface_clip.width)) * scale, height * scale};
+}
+
 VkRect2D GetScissorState(const Maxwell& regs, size_t index, u32 up_scale = 1, u32 down_shift = 0) {
     const auto& src = regs.scissor_test[index];
     VkRect2D scissor{};
@@ -214,6 +225,15 @@ bool IsPrimitiveRestartSupported(const Device& device, VkPrimitiveTopology topol
              device.IsPatchListPrimitiveRestartSupported()));
 }
 } // Anonymous namespace
+
+std::array<f32, 4> GetHostViewport0(const Device& device, const Maxwell& regs, bool is_rescaling) {
+    const float scale = is_rescaling ? Settings::values.resolution_info.up_factor : 1.0f;
+    if (!regs.viewport_scale_offset_enabled) {
+        return GetSurfaceClipViewport(regs, scale);
+    }
+    const VkViewport viewport{GetViewportState(device, regs, 0, scale)};
+    return {viewport.x, viewport.y, viewport.width, viewport.height};
+}
 
 RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra::GPU& gpu_,
                                    Tegra::MaxwellDeviceMemoryManager& device_memory_,
@@ -1802,21 +1822,14 @@ void RasterizerVulkan::UpdateViewportsState(Tegra::Engines::Maxwell3D::Regs& reg
     const bool is_rescaling{texture_cache.IsRescaling()};
     const float scale = is_rescaling ? Settings::values.resolution_info.up_factor : 1.0f;
     if (!regs.viewport_scale_offset_enabled) {
-        float x = static_cast<float>(regs.surface_clip.x);
-        float y = static_cast<float>(regs.surface_clip.y);
-        float width = (std::max)(1.0f, static_cast<float>(regs.surface_clip.width));
-        float height = (std::max)(1.0f, static_cast<float>(regs.surface_clip.height));
-        if (regs.window_origin.mode != Maxwell::WindowOrigin::Mode::UpperLeft) {
-            y += height;
-            height = -height;
-        }
         // PositionPass maps guest screen coordinates to clip space using the guest
         // surface dimensions. The host viewport still needs the render-target scale.
+        const auto surface_viewport = GetSurfaceClipViewport(regs, scale);
         VkViewport viewport{
-            .x = x * scale,
-            .y = y * scale,
-            .width = width * scale,
-            .height = height * scale,
+            .x = surface_viewport[0],
+            .y = surface_viewport[1],
+            .width = surface_viewport[2],
+            .height = surface_viewport[3],
             .minDepth = 0.0f,
             .maxDepth = 1.0f,
         };

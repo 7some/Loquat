@@ -78,8 +78,8 @@ struct ShaderTranslationKey {
     bool dual_source_blend;
     /// The render target layer is offset by the viewport index (geometry stages only).
     bool layer_viewport_relative;
-    /// Always zero: makes the padding explicit, so the key can be compared and hashed as bytes.
-    std::array<u8, 1> zero_padding;
+    /// Position varyings are rebuilt from the fragment coordinate (PositionVaryingPass).
+    bool reconstruct_position_varyings;
 
     bool operator==(const ShaderTranslationKey& rhs) const noexcept;
 };

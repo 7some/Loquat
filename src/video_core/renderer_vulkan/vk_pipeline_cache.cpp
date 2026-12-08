@@ -53,6 +53,7 @@
 #include "video_core/stall_diagnostics.h"
 #include "video_core/surface.h"
 #include "video_core/vulkan_common/vulkan_device.h"
+#include "video_core/xc2_cloud_policy.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
 namespace Vulkan {
@@ -258,6 +259,14 @@ ShaderTranslationKey MakeShaderTranslationKey(const GraphicsPipelineCacheKey& pi
         key.point_size = state.point_size;
     }
     key.layer_viewport_relative = has_geometry && state.layer_viewport_relative != 0;
+    const VkDriverId driver_id{device.GetDriverID()};
+    key.reconstruct_position_varyings =
+        (driver_id == VK_DRIVER_ID_AMD_PROPRIETARY || driver_id == VK_DRIVER_ID_AMD_OPEN_SOURCE ||
+         driver_id == VK_DRIVER_ID_MESA_RADV) &&
+        VideoCore::IsXenoblade2CloudPolicyEnabled(Settings::GetCurrentProgramID()) &&
+        key.input_topology == Shader::InputTopology::Triangles &&
+        FixedPipelineState::UnpackPolygonMode(state.polygon_mode) == Maxwell::PolygonMode::Fill &&
+        state.msaa_mode.Value() == Tegra::Texture::MsaaMode::Msaa1x1;
     if (state.xfb_enabled) {
         if (device.IsExtTransformFeedbackSupported()) {
             key.xfb_enabled = true;
@@ -1459,6 +1468,11 @@ std::shared_ptr<ReusableShaders> PipelineCache::BuildGraphicsShaders(
         if (programs[index].info.requires_layer_emulation) {
             layer_source_program = &programs[index];
         }
+    }
+    if (key.reconstruct_position_varyings && !layer_source_program && key.unique_hashes[2] == 0 &&
+        key.unique_hashes[3] == 0 && key.unique_hashes[4] == 0 && uses_vertex_b &&
+        key.unique_hashes[5] != 0) {
+        Shader::Optimization::PositionVaryingPass(programs[1], programs[5]);
     }
     // A tessellation pipeline the driver would refuse is skipped like a missing mesh pipeline:
     // the draw is dropped (see the pipeline check in the rasterizer) instead of failing the build.
