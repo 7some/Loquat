@@ -11034,3 +11034,9 @@ d3062aa77 liomaroliveira/Lichii: not for Orchid: Wonder profile: the whole nativ
 550200027 liomaroliveira/Lichii: not measurable here: removes NVIDIA driver compile stalls of compute shaders with shared functions; the test host runs RADV, so the effect cannot be shown, and it changes the compute precache marker
 d987c275f liomaroliveira/Lichii: not measurable here: same NVIDIA compile-stall fix as 550200027 for graphics stages, plus a new setting; the test host runs RADV
 746227394 Webmaster-25/Lichii: not for Orchid: shortens boot on Android (Pokopia 28 to 17 s on a Galaxy A73) by keeping spilled NUP members, up to 8 GiB on desktop; it changes load time only and the test host disk is 87 % full
+91739cdc7 intellq/Lichii: covered: same patch as 05ca85f28, ported as 73b6ed2f94
+668f95759 intellq/Lichii: not for Orchid: adds a 900-line Linux-only any_input factory for the "Any" input device; input_common/main.cpp already has an "any" engine, no Orchid report shows the selection problem, and the private display cannot drive a controller UI to prove it
+652011498 intellq/Lichii: not for Orchid: changes window policy on Linux (no forced 1280x720 resize at boot, fullscreen not restored at start, loading screen ignores its size policy); a product decision for the maintainer, not a fix
+bfe81d105 intellq/Lichii: not for Orchid: restores the separate render window geometry on Linux; goes with 652011498 and its window policy
+b8dedbcc9 intellq/Lichii: not for Orchid: adds linux_scrollable_page.h but no settings page includes it in this series
+48d3f61f6 intellq/Lichii: not for Orchid: edits linux_scrollable_page.h of b8dedbcc9, which no page includes
