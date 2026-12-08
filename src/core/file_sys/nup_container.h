@@ -191,8 +191,8 @@ public:
     /// Newest usable add-on RomFS per title belonging to this application.
     std::vector<std::pair<u64, VirtualDir>> GetAddonRomFS(u64 program_id);
 
-    /// RomFS of the other programs of a multi-program application: the base packages after the
-    /// first, keyed by their program-index title ID.
+    /// RomFS of the other programs of a multi-program application: the other base packages,
+    /// keyed by their program-index title ID on the running program's platform.
     std::vector<std::pair<u64, VirtualDir>> GetSiblingProgramRomFS(
         std::optional<std::size_t> running_base = std::nullopt);
 

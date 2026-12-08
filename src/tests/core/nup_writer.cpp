@@ -2502,6 +2502,45 @@ TEST_CASE("NUP serves a Switch 2 Edition program1 RomFS and its nested upgrade p
         CHECK(tree->GetFile("update.bin"));
     }
 }
+TEST_CASE("NUP edition next to its Switch 1 base package reads that base as program 0", "[nup]") {
+    constexpr u64 Switch1 = 0x01007EF00011E000ULL;
+    constexpr u64 Edition = 0x04007EF00011E001ULL;
+    const HandPackage switch1_base{Switch1, 0, 0, "exefs", "romfs",
+                                   {{"exefs/main", "nx main"},
+                                    {"exefs/main.npdm", Npdm(Switch1)},
+                                    {"romfs/System/Version.txt", "1.9.0"}}};
+    TempDir t;
+    FileSys::RealVfsFilesystem real;
+    const auto open = [&](const std::vector<HandPackage>& packages) {
+        const auto archive = t.path / "Edition.nup";
+        std::ofstream(archive, std::ios::binary) << BuildHandNup(packages);
+        return std::make_unique<NupContainer>(real.OpenFile(archive.string(), FileSys::OpenMode::Read));
+    };
+
+    SECTION("the edition reads the Switch 1 data under its own program 0") {
+        const auto nup = open({switch1_base,
+                               {Edition, 0, 0, "exefs", "romfs",
+                                {{"exefs/main", "native main"},
+                                 {"exefs/main.npdm", NativeNpdm(Edition)},
+                                 {"romfs/System/RegionLangMask.txt", "mask"}}}});
+        REQUIRE(nup->GetStatus() == Loader::ResultStatus::Success);
+        const auto boot = Loader::SelectNupBootProgram(*nup, std::nullopt);
+        REQUIRE(boot.exefs);
+        CHECK(Read(boot.exefs->GetFile("main")) == "native main");
+        const auto siblings = nup->GetSiblingProgramRomFS(boot.base_index);
+        REQUIRE(siblings.size() == 1);
+        CHECK(siblings[0].first == 0x04007EF00011E000ULL);
+        CHECK(Read(siblings[0].second->GetFileRelative("System/Version.txt")) == "1.9.0");
+    }
+
+    SECTION("another platform's package never stands in for the running program") {
+        const auto nup = open({switch1_base,
+                               {0x04007EF00011E000ULL, 0, 0, "", "romfs",
+                                {{"romfs/other.bin", "other platform"}}}});
+        REQUIRE(nup->GetStatus() == Loader::ResultStatus::Success);
+        CHECK(nup->GetSiblingProgramRomFS(std::size_t{0}).empty());
+    }
+}
 TEST_CASE("NUP ExecuteProgram into index 0 boots the Switch 1 program of an edition", "[nup]") {
     constexpr u64 Edition = 0x040015100B514001ULL;
     constexpr u64 Switch1 = 0x010015100B514000ULL;

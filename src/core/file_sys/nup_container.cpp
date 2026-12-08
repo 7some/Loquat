@@ -86,14 +86,15 @@ std::vector<std::pair<u64, VirtualDir>> NupContainer::GetSiblingProgramRomFS(
     if (!main || *main >= packages.size()) {
         return entries;
     }
-    const u64 application = GetBaseTitleID(packages[*main].title_id);
+    const u64 running = packages[*main].title_id;
     for (std::size_t i = 0; i < packages.size(); ++i) {
+        const u64 program = WithPlatformOf(packages[i].title_id, running);
         if (i == *main || packages[i].kind != PackageKind::Base ||
-            GetBaseTitleID(packages[i].title_id) != application) {
+            GetBaseTitleID(program) != GetBaseTitleID(running) || program == running) {
             continue;
         }
         if (auto romfs = GetRomFSDir(i)) {
-            entries.emplace_back(packages[i].title_id, std::move(romfs));
+            entries.emplace_back(program, std::move(romfs));
         }
     }
     return entries;
