@@ -652,6 +652,17 @@ TEST_CASE("NUP codec 3 packs 64 KiB blocks and reads them at any offset", "[nup]
     REQUIRE(PackedTree(nup.GetRomFSDir(0)) == SourceTree(root / "Base/RomFS"));
     REQUIRE(nup.VerifyIntegrity({}) == Loader::ResultStatus::Success);
 
+    const auto member = nup.GetRomFSDir(0)->GetFile("text.bin");
+    REQUIRE(member != nullptr);
+    REQUIRE(member->IsReadable());
+    REQUIRE_FALSE(member->IsWritable());
+    REQUIRE_FALSE(member->Resize(10));
+    REQUIRE(member->Write(reinterpret_cast<const u8*>("x"), 1, 0) == 0);
+    REQUIRE(member->GetContainingDirectory() == nullptr);
+    REQUIRE(member->Rename("renamed.bin"));
+    REQUIRE(member->GetName() == "renamed.bin");
+    REQUIRE(member->GetSize() == text.size());
+
     std::mt19937 rng{5};
     for (const auto& [name, content] : {std::pair{"text.bin", text}, std::pair{"mixed.bin", mixed}}) {
         const auto file = nup.GetRomFSDir(0)->GetFile(name);
