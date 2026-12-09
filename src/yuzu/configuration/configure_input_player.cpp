@@ -608,7 +608,7 @@ ConfigureInputPlayer::ConfigureInputPlayer(QWidget* parent, std::size_t player_i
                                     raw_value_x *= 1 - offset_x;
                                 }
                             }
-                            if (std::abs(offset_x) < 0.5f) {
+                            if (std::abs(offset_y) < 0.5f) {
                                 if (raw_value_y > 0) {
                                     raw_value_y *= 1 + offset_y;
                                 } else {

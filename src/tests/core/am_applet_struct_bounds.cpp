@@ -18,7 +18,9 @@
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/service/am/applet.h"
 #include "core/hle/service/am/applet_data_broker.h"
+#include "core/frontend/applets/controller.h"
 #include "core/hle/service/am/frontend/applet_cabinet.h"
+#include "core/hle/service/am/frontend/applet_controller.h"
 #include "core/hle/service/am/frontend/applet_general.h"
 #include "core/hle/service/am/frontend/applet_mii_edit.h"
 #include "core/hle/service/am/service/storage.h"
@@ -146,6 +148,39 @@ public:
     mutable int show_calls{};
     mutable Service::NFP::CabinetMode last_mode{};
     mutable u8 last_uuid_length{0xFF};
+};
+
+class RecordingControllerFrontend final : public Core::Frontend::ControllerApplet {
+public:
+    void Close() const override {}
+    void ReconfigureControllers(ReconfigureCallback callback,
+                                const Core::Frontend::ControllerParameters&) const override {
+        callback(true);
+    }
+};
+
+}
+
+namespace Service::AM::Frontend {
+
+struct ControllerTestAccess {
+    static void PushPrivateArg(AppletStructHarness& h, const ControllerSupportArgPrivate& arg) {
+        std::vector<u8> bytes(sizeof(arg));
+        std::memcpy(bytes.data(), &arg, sizeof(arg));
+        h.PushIn(std::move(bytes));
+    }
+
+    static const ControllerSupportArgOld& Old(const Controller& controller) {
+        return controller.controller_user_arg_old;
+    }
+
+    static const ControllerSupportArgNew& New(const Controller& controller) {
+        return controller.controller_user_arg_new;
+    }
+
+    static const ControllerUpdateFirmwareArg& Update(const Controller& controller) {
+        return controller.controller_update_arg;
+    }
 };
 
 }
@@ -283,5 +318,88 @@ TEST_CASE("Cabinet bounds guest storage copy for StartParamForAmiiboSettings",
         CHECK(frontend.show_calls == 1);
         CHECK(frontend.last_mode == Service::NFP::CabinetMode::StartRestorer);
         CHECK(frontend.last_uuid_length == 7);
+    }
+}
+
+TEST_CASE("Controller bounds guest storage copies against struct sizes",
+          "[am][am_applet_struct_bounds][controller_bounds]") {
+    using namespace Service::AM;
+    using namespace Service::AM::Frontend;
+
+    const auto make_common = [](u32 library_version) {
+        CommonArguments args{};
+        args.arguments_version = CommonArgumentVersion::Version3;
+        args.size = CommonArgumentSize::Version3;
+        args.library_version = library_version;
+        std::vector<u8> out(sizeof(args));
+        std::memcpy(out.data(), &args, sizeof(args));
+        return out;
+    };
+
+    const auto make_private = [](ControllerSupportMode mode, u32 arg_size) {
+        ControllerSupportArgPrivate arg{};
+        arg.arg_private_size = sizeof(ControllerSupportArgPrivate);
+        arg.arg_size = arg_size;
+        arg.mode = mode;
+        arg.caller = ControllerSupportCaller::Application;
+        return arg;
+    };
+
+    SECTION("oversized Old arg does not overflow into the New arg") {
+        AppletStructHarness h;
+        RecordingControllerFrontend frontend;
+        h.PushIn(make_common(5));
+        ControllerTestAccess::PushPrivateArg(
+            h, make_private(ControllerSupportMode::ShowControllerSupport,
+                            sizeof(ControllerSupportArgOld)));
+        std::vector<u8> oversized(sizeof(ControllerSupportArgOld) + 0x80, 0xAA);
+        h.PushIn(std::move(oversized));
+
+        Controller controller{h.system, h.applet, LibraryAppletMode::AllForeground, frontend};
+        controller.Initialize();
+
+        const ControllerSupportArgNew expected{};
+        CHECK(std::memcmp(&ControllerTestAccess::New(controller), &expected,
+                          sizeof(expected)) == 0);
+    }
+
+    SECTION("oversized New arg does not overflow into the update arg") {
+        AppletStructHarness h;
+        RecordingControllerFrontend frontend;
+        h.PushIn(make_common(7));
+        ControllerTestAccess::PushPrivateArg(
+            h, make_private(ControllerSupportMode::ShowControllerSupport,
+                            sizeof(ControllerSupportArgNew)));
+        std::vector<u8> oversized(sizeof(ControllerSupportArgNew) + 0x80, 0xAA);
+        h.PushIn(std::move(oversized));
+
+        Controller controller{h.system, h.applet, LibraryAppletMode::AllForeground, frontend};
+        controller.Initialize();
+
+        const ControllerUpdateFirmwareArg expected{};
+        CHECK(std::memcmp(&ControllerTestAccess::Update(controller), &expected,
+                          sizeof(expected)) == 0);
+        CHECK(ControllerTestAccess::Update(controller).enable_force_update == false);
+    }
+
+    SECTION("truncated Old arg copies the prefix and zeroes the tail") {
+        AppletStructHarness h;
+        RecordingControllerFrontend frontend;
+        h.PushIn(make_common(5));
+        ControllerTestAccess::PushPrivateArg(
+            h, make_private(ControllerSupportMode::ShowControllerSupport,
+                            sizeof(ControllerSupportArgOld)));
+        std::vector<u8> truncated(0x10, 0x11);
+        h.PushIn(std::move(truncated));
+
+        Controller controller{h.system, h.applet, LibraryAppletMode::AllForeground, frontend};
+        controller.Initialize();
+
+        const auto& old = ControllerTestAccess::Old(controller);
+        CHECK(old.header.player_count_min == 0x11);
+        const ControllerSupportArgOld tail_expected{};
+        CHECK(std::memcmp(reinterpret_cast<const u8*>(&old) + 0x10,
+                          reinterpret_cast<const u8*>(&tail_expected) + 0x10,
+                          sizeof(ControllerSupportArgOld) - 0x10) == 0);
     }
 }

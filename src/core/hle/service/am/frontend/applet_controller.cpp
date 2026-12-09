@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <span>
 
 #include "common/assert.h"
 #include "common/logging.h"
@@ -26,6 +27,20 @@ namespace Service::AM::Frontend {
 [[maybe_unused]] constexpr Result ResultControllerSupportCanceled{ErrorModule::HID, 3101};
 [[maybe_unused]] constexpr Result ResultControllerSupportNotSupportedNpadStyle{ErrorModule::HID,
                                                                                3102};
+
+namespace {
+
+template <typename Arg>
+void CopyControllerArgument(Arg& dst, std::span<const u8> src) {
+    const size_t copy_size = (std::min)(src.size(), sizeof(dst));
+    std::memcpy(&dst, src.data(), copy_size);
+    if (src.size() != sizeof(dst)) {
+        LOG_WARNING(Service_HID, "Controller argument size mismatch: got={}, expected={}",
+                    src.size(), sizeof(dst));
+    }
+}
+
+}
 
 static Core::Frontend::ControllerParameters ConvertToFrontendParameters(
     ControllerSupportArgPrivate private_arg, ControllerSupportArgHeader header, bool enable_text,
@@ -77,7 +92,7 @@ void Controller::Initialize() {
     const auto& private_arg = private_arg_storage->GetData();
     ASSERT(private_arg.size() == sizeof(ControllerSupportArgPrivate));
 
-    std::memcpy(&controller_private_arg, private_arg.data(), private_arg.size());
+    CopyControllerArgument(controller_private_arg, private_arg);
     ASSERT_MSG(controller_private_arg.arg_private_size == sizeof(ControllerSupportArgPrivate),
                "Unknown ControllerSupportArgPrivate revision={} with size={}",
                controller_applet_version, controller_private_arg.arg_private_size);
@@ -135,19 +150,19 @@ void Controller::Initialize() {
         case ControllerAppletVersion::Version4:
         case ControllerAppletVersion::Version5:
             ASSERT(user_arg.size() == sizeof(ControllerSupportArgOld));
-            std::memcpy(&controller_user_arg_old, user_arg.data(), user_arg.size());
+            CopyControllerArgument(controller_user_arg_old, user_arg);
             break;
         case ControllerAppletVersion::Version7:
         case ControllerAppletVersion::Version8:
         case ControllerAppletVersion::Version9:
             ASSERT(user_arg.size() == sizeof(ControllerSupportArgNew));
-            std::memcpy(&controller_user_arg_new, user_arg.data(), user_arg.size());
+            CopyControllerArgument(controller_user_arg_new, user_arg);
             break;
         default:
             UNIMPLEMENTED_MSG("Unknown ControllerSupportArg revision={} with size={}",
                               controller_applet_version, controller_private_arg.arg_size);
             ASSERT(user_arg.size() >= sizeof(ControllerSupportArgNew));
-            std::memcpy(&controller_user_arg_new, user_arg.data(), sizeof(ControllerSupportArgNew));
+            CopyControllerArgument(controller_user_arg_new, user_arg);
             break;
         }
         break;
@@ -159,7 +174,7 @@ void Controller::Initialize() {
         const auto& update_arg = update_arg_storage->GetData();
         ASSERT(update_arg.size() == sizeof(ControllerUpdateFirmwareArg));
 
-        std::memcpy(&controller_update_arg, update_arg.data(), update_arg.size());
+        CopyControllerArgument(controller_update_arg, update_arg);
         break;
     }
     case ControllerSupportMode::ShowControllerKeyRemappingForSystem: {
@@ -169,7 +184,7 @@ void Controller::Initialize() {
         const auto& remapping_arg = remapping_arg_storage->GetData();
         ASSERT(remapping_arg.size() == sizeof(ControllerKeyRemappingArg));
 
-        std::memcpy(&controller_key_remapping_arg, remapping_arg.data(), remapping_arg.size());
+        CopyControllerArgument(controller_key_remapping_arg, remapping_arg);
         break;
     }
     default: {

@@ -143,6 +143,8 @@ public:
     void ConfigurationComplete(bool is_success);
 
 private:
+    friend struct ControllerTestAccess;
+
     const Core::Frontend::ControllerApplet& frontend;
 
     ControllerAppletVersion controller_applet_version;
