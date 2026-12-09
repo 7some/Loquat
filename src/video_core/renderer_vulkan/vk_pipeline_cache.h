@@ -20,6 +20,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <type_traits>
 #include "common/container/unordered_map.h"
 #include <vector>
@@ -113,6 +114,11 @@ bool SerializeVulkanPipelineCacheData(
     const std::filesystem::path& filename,
     const std::function<VkResult(size_t* size, void* data)>& read, u32 cache_version,
     int attempts = 4);
+
+[[nodiscard]] bool DriverCachesPipelines(VkDriverId driver_id) noexcept;
+
+void WriteUsedPipelines(const std::filesystem::path& path, std::span<const u64> used_this_session,
+                        const std::unordered_map<u64, u8>& previous, u8 max_age);
 
 void FlushPipelineSerializationForShutdown(Common::ThreadWorker& serialization_thread,
                                            const std::function<void()>& finalize);

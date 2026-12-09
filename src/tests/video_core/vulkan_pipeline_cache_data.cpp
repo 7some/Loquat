@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstring>
@@ -10,6 +11,8 @@
 #include <latch>
 #include <string>
 #include <thread>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -179,4 +182,80 @@ TEST_CASE("PipelineCache shutdown drains queued serialization tasks before final
 
     Common::ThreadWorker empty_worker{1, "TestVkPipelineSerializationEmpty"};
     Vulkan::FlushPipelineSerializationForShutdown(empty_worker, {});
+}
+
+TEST_CASE("Drivers with their own pipeline disk cache get no Orchid driver pipeline cache file",
+          "[video_core][vulkan_pipeline_cache_data][driver_caches_pipelines]") {
+    CHECK(Vulkan::DriverCachesPipelines(VK_DRIVER_ID_MESA_RADV));
+    CHECK(Vulkan::DriverCachesPipelines(VK_DRIVER_ID_NVIDIA_PROPRIETARY));
+    CHECK(Vulkan::DriverCachesPipelines(VK_DRIVER_ID_AMD_PROPRIETARY));
+    CHECK_FALSE(Vulkan::DriverCachesPipelines(VK_DRIVER_ID_AMD_OPEN_SOURCE));
+    CHECK_FALSE(Vulkan::DriverCachesPipelines(VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS));
+    CHECK_FALSE(Vulkan::DriverCachesPipelines(VK_DRIVER_ID_MOLTENVK));
+    CHECK_FALSE(Vulkan::DriverCachesPipelines(VK_DRIVER_ID_QUALCOMM_PROPRIETARY));
+}
+
+namespace {
+
+using UsedPairs = std::vector<std::pair<u64, u8>>;
+
+UsedPairs ReadUsedPipelinesFile(const std::filesystem::path& path) {
+    const std::string bytes = ReadFileBytes(path);
+    REQUIRE(bytes.size() >= 8);
+    CHECK(bytes.substr(0, 4) == "EUP1");
+    u32 count{};
+    std::memcpy(&count, bytes.data() + 4, sizeof(count));
+    REQUIRE(bytes.size() == 8 + size_t{count} * 9);
+    UsedPairs pairs(count);
+    for (u32 i = 0; i < count; ++i) {
+        std::memcpy(&pairs[i].first, bytes.data() + 8 + i * 9, sizeof(u64));
+        pairs[i].second = static_cast<u8>(bytes[8 + i * 9 + 8]);
+    }
+    std::sort(pairs.begin(), pairs.end());
+    return pairs;
+}
+
+}
+
+TEST_CASE("The used pipeline list keeps this session's pipelines at age 0 and ages the old ones",
+          "[video_core][vulkan_pipeline_cache_data][used_pipelines]") {
+    const TempDir temp;
+    const auto path = temp.path / "vulkan_used.bin";
+    const std::unordered_map<u64, u8> previous{{2, 0}, {5, 0}, {6, 1}, {7, 1}, {9, 5}};
+    const std::vector<u64> session{3, 1, 2, 3};
+
+    Vulkan::WriteUsedPipelines(path, session, previous, 2);
+    CHECK(ReadUsedPipelinesFile(path) == UsedPairs{{1, 0}, {2, 0}, {3, 0}, {5, 1}});
+
+    Vulkan::WriteUsedPipelines(path, session, previous, 8);
+    CHECK(ReadUsedPipelinesFile(path) ==
+          UsedPairs{{1, 0}, {2, 0}, {3, 0}, {5, 1}, {6, 2}, {7, 2}, {9, 6}});
+
+    const std::vector<u64> reordered{2, 3, 1};
+    Vulkan::WriteUsedPipelines(path, reordered, previous, 2);
+    CHECK(ReadUsedPipelinesFile(path) == UsedPairs{{1, 0}, {2, 0}, {3, 0}, {5, 1}});
+
+    Vulkan::WriteUsedPipelines(path, {}, {}, 2);
+    CHECK(ReadUsedPipelinesFile(path).empty());
+}
+
+TEST_CASE("A used pipeline list queued on the serialization thread is written before shutdown",
+          "[video_core][vulkan_pipeline_cache_data][used_pipelines][pipeline_cache_shutdown_flush]") {
+    const TempDir temp;
+    const auto path = temp.path / "vulkan_used.bin";
+    UsedPairs at_finalize;
+    {
+        Common::ThreadWorker serialization_thread{1, "TestVkUsedPipelines"};
+        std::latch release{1};
+        serialization_thread.QueueWork([&] { release.wait(); });
+        std::vector<u64> session{11, 12};
+        serialization_thread.QueueWork([&path, session = std::move(session)] {
+            Vulkan::WriteUsedPipelines(path, session, {{13, 0}}, 2);
+        });
+        CHECK_FALSE(std::filesystem::exists(path));
+        release.count_down();
+        Vulkan::FlushPipelineSerializationForShutdown(
+            serialization_thread, [&] { at_finalize = ReadUsedPipelinesFile(path); });
+    }
+    CHECK(at_finalize == UsedPairs{{11, 0}, {12, 0}, {13, 1}});
 }

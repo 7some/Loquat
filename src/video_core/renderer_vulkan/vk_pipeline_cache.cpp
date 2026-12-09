@@ -495,21 +495,16 @@ bool GraphicsPipelineCacheKey::operator==(const GraphicsPipelineCacheKey& rhs) c
     return std::memcmp(&rhs, this, Size()) == 0;
 }
 
-namespace {
-// NVIDIA's and AMD's drivers keep a disk cache of built pipelines of their own. Eden's copy on top
-// only kept every pipeline the title ever built in host memory (title 1: a 245 MB file, ~0.35 GB
-// of RAM for the session) and copied it whole at each save, which stalled frames; pipelines built
-// no slower without it.
-bool DriverCachesPipelines(const Device& device) {
-    switch (device.GetDriverID()) {
+bool DriverCachesPipelines(VkDriverId driver_id) noexcept {
+    switch (driver_id) {
     case VK_DRIVER_ID_NVIDIA_PROPRIETARY:
     case VK_DRIVER_ID_AMD_PROPRIETARY:
+    case VK_DRIVER_ID_MESA_RADV:
         return true;
     default:
         return false;
     }
 }
-} // Anonymous namespace
 
 PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
                              const Device& device_, Scheduler& scheduler_,
@@ -525,7 +520,7 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
       texture_cache{texture_cache_}, shader_notify{shader_notify_},
       use_asynchronous_shaders{Settings::values.use_asynchronous_shaders.GetValue()},
       use_vulkan_pipeline_cache{Settings::values.use_vulkan_driver_pipeline_cache.GetValue() &&
-                                !DriverCachesPipelines(device_)},
+                                !DriverCachesPipelines(device_.GetDriverID())},
       // Translation threads compile in parallel with the pipeline workers: not on drivers that
       // break with parallel compiles.
       use_async_translation{use_asynchronous_shaders && IsAsyncTranslationAllowed() &&
@@ -853,6 +848,28 @@ bool PreloadAllPipelines() {
 }
 } // Anonymous namespace
 
+void WriteUsedPipelines(const std::filesystem::path& path, std::span<const u64> used_this_session,
+                        const std::unordered_map<u64, u8>& previous, u8 max_age) {
+    std::unordered_map<u64, u8> next;
+    next.reserve(previous.size() + used_this_session.size());
+    for (const u64 hash : used_this_session) {
+        next.emplace(hash, u8{0});
+    }
+    for (const auto& [hash, age] : previous) {
+        if (age + 1 < max_age) {
+            next.try_emplace(hash, static_cast<u8>(age + 1));
+        }
+    }
+    std::ofstream file{path, std::ios::binary | std::ios::trunc};
+    const u32 count = static_cast<u32>(next.size());
+    file.write(reinterpret_cast<const char*>(&UsedPipelinesMagic), sizeof(UsedPipelinesMagic));
+    file.write(reinterpret_cast<const char*>(&count), sizeof(count));
+    for (const auto& [hash, age] : next) {
+        file.write(reinterpret_cast<const char*>(&hash), sizeof(hash));
+        file.write(reinterpret_cast<const char*>(&age), sizeof(age));
+    }
+}
+
 void FlushPipelineSerializationForShutdown(Common::ThreadWorker& serialization_thread,
                                            const std::function<void()>& finalize) {
     serialization_thread.WaitForRequests();
@@ -862,8 +879,8 @@ void FlushPipelineSerializationForShutdown(Common::ThreadWorker& serialization_t
 }
 
 PipelineCache::~PipelineCache() {
+    SaveUsedPipelines();
     FlushPipelineSerializationForShutdown(serialization_thread, [this] {
-        SaveUsedPipelines();
         if (use_vulkan_pipeline_cache && !vulkan_pipeline_cache_filename.empty()) {
             SerializeVulkanPipelineCache(vulkan_pipeline_cache_filename, vulkan_pipeline_cache,
                                          CACHE_VERSION);
@@ -879,29 +896,18 @@ void PipelineCache::SaveUsedPipelines() {
         used_this_session.size() + used_and_evicted.size() < MinimumUsed) {
         return;
     }
-    std::unordered_map<u64, u8> next;
-    next.reserve(used_pipelines.size() + used_this_session.size());
+    std::vector<u64> used;
+    used.reserve(used_this_session.size() + used_and_evicted.size());
     for (const auto& [key, pipeline] : graphics_cache) {
         if (used_this_session.contains(pipeline.get())) {
-            next.emplace(key.Hash(), u8{0});
+            used.push_back(key.Hash());
         }
     }
-    for (const u64 hash : used_and_evicted) {
-        next.emplace(hash, u8{0});
-    }
-    for (const auto& [hash, age] : used_pipelines) {
-        if (age + 1 < MaxUsedPipelineAge(device)) {
-            next.try_emplace(hash, static_cast<u8>(age + 1));
-        }
-    }
-    std::ofstream file{used_pipelines_filename, std::ios::binary | std::ios::trunc};
-    const u32 count = static_cast<u32>(next.size());
-    file.write(reinterpret_cast<const char*>(&UsedPipelinesMagic), sizeof(UsedPipelinesMagic));
-    file.write(reinterpret_cast<const char*>(&count), sizeof(count));
-    for (const auto& [hash, age] : next) {
-        file.write(reinterpret_cast<const char*>(&hash), sizeof(hash));
-        file.write(reinterpret_cast<const char*>(&age), sizeof(age));
-    }
+    used.insert(used.end(), used_and_evicted.begin(), used_and_evicted.end());
+    serialization_thread.QueueWork([this, used = std::move(used)] {
+        WriteUsedPipelines(used_pipelines_filename, used, used_pipelines,
+                           MaxUsedPipelineAge(device));
+    });
 }
 
 GraphicsPipeline* PipelineCache::CurrentGraphicsPipeline() {
