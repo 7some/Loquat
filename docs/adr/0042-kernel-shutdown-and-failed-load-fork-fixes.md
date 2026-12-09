@@ -163,3 +163,16 @@ fixes before the core shutdown-ordering commits, with the following adaptations 
   `nvhost_ctrl` callbacks or mid-shutdown guest resumes.
 - Batch A3's 500 ms `StalledHostWaitBound`, ADR 0022's host-service thread joining, and batch A10's
   `nx2:gsv` / `HeapMapper` / `FlatAllocator` lifetimes remain intact.
+
+## Follow-up: HostTiming outliving the kernel on early abort (item 137)
+
+None of the A11 rows covers `System::Impl` member order: `core_timing` is declared before
+`kernel`, so `~Impl` destroys the kernel first and `~CoreTiming` joins the HostTiming thread only
+afterwards. A frontend that returns right after `System::Initialize()` (e.g. `orchid-cli` when the
+window or the load fails) destroys the `System` before that thread ran its `on_thread_init`, which
+then calls `KernelCore::RegisterHostThread` on the destroyed kernel (use after destruction; a hang
+or crash depending on the freed memory). `~Impl()` now calls `core_timing.Reset()` first, which
+stops and joins HostTiming while every member is alive; `~CoreTiming`'s own `Reset()` is then a
+no-op. Reordering the members was rejected: kernel teardown paths (e.g. `KHardwareTimer::Finalize`)
+unschedule CoreTiming events and would then outlive `core_timing`. Covered by `src/tests/core/core_timing.cpp`
+(`[early_abort]`) through the test seams `core_timing:before-thread-init` and `kernel:destroying`.

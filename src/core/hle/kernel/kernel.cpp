@@ -24,6 +24,7 @@
 #include "core/core.h"
 #include "core/device_memory.h"
 #include "core/core_timing.h"
+#include "core/test_seam.h"
 #include "core/cpu_manager.h"
 #include "core/hardware_properties.h"
 #include "core/hle/kernel/init/init_slab_setup.h"
@@ -891,7 +892,9 @@ struct KernelCore::Impl {
 thread_local ThreadLocalData KernelCore::Impl::tls_data{};
 
 KernelCore::KernelCore(Core::System& system) : impl{std::make_unique<Impl>(system, *this)} {}
-KernelCore::~KernelCore() = default;
+KernelCore::~KernelCore() {
+    ORCHID_TEST_SEAM("kernel:destroying");
+}
 
 void KernelCore::SetMulticore(bool is_multicore) {
     impl->SetMulticore(is_multicore);

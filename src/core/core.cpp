@@ -127,6 +127,10 @@ struct System::Impl {
         : kernel{system}, fs_controller{system}, hid_core{kernel}, cpu_manager{system},
           reporter{system}, applet_manager{system}, frontend_applets{system}, profile_manager{} {}
 
+    ~Impl() {
+        core_timing.Reset();
+    }
+
     u64 program_id;
 
     void Initialize(System& system) {

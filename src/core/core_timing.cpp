@@ -18,6 +18,7 @@
 #include "common/settings.h"
 #include "core/core_timing.h"
 #include "core/hardware_properties.h"
+#include "core/test_seam.h"
 
 #ifdef __linux__
 #include <sys/prctl.h>
@@ -83,6 +84,7 @@ void CoreTiming::Initialize(std::function<void()>&& on_thread_init_) {
             // waits, which Linux lets run late by the thread's timer slack, 50 us by default.
             prctl(PR_SET_TIMERSLACK, 1UL, 0UL, 0UL, 0UL);
 #endif
+            ORCHID_TEST_SEAM("core_timing:before-thread-init");
             on_thread_init();
             has_started = true;
 

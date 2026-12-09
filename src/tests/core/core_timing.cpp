@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <atomic>
 #include <bitset>
 #include <chrono>
 #include <cstdlib>
@@ -11,9 +12,12 @@
 #include <optional>
 #include <string>
 
+#include "common/scope_exit.h"
 #include "common/settings.h"
 #include "core/core.h"
 #include "core/core_timing.h"
+#include "core/test_seam.h"
+#include "tests/core/system_test_context.h"
 
 namespace {
 // Numbers are chosen randomly to make sure the correct one is given.
@@ -177,4 +181,33 @@ TEST_CASE("CoreTiming keeps the Switch 2 guest counter independent of CPU clock"
             CHECK(timing.GetClockTicks() == (switch2 ? normal : normal * 2040 / 1020));
         }
     }
+}
+
+TEST_CASE("System destroyed before HostTiming registered keeps the kernel for it",
+          "[core][early_abort]") {
+    ScopedSystemTestContext context;
+    Settings::values.use_multi_core.SetValue(true);
+    std::atomic<bool> kernel_destroying{false};
+    std::atomic<bool> registered_after_kernel{false};
+    SCOPE_EXIT {
+        Core::TestSeam::SetHandler(nullptr);
+    };
+    Core::TestSeam::SetHandler([&](const std::string& point) {
+        if (point == "kernel:destroying") {
+            kernel_destroying = true;
+        } else if (point == "core_timing:before-thread-init") {
+            std::this_thread::sleep_for(std::chrono::milliseconds{100});
+            if (kernel_destroying) {
+                registered_after_kernel = true;
+            }
+        }
+    });
+    HangWatchdog watchdog{std::chrono::seconds{60},
+                          "System destruction before HostTiming registered hung"};
+    for (int run = 0; run < 5; ++run) {
+        kernel_destroying = false;
+        Core::System system;
+        system.Initialize();
+    }
+    CHECK_FALSE(registered_after_kernel);
 }
