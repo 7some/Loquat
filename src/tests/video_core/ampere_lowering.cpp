@@ -3,6 +3,9 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <cmath>
+#include <map>
 #include <optional>
 #include <span>
 #include <vector>
@@ -1215,4 +1218,402 @@ TEST_CASE("Ampere MOV with a one-lane quad mask writes only that lane", "[video_
         EXIT,
     }};
     REQUIRE(!static_cast<bool>(LowerToMaxwell(two_lanes)));
+}
+
+namespace {
+using Shader::IR::Opcode;
+using Lanes = std::array<u64, 4>;
+
+constexpr Instruction Mov(u32 reg, u32 value) {
+    return Instruction{{0x00007802U | (reg << 16), value, 0x00000f00, 0}};
+}
+constexpr Instruction Store(u32 reg) {
+    return Instruction{{0x02007386, reg, 0x0010a900, 0}};
+}
+u32 Low(double value) {
+    return static_cast<u32>(std::bit_cast<u64>(value));
+}
+u32 High(double value) {
+    return static_cast<u32>(std::bit_cast<u64>(value) >> 32);
+}
+
+class EvaluatedEnvironment final : public Tests::FakeEnvironment {
+public:
+    EvaluatedEnvironment(std::span<const u64> instructions_, std::map<u32, u32> cbuf_)
+        : instructions{instructions_}, cbuf{std::move(cbuf_)} {}
+
+    u64 ReadInstruction(u32 address) override {
+        return Tests::LoweredInstruction(instructions, address).value_or(0);
+    }
+    u32 ReadCbufValue(u32 bank, u32 offset) override {
+        const auto it = cbuf.find((bank << 16) | offset);
+        return it != cbuf.end() ? it->second : 0;
+    }
+    bool HasNativeInstructions() const override { return true; }
+    std::array<u32, 3> WorkgroupSize() const override { return {64, 1, 1}; }
+
+private:
+    std::span<const u64> instructions;
+    std::map<u32, u32> cbuf;
+};
+
+class IrEvaluator {
+public:
+    IrEvaluator(Shader::Environment& env_, u32 active_, bool helper_)
+        : env{env_}, active{active_}, helper{helper_} {}
+
+    Lanes Eval(const Shader::IR::Value& value, u32 lane) {
+        if (value.IsImmediate()) return {Immediate(value)};
+        const Shader::IR::Inst* inst = value.InstRecursive();
+        const auto key = std::make_pair(inst, lane);
+        if (const auto it = cache.find(key); it != cache.end()) return it->second;
+        const Lanes result = Compute(*inst, lane);
+        cache.emplace(key, result);
+        return result;
+    }
+
+private:
+    static u64 Immediate(const Shader::IR::Value& value) {
+        switch (value.Type()) {
+        case Shader::IR::Type::U1: return value.U1();
+        case Shader::IR::Type::U32: return value.U32();
+        case Shader::IR::Type::F32: return std::bit_cast<u32>(value.F32());
+        case Shader::IR::Type::U64: return value.U64();
+        case Shader::IR::Type::F64: return std::bit_cast<u64>(value.F64());
+        default: FAIL("unsupported immediate type"); return 0;
+        }
+    }
+
+    Lanes Compute(const Shader::IR::Inst& inst, u32 lane) {
+        const auto u = [&](size_t i) { return static_cast<u32>(Eval(inst.Arg(i), lane)[0]); };
+        const auto s = [&](size_t i) { return static_cast<s32>(u(i)); };
+        const auto f = [&](size_t i) { return std::bit_cast<f32>(u(i)); };
+        const auto d = [&](size_t i) { return std::bit_cast<f64>(Eval(inst.Arg(i), lane)[0]); };
+        const auto single = [](f32 value) -> Lanes { return {std::bit_cast<u32>(value)}; };
+        const auto dual = [](f64 value) -> Lanes { return {std::bit_cast<u64>(value)}; };
+        const auto extract = [](u32 base, u32 offset, u32 count) {
+            const u32 shifted = base >> offset;
+            return count >= 32 ? shifted : shifted & ((1U << count) - 1);
+        };
+        switch (inst.GetOpcode()) {
+        case Opcode::Identity: case Opcode::BitCastU32F32: case Opcode::BitCastF32U32:
+        case Opcode::BitCastU64F64: case Opcode::BitCastF64U64:
+            return Eval(inst.Arg(0), lane);
+        case Opcode::CompositeConstructU32x2: case Opcode::CompositeConstructU32x3:
+        case Opcode::CompositeConstructU32x4: case Opcode::CompositeConstructF32x2:
+        case Opcode::CompositeConstructF32x3: case Opcode::CompositeConstructF32x4: {
+            Lanes result{};
+            for (size_t i = 0; i < inst.NumArgs(); ++i) result[i] = u(i);
+            return result;
+        }
+        case Opcode::CompositeExtractU32x2: case Opcode::CompositeExtractU32x3:
+        case Opcode::CompositeExtractU32x4: case Opcode::CompositeExtractF32x2:
+        case Opcode::CompositeExtractF32x3: case Opcode::CompositeExtractF32x4:
+            return {Eval(inst.Arg(0), lane)[inst.Arg(1).U32()]};
+        case Opcode::SelectU1: case Opcode::SelectU32: case Opcode::SelectF32:
+        case Opcode::SelectF64:
+            return Eval(inst.Arg(u(0) ? 1 : 2), lane);
+        case Opcode::LogicalOr: return {u(0) || u(1)};
+        case Opcode::LogicalAnd: return {u(0) && u(1)};
+        case Opcode::LogicalXor: return {(u(0) != 0) != (u(1) != 0)};
+        case Opcode::LogicalNot: return {!u(0)};
+        case Opcode::IEqual: return {u(0) == u(1)};
+        case Opcode::INotEqual: return {u(0) != u(1)};
+        case Opcode::ULessThan: return {u(0) < u(1)};
+        case Opcode::SLessThan: return {s(0) < s(1)};
+        case Opcode::ULessThanEqual: return {u(0) <= u(1)};
+        case Opcode::SLessThanEqual: return {s(0) <= s(1)};
+        case Opcode::UGreaterThan: return {u(0) > u(1)};
+        case Opcode::SGreaterThan: return {s(0) > s(1)};
+        case Opcode::UGreaterThanEqual: return {u(0) >= u(1)};
+        case Opcode::SGreaterThanEqual: return {s(0) >= s(1)};
+        case Opcode::IAdd32: return {u32(u(0) + u(1))};
+        case Opcode::ISub32: return {u32(u(0) - u(1))};
+        case Opcode::INeg32: return {u32(0U - u(0))};
+        case Opcode::IMul32: return {u32(u(0) * u(1))};
+        case Opcode::IAbs32: return {u32(s(0) < 0 ? 0U - u(0) : u(0))};
+        case Opcode::ShiftLeftLogical32: return {u(1) >= 32 ? 0U : u(0) << u(1)};
+        case Opcode::ShiftRightLogical32: return {u(1) >= 32 ? 0U : u(0) >> u(1)};
+        case Opcode::ShiftRightArithmetic32: return {u32(s(0) >> std::min(u(1), 31U))};
+        case Opcode::BitwiseAnd32: return {u(0) & u(1)};
+        case Opcode::BitwiseOr32: return {u(0) | u(1)};
+        case Opcode::BitwiseXor32: return {u(0) ^ u(1)};
+        case Opcode::BitwiseNot32: return {u32(~u(0))};
+        case Opcode::UMin32: return {std::min(u(0), u(1))};
+        case Opcode::UMax32: return {std::max(u(0), u(1))};
+        case Opcode::SMin32: return {u32(std::min(s(0), s(1)))};
+        case Opcode::SMax32: return {u32(std::max(s(0), s(1)))};
+        case Opcode::BitFieldUExtract:
+            return {u(2) == 0 ? 0U : extract(u(0), u(1), u(2))};
+        case Opcode::BitFieldSExtract: {
+            if (u(2) == 0) return {0U};
+            const u32 shift = 32 - std::min(u(2), 32U);
+            return {u32(static_cast<s32>(extract(u(0), u(1), u(2)) << shift) >> shift)};
+        }
+        case Opcode::BitFieldInsert: {
+            const u32 mask = (u(3) >= 32 ? ~0U : (1U << u(3)) - 1) << u(2);
+            return {(u(0) & ~mask) | ((u(1) << u(2)) & mask)};
+        }
+        case Opcode::ConvertF64F32: return dual(static_cast<f64>(f(0)));
+        case Opcode::ConvertF32F64: return single(static_cast<f32>(d(0)));
+        case Opcode::FPAbs32: return single(std::fabs(f(0)));
+        case Opcode::FPNeg32: return single(-f(0));
+        case Opcode::FPAbs64: return dual(std::fabs(d(0)));
+        case Opcode::FPNeg64: return dual(-d(0));
+        case Opcode::FPAdd64: return dual(d(0) + d(1));
+        case Opcode::FPMul64: return dual(d(0) * d(1));
+        case Opcode::FPFma64: return dual(std::fma(d(0), d(1), d(2)));
+        case Opcode::PackDouble2x32: {
+            const Lanes halves = Eval(inst.Arg(0), lane);
+            return {(halves[0] & 0xffffffff) | (halves[1] << 32)};
+        }
+        case Opcode::UnpackDouble2x32: {
+            const u64 value = Eval(inst.Arg(0), lane)[0];
+            return {value & 0xffffffff, value >> 32};
+        }
+        case Opcode::GetCbufU32: case Opcode::GetCbufF32: return {env.ReadCbufValue(u(0), u(1))};
+        case Opcode::LaneId: return {lane};
+        case Opcode::IsHelperInvocation: return {helper};
+        case Opcode::SubgroupBallot: {
+            u32 ballot = 0;
+            for (u32 other = 0; other < 32; ++other)
+                if (((active >> other) & 1) && Eval(inst.Arg(0), other)[0]) ballot |= 1U << other;
+            return {ballot};
+        }
+        case Opcode::VoteAny: {
+            bool any = false;
+            for (u32 other = 0; other < 32; ++other)
+                any = any || (((active >> other) & 1) && Eval(inst.Arg(0), other)[0]);
+            return {any};
+        }
+        case Opcode::ShuffleIndex: return Eval(inst.Arg(0), u(1) & 31);
+        case Opcode::ImageFetch: case Opcode::BoundImageFetch: return {};
+        default:
+            FAIL("no evaluation for " << Shader::IR::NameOf(inst.GetOpcode()));
+            return {};
+        }
+    }
+
+    Shader::Environment& env;
+    u32 active;
+    bool helper;
+    std::map<std::pair<const Shader::IR::Inst*, u32>, Lanes> cache;
+};
+
+struct Evaluation {
+    std::vector<u32> stores;
+    std::vector<Lanes> fetches;
+    std::vector<std::pair<Opcode, u32>> atomics;
+};
+
+Evaluation Evaluate(std::span<const Instruction> code, std::map<u32, u32> cbuf = {},
+                    u32 active = ~0U, bool helper = false) {
+    const auto lowered = LowerToMaxwell(code);
+    INFO(lowered.error);
+    REQUIRE(static_cast<bool>(lowered));
+    EvaluatedEnvironment env{lowered.instructions, std::move(cbuf)};
+    Shader::ObjectPool<Shader::IR::Inst> pool;
+    Shader::IR::Block block{pool};
+    Shader::IR::Program program;
+    program.blocks = {&block};
+    program.post_order_blocks = {&block};
+    const u32 last = static_cast<u32>(lowered.instructions.size() - 1);
+    Shader::Maxwell::Translate(env, &block, 0x50, Tests::LoweredAddress(last));
+    Shader::Optimization::SsaRewritePass(program);
+    Shader::Optimization::ConstantPropagationPass(env, program);
+    IrEvaluator evaluator{env, active, helper};
+    Evaluation result;
+    for (const Shader::IR::Inst& inst : block) {
+        const auto value = [&](size_t i) { return static_cast<u32>(evaluator.Eval(inst.Arg(i), 0)[0]); };
+        switch (inst.GetOpcode()) {
+        case Opcode::WriteGlobal32:
+            result.stores.push_back(value(1));
+            break;
+        case Opcode::ImageFetch: case Opcode::BoundImageFetch: {
+            const Lanes coords = evaluator.Eval(inst.Arg(1), 0);
+            const Lanes offsets = evaluator.Eval(inst.Arg(2), 0);
+            result.fetches.push_back({coords[0], coords[1], offsets[0], offsets[1]});
+            break;
+        }
+        case Opcode::GlobalAtomicSMin32: case Opcode::GlobalAtomicUMin32:
+            result.atomics.emplace_back(inst.GetOpcode(), value(1));
+            break;
+        default:
+            break;
+        }
+    }
+    return result;
+}
+
+std::vector<Instruction> Program(std::initializer_list<Instruction> body) {
+    std::vector<Instruction> code{body};
+    code.push_back(EXIT);
+    return code;
+}
+}
+
+TEST_CASE("TotK SGXT extends the low Rb bits of Ra", "[video_core][ampere][totk]") {
+    const auto expected = [](u32 value, u32 count, bool sign) {
+        const u32 bits = std::min(count, 32U);
+        if (bits == 0 || bits == 32) return bits == 0 ? 0U : value;
+        const u32 mask = (1U << bits) - 1;
+        const bool negative = sign && ((value >> (bits - 1)) & 1);
+        return negative ? value | ~mask : value & mask;
+    };
+    for (const bool sign : {false, true})
+        for (const u32 count : {0U, 1U, 7U, 16U, 31U, 32U, 33U, 255U, 0x10000U})
+            for (const u32 value : {0x8000c3a5U, 0x7fff4c5aU}) {
+                INFO("sign " << sign << " count " << count << " value " << value);
+                const Instruction sgxt{{0x1510721a, 0x10, sign ? 0x200U : 0U, 0x000fe400}};
+                const auto code = Program({Mov(0x15, value), Mov(0x10, count), sgxt, Store(0x10)});
+                CHECK(Evaluate(code).stores == std::vector<u32>{expected(value, count, sign)});
+            }
+    for (const Instruction unsupported : {Instruction{{0x1510721a, 0x110, 0, 0x000fe400}},
+                                          Instruction{{0x1510721a, 0x10, 0x400, 0x000fe400}},
+                                          Instruction{{0x15ff721a, 0x10, 0, 0x000fe400}}}) {
+        const auto code = Program({unsupported});
+        CHECK_FALSE(static_cast<bool>(LowerToMaxwell(code)));
+    }
+}
+
+TEST_CASE("TotK F2F converts between single and double precision", "[video_core][ampere][totk]") {
+    const auto widen = [](f32 value, u32 modifiers) {
+        const auto stores = Evaluate(Program({Mov(2, std::bit_cast<u32>(value)),
+                                              {{0x002c7310, 2 | modifiers, 0x00201800, 0}},
+                                              Store(0x2c), Store(0x2d)}))
+                                .stores;
+        REQUIRE(stores.size() == 2);
+        return std::bit_cast<f64>(stores[0] | (u64{stores[1]} << 32));
+    };
+    CHECK(widen(-2.5f, 0) == -2.5);
+    CHECK(widen(-2.5f, 0x40000000) == 2.5);
+    CHECK(widen(3.0f, 0x80000000) == -3.0);
+    const auto narrow = [](f64 value, u32 modifiers) {
+        const auto stores =
+            Evaluate(Program({Mov(8, Low(value)), Mov(9, High(value)),
+                              {{0x00127310, 8 | modifiers, 0x00301000, 0}}, Store(0x12)}))
+                .stores;
+        REQUIRE(stores.size() == 1);
+        return std::bit_cast<f32>(stores[0]);
+    };
+    CHECK(narrow(-6.75, 0) == -6.75f);
+    CHECK(narrow(-6.75, 0x40000000) == 6.75f);
+    CHECK(narrow(0.125, 0x80000000) == -0.125f);
+    for (const Instruction unsupported : {Instruction{{0x002d7310, 2, 0x00201800, 0}},
+                                          Instruction{{0x00127310, 9, 0x00301000, 0}},
+                                          Instruction{{0x00127310, 0xfe, 0x00301000, 0}},
+                                          Instruction{{0x01127310, 8, 0x00301000, 0}},
+                                          Instruction{{0x00127310, 0x108, 0x00301000, 0}},
+                                          Instruction{{0x002c7310, 2, 0x00202800, 0}}}) {
+        const auto code = Program({unsupported});
+        CHECK_FALSE(static_cast<bool>(LowerToMaxwell(code)));
+    }
+}
+
+TEST_CASE("TotK DMUL, DADD and DFMA keep their operand slots", "[video_core][ampere][totk]") {
+    struct Case {
+        Instruction instruction;
+        std::vector<std::pair<u32, f64>> registers;
+        std::vector<std::pair<u32, f64>> constants;
+        u32 dest;
+        f64 expected;
+    };
+    const std::vector<Case> cases{
+        {{{0x2c2c7a28, 0x00400000, 0, 0}}, {{44, 1.5}}, {{0, 2.25}}, 44, 3.375},
+        {{{0x24207228, 0x20, 0, 0}}, {{36, -0.5}, {32, 6.0}}, {}, 32, -3.0},
+        {{{0x221a722b, 0x1a, 0x0c, 0}}, {{34, 1.5}, {26, 4.0}, {12, 0.25}}, {}, 26, 6.25},
+        {{{0x2a267a2b, 0x00400200, 0x2c, 0}}, {{42, 3.0}, {44, -1.0}}, {{8, 0.5}}, 38, 0.5},
+        {{{0x2a2e762b, 0x00400200, 0x2e, 0}}, {{42, 3.0}, {46, 2.0}}, {{8, 0.5}}, 46, 6.5},
+        {{{0x2c2e7229, 0, 0x2e, 0}}, {{44, 1.25}, {46, 2.5}}, {}, 46, 3.75},
+        {{{0x26347629, 0x00400600, 0, 0}}, {{38, 0.75}}, {{24, 8.0}}, 52, 8.75},
+    };
+    for (const Case& test : cases) {
+        INFO("instruction " << std::hex << test.instruction.words[0]);
+        std::vector<Instruction> code;
+        for (const auto& [reg, value] : test.registers) {
+            code.push_back(Mov(reg, Low(value)));
+            code.push_back(Mov(reg + 1, High(value)));
+        }
+        code.insert(code.end(), {test.instruction, Store(test.dest), Store(test.dest + 1), EXIT});
+        std::map<u32, u32> cbuf;
+        for (const auto& [offset, value] : test.constants) {
+            cbuf[(1U << 16) | offset] = Low(value);
+            cbuf[(1U << 16) | (offset + 4)] = High(value);
+        }
+        const auto stores = Evaluate(code, cbuf).stores;
+        REQUIRE(stores.size() == 2);
+        CHECK(std::bit_cast<f64>(stores[0] | (u64{stores[1]} << 32)) == test.expected);
+    }
+    for (const Instruction unsupported : {Instruction{{0x2c2d7a28, 0x00400000, 0, 0}},
+                                          Instruction{{0x2c2b7228, 0x20, 0, 0}},
+                                          Instruction{{0x24207228, 0x21, 0, 0}},
+                                          Instruction{{0x24207228, 0x80000020, 0, 0}},
+                                          Instruction{{0x2a267a2b, 0x00400100, 0x2c, 0}},
+                                          Instruction{{0x2a267a2b, 0x00400200, 0x2d, 0}},
+                                          Instruction{{0x2c2e7229, 0x10, 0x2e, 0}},
+                                          Instruction{{0x2c2e7229, 0, 0x12e, 0}},
+                                          Instruction{{0x221a722b, 0x1a, 0x0d, 0}}}) {
+        INFO("instruction " << std::hex << unsupported.words[0] << ' ' << unsupported.words[1]);
+        const auto code = Program({unsupported});
+        CHECK_FALSE(static_cast<bool>(LowerToMaxwell(code)));
+    }
+}
+
+TEST_CASE("TotK TLD.LZ with AOFFI fetches at the packed texel offsets",
+          "[video_core][ampere][totk]") {
+    const Instruction fetch{{0x04047b66, 0x30000c02, 0x049e18ff, 0x000f4200}};
+    const auto result = Evaluate(Program({Mov(4, 11), Mov(5, 22), Mov(2, 0x5d), fetch, Store(4)}));
+    REQUIRE(result.fetches.size() == 1);
+    CHECK(result.fetches[0] == Lanes{11, 22, 0xfffffffd, 5});
+    Instruction odd = fetch;
+    odd.words[0] = 0x05047b66;
+    const auto code = Program({odd});
+    CHECK_FALSE(static_cast<bool>(LowerToMaxwell(code)));
+}
+
+TEST_CASE("TotK S2R SR_THREAD_KILL reads all ones in helper invocations only",
+          "[video_core][ampere][totk]") {
+    const auto code = Program({{{0x00107919, 0, 0x00001300, 0x000e2200}}, Store(0x10)});
+    CHECK(Evaluate(code, {}, ~0U, false).stores == std::vector<u32>{0});
+    CHECK(Evaluate(code, {}, ~0U, true).stores == std::vector<u32>{0xffffffff});
+}
+
+TEST_CASE("TotK REDUX.MIN.S32 takes the signed minimum over the active lanes",
+          "[video_core][ampere][totk]") {
+    const auto reduce = [](u32 mode, u32 active) {
+        const auto code = Program({{{0x00007919, 0, 0, 0x000f6800}},
+                                   {{0x00007810, 0xfffffff0, 0x07ffe0ff, 0x000fc400}},
+                                   {{0x000573c4, 0, mode, 0x001e2400}},
+                                   {{0x00107c02, 5, 0x08000f00, 0}},
+                                   Store(0x10)});
+        const auto stores = Evaluate(code, {}, active).stores;
+        REQUIRE(stores.size() == 1);
+        return stores[0];
+    };
+    const auto minimum = [](u32 active, bool sign) {
+        u32 result = ~0U;
+        s32 signed_result = 0x7fffffff;
+        for (u32 lane = 0; lane < 32; ++lane) {
+            if (!((active >> lane) & 1)) continue;
+            result = std::min(result, lane - 16);
+            signed_result = std::min(signed_result, static_cast<s32>(lane) - 16);
+        }
+        return sign ? static_cast<u32>(signed_result) : result;
+    };
+    for (const u32 active : {~0U, 0xfff00000U, (1U << 3) | (1U << 30), 1U << 17}) {
+        INFO("active " << std::hex << active);
+        CHECK(reduce(0x10200, active) == minimum(active, true));
+        CHECK(reduce(0x10000, active) == minimum(active, false));
+    }
+}
+
+TEST_CASE("TotK RED.MIN.S32 on a uniform address stays a signed atomic",
+          "[video_core][ampere][totk]") {
+    for (const bool sign : {true, false}) {
+        const Instruction reduction{{0xff00798e, 1, sign ? 0x0c90e304U : 0x0c90e104U, 0x000fe200}};
+        const auto atomics = Evaluate(Program({Mov(1, 0xfffffff9), reduction})).atomics;
+        REQUIRE(atomics.size() == 1);
+        CHECK(atomics[0].first == (sign ? Opcode::GlobalAtomicSMin32 : Opcode::GlobalAtomicUMin32));
+        CHECK(atomics[0].second == 0xfffffff9);
+    }
 }
