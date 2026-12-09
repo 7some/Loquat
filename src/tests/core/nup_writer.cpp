@@ -6529,7 +6529,6 @@ struct SwitchFixture {
     std::array<std::optional<u64>, 3> programs;
     bool cold_by_id;
     size_t cold_index = 0;
-    bool loose_updates_cold_start = false;
 };
 
 struct SwitchTestSystem {
@@ -6618,8 +6617,7 @@ struct SwitchTestSystem {
                         fixtures.push_back(
                             {"loose " + label,
                              Core::GetGameFileFromPath(system.GetFilesystem(), root.string()),
-                             programs, false, cold_index,
-                             layout == EditionLayout::Flat && legacy == UpdateContents::Program});
+                             programs, false, cold_index});
                     }
                 }
             }
@@ -6648,10 +6646,8 @@ TEST_CASE("A program switch from any running program matches the target's cold s
             if (!cold)
                 continue;
             std::array<std::shared_ptr<Loader::ProgramLaunch>, 3> cold_starts;
-            if (!fixture.loose_updates_cold_start) {
-                CHECK(cold->id == *programs[fixture.cold_index]);
-                cold_starts[fixture.cold_index] = cold;
-            }
+            CHECK(cold->id == *programs[fixture.cold_index]);
+            cold_starts[fixture.cold_index] = cold;
             std::array<std::optional<SwitchView>, 3> switch_views;
             for (size_t i = 0; fixture.cold_by_id && i < programs.size(); ++i) {
                 if (!programs[i] || cold_starts[i])

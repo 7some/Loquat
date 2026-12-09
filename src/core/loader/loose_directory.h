@@ -4,14 +4,19 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cctype>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 #include "common/common_types.h"
+#include "core/file_sys/common_funcs.h"
 
 namespace Loader {
 namespace LooseDirectoryDetail {
@@ -111,6 +116,69 @@ inline std::vector<fs::path> NewestDirectories(const fs::path& parent) {
     }
     return paths;
 }
+
+inline std::optional<u64> NpdmProgramId(std::span<const u8> npdm) {
+    static constexpr std::array<u8, 4> aci0{'A', 'C', 'I', '0'};
+    const auto it = std::search(npdm.begin(), npdm.end(), aci0.begin(), aci0.end());
+    const auto offset = static_cast<size_t>(it - npdm.begin());
+    if (it == npdm.end() || offset + 0x18 > npdm.size()) {
+        return std::nullopt;
+    }
+    u64 id = 0;
+    for (size_t i = 0; i < 8; ++i) {
+        id |= static_cast<u64>(npdm[offset + 0x10 + i]) << (8 * i);
+    }
+    return id;
+}
+
+inline std::optional<u64> MainProgramId(const fs::path& main) {
+    std::ifstream file(main.parent_path() / "main.npdm", std::ios::binary);
+    const std::vector<u8> npdm(std::istreambuf_iterator<char>{file}, {});
+    return NpdmProgramId(npdm);
+}
+
+inline std::optional<fs::path> BaseMain(const fs::path& directory) {
+    const auto base = Subdirectory(directory, "base");
+    if (base.empty()) {
+        return std::nullopt;
+    }
+    if (const auto main = ProgramMain(Subdirectory(base, "program"))) {
+        return main;
+    }
+    return PackageMain(base);
+}
+
+inline bool IsLegacyProgram(const fs::path& main, const fs::path& directory) {
+    const auto id = MainProgramId(main);
+    if (!id) {
+        return false;
+    }
+    if ((*id >> 56) != 4) {
+        return true;
+    }
+    if (*id != FileSys::GetBaseTitleID(*id)) {
+        return false;
+    }
+    const auto base = BaseMain(directory);
+    const auto base_id = base ? MainProgramId(*base) : std::nullopt;
+    return !base_id || (*base_id >> 56) != 1;
+}
+
+inline std::optional<fs::path> UpdateMain(const fs::path& version) {
+    // Consolidated cross-generation dumps ship the updated program as
+    // updates/<version>/program1 (companion exefs/romfs/control beside it).
+    // A program1 without an ExeFS (or an empty one) resolves to nothing here and
+    // falls through to the numbered program layouts below.
+    if (const auto program1 = Subdirectory(version, "program1"); !program1.empty()) {
+        if (const auto main = PackageMain(program1)) {
+            return main;
+        }
+    }
+    if (const auto main = ProgramMain(Subdirectory(version, "program"))) {
+        return main;
+    }
+    return PackageMain(version);
+}
 } // namespace LooseDirectoryDetail
 
 // Resolve a game root, upgrade/version folder, program folder or ordinary ExeFS folder.
@@ -149,6 +217,7 @@ inline std::optional<std::filesystem::path> ResolveLooseProgramPath(
         return directory / "main";
     }
     if (const auto updates = Subdirectory(directory, "updates"); !updates.empty()) {
+        std::optional<fs::path> newest_legacy;
         for (const auto& version : NewestDirectories(updates)) {
             const auto name = Name(version);
             u64 number{};
@@ -156,30 +225,20 @@ inline std::optional<std::filesystem::path> ResolveLooseProgramPath(
             if (name.empty() || parsed.ec != std::errc{} || parsed.ptr != name.data() + name.size()) {
                 continue;
             }
-            // Consolidated cross-generation dumps ship the updated program as
-            // updates/<version>/program1 (companion exefs/romfs/control beside it).
-            // A program1 without an ExeFS (or an empty one) resolves to nothing here and
-            // falls through to the numbered program layouts below.
-            if (const auto program1 = Subdirectory(version, "program1"); !program1.empty()) {
-                if (const auto main = PackageMain(program1)) {
-                    return main;
-                }
-            }
-            if (const auto main = ProgramMain(Subdirectory(version, "program"))) {
+            const auto main = UpdateMain(version);
+            if (main && !IsLegacyProgram(*main, directory)) {
                 return main;
             }
-            if (const auto main = PackageMain(version)) {
-                return main;
+            if (!newest_legacy) {
+                newest_legacy = main;
             }
+        }
+        if (newest_legacy) {
+            return newest_legacy;
         }
     }
-    if (const auto base = Subdirectory(directory, "base"); !base.empty()) {
-        if (const auto main = ProgramMain(Subdirectory(base, "program"))) {
-            return main;
-        }
-        if (const auto main = PackageMain(base)) {
-            return main;
-        }
+    if (const auto main = BaseMain(directory)) {
+        return main;
     }
     return PackageMain(directory);
 }

@@ -294,6 +294,78 @@ TEST_CASE("Loose discovery keeps only the newest flat update beside an older edi
     CHECK(result.files.front() == game / "updates/327680/exefs/main");
 }
 
+TEST_CASE("Loose flat updates cold start the edition program like the packed NUP",
+          "[loose_directory]") {
+    constexpr u64 legacy_id = 0x0100ABCD00010000ULL;
+    constexpr u64 edition_id = 0x0400ABCD00010001ULL;
+    const auto program = [](const fs::path& exefs, u64 id, size_t size = 0x20) {
+        std::string npdm(0x20, '\0');
+        npdm.replace(0, 4, "ACI0");
+        for (size_t i = 0; i < 8; ++i) {
+            npdm[0x10 + i] = static_cast<char>(id >> (8 * i));
+        }
+        npdm.resize(size);
+        LooseTestDirectory::Put(exefs / "main", "main");
+        LooseTestDirectory::Put(exefs / "main.npdm", npdm);
+    };
+    LooseTestDirectory t;
+    const auto game = t.root / "Game";
+    const auto updates = game / "updates";
+    program(game / "base/exefs", legacy_id);
+
+    SECTION("an older edition beats a newer legacy update") {
+        program(updates / "131072/exefs", legacy_id);
+        program(updates / "65536/exefs", edition_id);
+        CHECK(Loader::ResolveLooseProgramPath(game) == updates / "65536/exefs/main");
+    }
+    SECTION("the newest of several editions wins") {
+        program(updates / "65536/exefs", edition_id);
+        program(updates / "131072/exefs", legacy_id);
+        program(updates / "196608/exefs", edition_id);
+        program(updates / "262144/exefs", legacy_id);
+        CHECK(Loader::ResolveLooseProgramPath(game) == updates / "196608/exefs/main");
+    }
+    SECTION("only legacy updates keep the newest") {
+        program(updates / "65536/exefs", legacy_id);
+        program(updates / "131072/exefs", legacy_id);
+        CHECK(Loader::ResolveLooseProgramPath(game) == updates / "131072/exefs/main");
+    }
+    SECTION("only an edition update") {
+        program(updates / "65536/exefs", edition_id);
+        CHECK(Loader::ResolveLooseProgramPath(game) == updates / "65536/exefs/main");
+    }
+    SECTION("no updates folder boots the base") {
+        CHECK(Loader::ResolveLooseProgramPath(game) == game / "base/exefs/main");
+    }
+    SECTION("a Switch 2 program 0 is an edition only beside a Switch 1 base") {
+        program(updates / "131072/exefs", legacy_id);
+        program(updates / "65536/exefs", edition_id - 1);
+        CHECK(Loader::ResolveLooseProgramPath(game) == updates / "65536/exefs/main");
+        program(game / "base/exefs", edition_id - 1);
+        CHECK(Loader::ResolveLooseProgramPath(game) == updates / "131072/exefs/main");
+    }
+    SECTION("an unreadable NPDM keeps the newest update") {
+        LooseTestDirectory::ExeFS(updates / "131072/exefs");
+        program(updates / "65536/exefs", edition_id);
+        CHECK(Loader::ResolveLooseProgramPath(game) == updates / "131072/exefs/main");
+    }
+    SECTION("a program ID ending at the NPDM end is read") {
+        program(updates / "131072/exefs", legacy_id, 0x18);
+        program(updates / "65536/exefs", edition_id);
+        CHECK(Loader::ResolveLooseProgramPath(game) == updates / "65536/exefs/main");
+    }
+    SECTION("a program ID cut off by the NPDM end keeps the newest update") {
+        program(updates / "131072/exefs", legacy_id, 0x17);
+        program(updates / "65536/exefs", edition_id);
+        CHECK(Loader::ResolveLooseProgramPath(game) == updates / "131072/exefs/main");
+    }
+    SECTION("a zero program ID is not an edition") {
+        program(updates / "131072/exefs", 0);
+        program(updates / "65536/exefs", edition_id);
+        CHECK(Loader::ResolveLooseProgramPath(game) == updates / "65536/exefs/main");
+    }
+}
+
 TEST_CASE("Loose add-on content resolves nested extracted program data", "[loose_directory]") {
     LooseTestDirectory t;
     const auto game = t.root / "Game";

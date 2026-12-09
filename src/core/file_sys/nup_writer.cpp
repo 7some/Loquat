@@ -279,21 +279,6 @@ std::vector<u8> ReadWholeFile(const fs::path& path) {
     return data;
 }
 
-// Same as pack.py: the program ID at ACI0 + 0x10, whatever the NPDM header revision.
-std::optional<u64> NpdmProgramId(std::span<const u8> npdm) {
-    static constexpr std::array<u8, 4> aci0{'A', 'C', 'I', '0'};
-    const auto it = std::search(npdm.begin(), npdm.end(), aci0.begin(), aci0.end());
-    const auto offset = static_cast<size_t>(it - npdm.begin());
-    if (it == npdm.end() || offset + 0x18 > npdm.size()) {
-        return std::nullopt;
-    }
-    u64 id = 0;
-    for (size_t i = 0; i < 8; ++i) {
-        id |= static_cast<u64>(npdm[offset + 0x10 + i]) << (8 * i);
-    }
-    return id;
-}
-
 void PutLE(std::vector<u8>& buffer, size_t offset, u64 value, size_t bytes) {
     for (size_t i = 0; i < bytes; ++i) {
         buffer[offset + i] = static_cast<u8>(value >> (8 * i));
@@ -868,7 +853,7 @@ private:
         }
         if (IsFile(npdm_path)) {
             auto npdm = ReadWholeFile(npdm_path);
-            if (const auto id = NpdmProgramId(npdm); kind != KindAddon && id && *id != 0) {
+            if (const auto id = Loader::LooseDirectoryDetail::NpdmProgramId(npdm); kind != KindAddon && id && *id != 0) {
                 package.title_id = *id;
             }
             tlvs.emplace_back(TlvNpdm, std::move(npdm));
