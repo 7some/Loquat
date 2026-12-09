@@ -72,3 +72,32 @@ in the game stay rejected.
   unsigned over four active masks; RED.MIN atomic signedness. Each case also checks that
   unsupported variants are rejected. All 7 cases fail on the code before this change and pass
   after it.
+
+## Addendum 2026-12-09: `UIMAD.WIDE.U32` with an immediate (item 308)
+
+A user log (RTX 3070, Windows, Docked) shows a black screen as soon as a cutscene video starts.
+The VP9 video itself decodes (`nx2:vdecsvc`, FFmpeg `vp9`, frames 1-600). The compute programs
+that draw it are rejected: seven programs fail at `unsupported native opcode` on opcode `0x8a5`,
+for example `060478a5 88888889 0f8e003f 002fc600`. The upstream fallback fails too, so each
+dispatch is skipped and the screen stays black.
+
+`0x8a5` is the immediate form (bits 9-11 = 4) of `UIMAD.WIDE.U32` (`0x2a5`): `UR(d):UR(d+1) =
+URa * imm32 + URc:UR(c+1)`. `d` is bits 16-23, `a` bits 24-31, the immediate is `words[1]`, `c`
+bits 64-71 (`URZ` in every logged form). The logged immediate `0x88888889` is the magic
+multiplier of an unsigned division by 15.
+
+Decision: lower `0x8a5` with the `0x2a5` sequence, passing the immediate to the Maxwell
+`XMAD` immediate form (16-bit halves, as `multiply_low` does). `words[1]` is the immediate, so
+its upper bits are not checked and `0xffffffff` is a valid factor. The other guards stay:
+no predicate, `word2` `0x0f8e00xx`, even `d` and `c` pairs. `0x8a5` is added to the opcodes that
+use the uniform register bank.
+
+Verification: Catch2 `TotK UIMAD.WIDE.U32 with an immediate multiplies into a uniform pair`
+evaluates the lowered IR against a 64-bit product (four immediates, six factors, three addends,
+odd `a`, `URZ` and a register pair as `c`). The register form `0x2a5` with the same factor in a
+uniform register must give the same result. A guest `R220` must keep its value across the
+instruction, which holds only while `0x8a5` counts as a uniform-bank op (the bank's mirrors are
+then shadowed). Five forms must be rejected: a predicate, an odd destination, `a` = `UR64`
+(unmapped), an odd `c` and non-zero bits next to `c`. The case fails on the code before this
+change with `unsupported native opcode` and passes after it. The test's IR evaluator gained
+`FindUMsb32` (from `R2UR`) and `GetCarryFromOp` (from `IADD.CC`).

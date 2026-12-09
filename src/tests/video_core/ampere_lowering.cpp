@@ -1328,6 +1328,11 @@ private:
         case Opcode::UGreaterThanEqual: return {u(0) >= u(1)};
         case Opcode::SGreaterThanEqual: return {s(0) >= s(1)};
         case Opcode::IAdd32: return {u32(u(0) + u(1))};
+        case Opcode::GetCarryFromOp: {
+            const Shader::IR::Inst& add = *inst.Arg(0).InstRecursive();
+            REQUIRE(add.GetOpcode() == Opcode::IAdd32);
+            return {(Eval(add.Arg(0), lane)[0] + Eval(add.Arg(1), lane)[0]) >> 32};
+        }
         case Opcode::ISub32: return {u32(u(0) - u(1))};
         case Opcode::INeg32: return {u32(0U - u(0))};
         case Opcode::IMul32: return {u32(u(0) * u(1))};
@@ -1340,6 +1345,7 @@ private:
         case Opcode::BitwiseXor32: return {u(0) ^ u(1)};
         case Opcode::BitwiseNot32: return {u32(~u(0))};
         case Opcode::UMin32: return {std::min(u(0), u(1))};
+        case Opcode::FindUMsb32: return {u(0) == 0 ? ~0U : 31U - static_cast<u32>(std::countl_zero(u(0)))};
         case Opcode::UMax32: return {std::max(u(0), u(1))};
         case Opcode::SMin32: return {u32(std::min(s(0), s(1)))};
         case Opcode::SMax32: return {u32(std::max(s(0), s(1)))};
@@ -1615,5 +1621,46 @@ TEST_CASE("TotK RED.MIN.S32 on a uniform address stays a signed atomic",
         REQUIRE(atomics.size() == 1);
         CHECK(atomics[0].first == (sign ? Opcode::GlobalAtomicSMin32 : Opcode::GlobalAtomicUMin32));
         CHECK(atomics[0].second == 0xfffffff9);
+    }
+}
+
+TEST_CASE("TotK UIMAD.WIDE.U32 with an immediate multiplies into a uniform pair",
+          "[video_core][ampere][totk]") {
+    const auto wide = [](u32 dest, u32 a, u32 immediate, u32 c) {
+        return Instruction{{0x000078a5 | (dest << 16) | (a << 24), immediate, 0x0f8e0000 | c, 0x000fe400}};
+    };
+    const auto product = [&](u32 dest, u32 a, u32 a_value, u32 factor, u32 c, u64 addend, bool uniform_factor) {
+        Instruction multiply = wide(dest, a, factor, c);
+        if (uniform_factor) multiply = {{(multiply.words[0] & ~0xfffU) | 0x2a5, 12, multiply.words[2], 0x000fe400}};
+        const auto code = Program({Mov(2, a_value), RegisterToUniform(a), Mov(2, static_cast<u32>(addend)),
+                                   RegisterToUniform(10), Mov(2, static_cast<u32>(addend >> 32)),
+                                   RegisterToUniform(11), Mov(2, factor), RegisterToUniform(12), multiply,
+                                   {{0x00107c02, dest, 0x08000f00, 0}},
+                                   {{0x00117c02, dest + 1, 0x08000f00, 0}}, Store(0x10), Store(0x11)});
+        const auto stores = Evaluate(code).stores;
+        REQUIRE(stores.size() == 2);
+        return stores[0] | (u64{stores[1]} << 32);
+    };
+    for (const u32 immediate : {0x88888889U, 0xffffffffU, 0x0001ffffU, 15U})
+        for (const u32 a_value : {0U, 1U, 15U, 0x7fffffffU, 0xffffffffU, 0x12345678U})
+            for (const u64 addend : {u64{0}, u64{0xfedcba9876543210}, ~u64{0}})
+                for (const bool uniform_factor : {false, true}) {
+                    INFO(std::hex << "a " << a_value << " factor " << immediate << " addend " << addend
+                                  << " uniform factor " << uniform_factor);
+                    const u64 expected = u64{a_value} * immediate;
+                    CHECK(product(6, 4, a_value, immediate, 63, addend, uniform_factor) == expected);
+                    CHECK(product(6, 9, a_value, immediate, 63, addend, uniform_factor) == expected);
+                    CHECK(product(8, 4, a_value, immediate, 10, addend, uniform_factor) == expected + addend);
+                }
+    const auto guest_register = Evaluate(Program({Mov(220, 0x1234), wide(4, 63, 0x88888889, 63), Store(220)}));
+    CHECK(guest_register.stores == std::vector<u32>{0x1234});
+    for (const Instruction unsupported : {Instruction{{0x060408a5, 0x88888889, 0x0f8e003f, 0x000fe400}},
+                                          Instruction{{0x060578a5, 0x88888889, 0x0f8e003f, 0x000fe400}},
+                                          Instruction{{0x400478a5, 0x88888889, 0x0f8e003f, 0x000fe400}},
+                                          Instruction{{0x060478a5, 0x88888889, 0x0f8e0009, 0x000fe400}},
+                                          Instruction{{0x060478a5, 0x88888889, 0x0f8e013f, 0x000fe400}}}) {
+        INFO(std::hex << unsupported.words[0] << " " << unsupported.words[2]);
+        const auto code = Program({unsupported});
+        CHECK_FALSE(static_cast<bool>(LowerToMaxwell(code)));
     }
 }
