@@ -627,6 +627,7 @@ typename P::ImageView& TextureCache<P>::GetImageView(u32 index) noexcept {
 template <class P>
 void TextureCache<P>::MarkModification(ImageId id) noexcept {
     MarkModification(slot_images[id]);
+    QueuePreemptiveDownload(id);
 }
 
 template <class P>
@@ -4808,6 +4809,7 @@ void TextureCache<P>::PrepareImage(ImageId image_id, bool is_modification, bool 
                        True(image.flags & ImageFlagBits::Remapped),
                    "GPU write into unwritten sparse image {:#x}", image.gpu_addr);
         MarkModification(image);
+        QueuePreemptiveDownload(image_id);
     }
     lru_cache.Touch(image.lru_index, frame_tick);
 }
@@ -4944,6 +4946,25 @@ bool TextureCache<P>::CopyImage(ImageId dst_id, ImageId src_id, std::vector<Imag
         runtime.ConvertImage(dst_framebuffer, dst_view, src_view);
     }
     return true;
+}
+
+template <class P>
+void TextureCache<P>::QueuePreemptiveDownload(ImageId image_id) {
+    if constexpr (IMPLEMENTS_ASYNC_DOWNLOADS) {
+        const Image& image = slot_images[image_id];
+        if (!image.info.forced_flushed ||
+            True(image.flags & (ImageFlagBits::Unbacked | ImageFlagBits::TrimmedLevels))) {
+            return;
+        }
+        const bool is_queued =
+            std::ranges::any_of(uncommitted_downloads, [image_id](const PendingDownload& download) {
+                return download.is_swizzle && !download.retired_image &&
+                       download.object_id == image_id;
+            });
+        if (!is_queued) {
+            uncommitted_downloads.emplace_back(PendingDownload{true, 0, image_id});
+        }
+    }
 }
 
 template <class P>

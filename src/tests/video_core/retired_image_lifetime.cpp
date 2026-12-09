@@ -39,6 +39,15 @@ struct RetiredTestImage : VideoCommon::ImageBase {
     void UploadMemory(const RetiredAsyncBuffer&, std::span<const VideoCommon::BufferImageCopy>) {
         FAIL("Unexpected CPU decode upload");
     }
+    bool ScaleUp() {
+        return false;
+    }
+    bool ScaleDown() {
+        return false;
+    }
+    bool HasScaled() const {
+        return false;
+    }
 
     std::vector<u8> gpu_bytes;
     std::shared_ptr<int> lifetime;
@@ -276,4 +285,50 @@ TEST_CASE("Deleting an image cancels only its queued unswizzle",
     REQUIRE(Access::Insert(cache, MakeSimple2DInfo(), 0x108000, 0x18000) == id);
     CHECK(Access::QueuedUnswizzles(cache) == std::vector{other});
     CHECK(f.runtime.freed_staging_tick == (initialized ? 5u : 0u));
+}
+
+TEST_CASE("A GPU write to a forced-flushed image queues one preemptive download",
+          "[video_core][texture_cache][preemptive_download]") {
+    using Access = VideoCommon::TextureCacheTestAccess;
+    RetiredFixture f;
+    auto& cache = f.cache;
+    const auto id = Access::Insert(cache, MakeSimple2DInfo(), 0x100000, 0x10000);
+    auto& image = Access::GetImage(cache, id);
+    image.flags &= ~VideoCommon::ImageFlagBits::CpuModified;
+    image.gpu_bytes.assign(image.unswizzled_size_bytes, u8{0x5A});
+    image.info.forced_flushed = true;
+    u32 expected = 1;
+
+    SECTION("A blit or copy destination") {
+        cache.PrepareImage(id, true, false);
+        cache.PrepareImage(id, true, false);
+    }
+    SECTION("A storage image write") {
+        cache.MarkModification(id);
+        cache.MarkModification(id);
+    }
+    SECTION("A read does not download") {
+        cache.PrepareImage(id, false, false);
+        expected = 0;
+    }
+    SECTION("An image the guest never read back") {
+        image.info.forced_flushed = false;
+        cache.PrepareImage(id, true, false);
+        cache.MarkModification(id);
+        expected = 0;
+    }
+    SECTION("An image without guest backing") {
+        image.flags |= VideoCommon::ImageFlagBits::Unbacked;
+        cache.MarkModification(id);
+        expected = 0;
+    }
+    SECTION("An image with trimmed levels") {
+        image.flags |= VideoCommon::ImageFlagBits::TrimmedLevels;
+        cache.PrepareImage(id, true, false);
+        expected = 0;
+    }
+
+    CHECK(cache.HasUncommittedFlushes() == (expected != 0));
+    cache.CommitAsyncFlushes();
+    CHECK(f.runtime.downloads == expected);
 }

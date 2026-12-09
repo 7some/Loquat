@@ -362,3 +362,16 @@ array (guest range, page count and the small trimmed host size), the underflow
 and a view at base layer 2 past 4 GiB; all five sections were red on
 307993fd95. Only checked on the CPU: a 5.7 GiB guest range now goes through
 CPU tracking and the page table at full length on real hardware.
+
+## Preemptive downloads
+
+A CPU read of GPU-written image memory marks the image `forced_flushed` (`GetFlushArea`). With
+`preemptive_cpu_reads` on, a later read of a `forced_flushed` image skips the synchronous
+`gpu_thread.ReadMemory` and takes the copy the last async download left. That copy is only
+current if every GPU write to the image queued a download, so a write to a `forced_flushed`
+image queues one: storage writes through `MarkModification(ImageId)`, render targets through
+`BindRenderTarget`, blits and copies through `PrepareImage`. Same as Eden 1cd2ecd
+(`texture_cache.h` `QueuePreemptiveDownload`), with two differences: `Unbacked` and
+`TrimmedLevels` images queue nothing, as in `BindRenderTarget`, because their guest memory is not
+what the image holds; and the "already queued" check ignores downloads of retired images, whose
+slot id may now name a new image.
