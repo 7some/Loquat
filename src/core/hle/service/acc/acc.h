@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include <vector>
+
 #include "common/uuid.h"
 #include "core/hle/service/glue/glue_manager.h"
 #include "core/hle/service/service.h"
@@ -77,6 +79,8 @@ public:
         std::shared_ptr<ProfileManager> profile_manager;
     };
 };
+
+void SanitizeJPEGImageSize(std::vector<u8>& image);
 
 void LoopProcess(Core::System& system);
 

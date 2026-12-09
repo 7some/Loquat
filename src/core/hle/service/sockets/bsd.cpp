@@ -662,6 +662,7 @@ std::pair<s32, Errno> BSD_USA::PollImpl(std::vector<u8>& write_buffer, std::span
     // The copies keep the sockets alive while Network::Poll waits, even if another bsd thread
     // closes one of them meanwhile
     std::vector<std::shared_ptr<Network::SocketBase>> sockets(fds.size());
+    s32 not_allocated = 0;
     {
         std::scoped_lock lock{file_descriptors_mutex};
         for (size_t i = 0; i < fds.size(); ++i) {
@@ -671,37 +672,49 @@ std::pair<s32, Errno> BSD_USA::PollImpl(std::vector<u8>& write_buffer, std::span
             if (pollfd.fd >= static_cast<s32>(MAX_FD) || pollfd.fd < 0) {
                 LOG_ERROR(Service, "File descriptor handle={} is invalid", pollfd.fd);
                 pollfd.revents = PollEvents{};
-                return {0, Errno::SUCCESS};
+                continue;
             }
 
             const std::optional<FileDescriptor>& descriptor = file_descriptors[pollfd.fd];
             if (!descriptor) {
                 LOG_TRACE(Service, "File descriptor handle={} is not allocated", pollfd.fd);
                 pollfd.revents = PollEvents::Nval;
-                return {0, Errno::SUCCESS};
+                ++not_allocated;
+                continue;
             }
             sockets[i] = descriptor->socket;
         }
     }
 
-    std::vector<Network::PollFD> host_pollfds(fds.size());
+    std::vector<Network::PollFD> host_pollfds;
+    std::vector<size_t> host_indices;
+    host_pollfds.reserve(fds.size());
+    host_indices.reserve(fds.size());
     for (size_t i = 0; i < fds.size(); ++i) {
-        host_pollfds[i] = Network::PollFD{
+        if (!sockets[i]) {
+            continue;
+        }
+        host_pollfds.push_back(Network::PollFD{
             .socket = sockets[i].get(),
             .events = Translate(fds[i].events),
             .revents = Network::PollEvents{},
-        };
+        });
+        host_indices.push_back(i);
     }
 
     const auto result = Network::Poll(host_pollfds, timeout);
 
-    const size_t num = host_pollfds.size();
-    for (size_t i = 0; i < num; ++i) {
-        fds[i].revents = Translate(host_pollfds[i].revents);
+    for (size_t i = 0; i < host_pollfds.size(); ++i) {
+        fds[host_indices[i]].revents = Translate(host_pollfds[i].revents);
     }
     std::memcpy(write_buffer.data(), fds.data(), nfds * sizeof(PollFD));
 
-    return Translate(result);
+    const auto [count, bsd_errno] = Translate(result);
+    if (bsd_errno != Errno::SUCCESS) {
+        return {count, bsd_errno};
+    }
+
+    return {count + not_allocated, Errno::SUCCESS};
 }
 
 std::pair<s32, Errno> BSD_USA::AcceptImpl(s32 fd, std::vector<u8>& write_buffer) {

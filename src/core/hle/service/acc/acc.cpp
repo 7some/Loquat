@@ -47,14 +47,23 @@ static void JPGToMemory(void* context, void* data, int len) {
     jpg_image->insert(jpg_image->end(), jpg, jpg + len);
 }
 
-static void SanitizeJPEGImageSize(std::vector<u8>& image) {
+void SanitizeJPEGImageSize(std::vector<u8>& image) {
     constexpr std::size_t max_jpeg_image_size = 0x20000;
     constexpr int profile_dimensions = 256;
-    int original_width, original_height, color_channels;
+    int original_width = 0;
+    int original_height = 0;
+    int color_channels = 0;
 
     const auto plain_image =
         stbi_load_from_memory(image.data(), static_cast<int>(image.size()), &original_width,
                               &original_height, &color_channels, STBI_rgb);
+
+    if (plain_image == nullptr) {
+        LOG_WARNING(Service_ACC, "Failed to load the user provided image, using the backup image.");
+        image.assign(Core::Constants::ACCOUNT_BACKUP_JPEG.begin(),
+                     Core::Constants::ACCOUNT_BACKUP_JPEG.end());
+        return;
+    }
 
     // Resize image to match 256*256
     if (original_width != profile_dimensions || original_height != profile_dimensions) {
@@ -69,6 +78,8 @@ static void SanitizeJPEGImageSize(std::vector<u8>& image) {
             LOG_ERROR(Service_ACC, "Failed to resize the user provided image.");
         }
     }
+
+    stbi_image_free(plain_image);
 
     image.resize((std::min)(image.size(), max_jpeg_image_size));
 }

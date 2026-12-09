@@ -1190,9 +1190,9 @@ Result ISystemSettingsServer::GetDeviceNickName(
     LOG_DEBUG(Service_SET, "called");
 
     *out_device_name = {};
-    const auto device_name_buffer = ::Settings::values.device_name.GetValue().c_str();
-    memcpy(out_device_name->data(), device_name_buffer,
-           ::Settings::values.device_name.GetValue().size());
+    const auto& device_name = ::Settings::values.device_name.GetValue();
+    memcpy(out_device_name->data(), device_name.data(),
+           (std::min)(device_name.size(), out_device_name->size()));
 
     R_SUCCEED();
 }

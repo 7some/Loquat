@@ -271,10 +271,10 @@ public:
 
     ~IScanRequest() override {
         state.store(State::Idle);
-        svc_ctx.CloseEvent(evt_scan_complete);
-        svc_ctx.CloseEvent(evt_processing);
         if (worker.joinable())
             worker.join();
+        svc_ctx.CloseEvent(evt_scan_complete);
+        svc_ctx.CloseEvent(evt_processing);
     }
 
 private:

@@ -212,6 +212,11 @@ std::pair<s32, Errno> ProxySocket::SendTo(u32 flags, std::span<const u8> message
                                           const SockAddrIn* addr) {
     ASSERT(flags == 0);
 
+    if (addr == nullptr) {
+        LOG_ERROR(Network, "ProxySocket::SendTo called without a destination address!");
+        return {-1, Errno::INVAL};
+    }
+
     if (!is_bound) {
         LOG_ERROR(Network, "ProxySocket is not bound!");
         return {static_cast<s32>(message.size()), Errno::SUCCESS};

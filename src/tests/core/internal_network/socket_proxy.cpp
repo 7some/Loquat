@@ -240,3 +240,12 @@ TEST_CASE("Native sockets accept no room packets", "[core][sockets]") {
     Network::Socket socket;
     REQUIRE_FALSE(socket.AcceptsProxyPacket(MakePacket(Network::Protocol::UDP)));
 }
+
+TEST_CASE("Room sockets reject a missing destination address", "[core][sockets]") {
+    Network::ProxySocket socket;
+    BindSocket(socket, Network::Protocol::UDP);
+
+    const std::array<u8, 4> payload{1, 2, 3, 4};
+    REQUIRE(socket.SendTo(0, payload, nullptr) ==
+            std::pair<s32, Network::Errno>{-1, Network::Errno::INVAL});
+}

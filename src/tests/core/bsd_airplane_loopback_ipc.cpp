@@ -348,3 +348,66 @@ TEST_CASE("BSD keeps TCP sockets on loopback in airplane mode",
                          std::array<u8, 4>{0, 0, 0, 0}.begin()));
     }
 }
+
+TEST_CASE("BSD poll skips negative descriptors and reports closed ones",
+          "[sockets][ipc][bsd_poll]") {
+    constexpr u32 Inet = 2;
+    constexpr u32 Dgram = 2;
+    constexpr u32 Udp = 17;
+    constexpr u32 Poll = 6;
+    constexpr u32 Close = 26;
+    constexpr u32 Nval = 1 << 5;
+
+    BsdIpcHarness harness;
+
+    const auto open = [&]() -> std::optional<u32> {
+        const Reply socket = harness.Call(2, std::array{Inet, Dgram, Udp}, {}, 0);
+        CHECK(socket.ret >= 0);
+        if (socket.ret < 0) {
+            return std::nullopt;
+        }
+        return static_cast<u32>(socket.ret);
+    };
+    const auto close = [&](u32 fd) { harness.Call(Close, std::array{fd}, {}, 0); };
+    const auto poll = [&](const std::vector<Service::Sockets::PollFD>& fds) {
+        const std::span<const u8> in{reinterpret_cast<const u8*>(fds.data()),
+                                      fds.size() * sizeof(Service::Sockets::PollFD)};
+        const Reply reply =
+            harness.Call(Poll, std::array{static_cast<u32>(fds.size()), 0u}, in,
+                         static_cast<u32>(fds.size() * sizeof(Service::Sockets::PollFD)));
+        std::vector<Service::Sockets::PollFD> out(fds.size());
+        std::memcpy(out.data(), harness.backing + 0x100,
+                    out.size() * sizeof(Service::Sockets::PollFD));
+        return std::pair{reply, out};
+    };
+
+    const auto socket = open();
+    if (!socket) {
+        return;
+    }
+    SCOPE_EXIT {
+        close(*socket);
+    };
+
+    const auto [mixed_reply, mixed] =
+        poll({{.fd = -1, .events = Service::Sockets::PollEvents::In, .revents = {}},
+              {.fd = static_cast<s32>(*socket),
+               .events = Service::Sockets::PollEvents::In,
+               .revents = {}}});
+    CHECK(mixed_reply.bsd_errno == 0);
+    CHECK(mixed_reply.ret >= 0);
+    CHECK(mixed.size() == 2);
+    CHECK(static_cast<u32>(mixed[0].revents) == 0);
+    CHECK(static_cast<u32>(mixed[1].revents) == 0);
+
+    close(*socket);
+
+    const auto [closed_reply, closed] =
+        poll({{.fd = static_cast<s32>(*socket),
+               .events = Service::Sockets::PollEvents::In,
+               .revents = {}}});
+    CHECK(closed_reply.bsd_errno == 0);
+    CHECK(closed_reply.ret >= 1);
+    CHECK(closed.size() == 1);
+    CHECK(static_cast<u32>(closed[0].revents) == Nval);
+}
