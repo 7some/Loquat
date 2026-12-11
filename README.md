@@ -20,7 +20,7 @@
 Mario Tennis Fever first, plus the shader, kernel and graphics work other games need.</h4>
 
 > [!NOTE]
-> Orchid is an independent project. Problems with these builds are not caused by the Eglantine
+> Loquat is an independent project. Problems with these builds are not caused by the Eglantine
 > or Eden developers, so please do not report them there.
 
 <p align="center">
