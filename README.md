@@ -9,13 +9,13 @@
 
 <h1 align="center">
   <br>
-  <img src="dist/Orchid.png" alt="Orchid" width="200">
+  <img src="dist/Orchid.png" alt="Loquat" width="200">
   <br>
-  <b>Orchid</b>
+  <b>Loquat</b>
   <br>
 </h1>
 
-<h4 align="center">A very experimental Switch 2 emulator. Orchid started from
+<h4 align="center">A very experimental Switch 2 emulator. Loquat started from
 <a href="https://github.com/zortos293/Eglantine">Eglantine</a> and has grown into its own project, with fixes aimed at
 Mario Tennis Fever first, plus the shader, kernel and graphics work other games need.</h4>
 
@@ -26,7 +26,7 @@ Mario Tennis Fever first, plus the shader, kernel and graphics work other games 
 <p align="center">
   <a href="#project-scope">Project scope</a> |
   <a href="#branches-and-builds">Branches and builds</a> |
-  <a href="#what-orchid-adds">What Orchid adds</a> |
+  <a href="#what-orchid-adds">What loquat adds</a> |
   <a href="#performance-and-compatibility">Performance</a> |
   <a href="#showcase">Showcase</a> |
   <a href="#download">Download</a> |
@@ -41,7 +41,7 @@ from [Lichii](https://github.com/sheepbun/Lichii/tree/2f0c8df47af2a4de0477839ed5
 
 ## Project scope
 
-Orchid's support and development focus is on demonstrably improving these games:
+Loquat's support and development focus is on demonstrably improving these games:
 
 - Mario Tennis Fever
 - Hyrule Warriors: Age of Imprisonment
@@ -84,7 +84,7 @@ Commits land often, but they do not start a build. Release builds are started by
 (Actions > release-binaries > Run workflow), so the newest release can be several commits behind
 its branch. To run the newest commit, [build it yourself](#build-the-newest-commit-yourself).
 
-## What Orchid adds
+## What Loquat adds
 
 Compared with the Eglantine it started from:
 
