@@ -23,6 +23,11 @@ Mario Tennis Fever first, plus the shader, kernel and graphics work other games 
 > Loquat is an independent project. Problems with these builds are not caused by the Eglantine, Orchid, Yuzu,
 > or Eden developers, so please do not report them there.
 
+
+<b>LEFTOVER INFO FROM FROM ORCHID:</b>
+
+
+
 <p align="center">
   <a href="#project-scope">Project scope</a> |
   <a href="#branches-and-builds">Branches and builds</a> |
@@ -34,8 +39,6 @@ Mario Tennis Fever first, plus the shader, kernel and graphics work other games 
   <a href="#documentation">Documentation</a> |
   <a href="#license">License</a>
 </p>
-
-<b>LEFTOVER INFO FROM FROM ORCHID:</b>
 
 Orchid opens NXFormat (`.nx`) game archives directly from the file picker or a game directory.
 The reader comes from [nxformat](https://github.com/fab918/nxformat), with the loader adapted
@@ -86,7 +89,7 @@ Commits land often, but they do not start a build. Release builds are started by
 (Actions > release-binaries > Run workflow), so the newest release can be several commits behind
 its branch. To run the newest commit, [build it yourself](#build-the-newest-commit-yourself).
 
-## What Loquat adds
+## What Orchid adds
 
 Compared with the Eglantine it started from:
 
