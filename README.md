@@ -82,7 +82,7 @@ Switch 2 exclusives get priority. Report reproducible bugs in [Issues](https://g
 |---|---|---|
 | `main` | stable | `v0.<minor>.<patch>`, regular release |
 
-`.github/version` sets the minor version and, optionally, a pinned patch (`0.0.2`); without a
+`.github/version` sets the minor version and, optionally, a pinned patch (`0.0.3`); without a
 pinned patch, CI counts the patch up. In 0.5 all branches were merged into `main` (formerly
 `mario-tennis-fever`), including the experimental `mario-tennis-fever-perf`.
 
