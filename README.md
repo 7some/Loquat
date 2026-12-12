@@ -30,7 +30,7 @@
 <p align="center">
   <a href="#project-scope">Project scope</a> |
   <a href="#branches-and-builds">Branches and builds</a> |
-  <a href="#what-orchid-adds">What loquat adds</a> |
+  <a href="#what-orchid-adds">What Orchid adds</a> |
   <a href="#performance-and-compatibility">Performance</a> |
   <a href="#showcase">Showcase</a> |
   <a href="#download">Download</a> |
