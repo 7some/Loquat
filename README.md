@@ -16,7 +16,7 @@
 </h1>
 
 <h4 align="center">A very experimental Switch 2 emulator. Loquat started from
-<a href="https://github.com/zortos293/Eglantine">Eglantine</a> (and orchid) and has grown into its own project</h4>
+<a href="https://github.com/MythosOfs/Orchid">Orchid</a> and has grown into its own project</h4>
 
 > [!NOTE]
 > Loquat is an independent project. Problems with these builds are not caused by the Eglantine, Orchid, Yuzu,
