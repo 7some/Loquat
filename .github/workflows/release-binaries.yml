@@ -30,9 +30,10 @@ concurrency:
 jobs:
   # Every build is named v0.<minor>.<patch>, with -<channel> appended on every channel but stable:
   # its release tag, its version string, and the prefix of its release files. The branch picks
-  # minor and channel in .github/version ("0.4" on the stable branch, "0.4-experimental" on the
-  # experimental one); the patch counts up from 0 per minor and channel. Pull requests get a
-  # -pr<number> channel that is never released. The update checker only offers its own channel.
+  # minor, optional pinned patch and channel in .github/version ("0.4", "0.4.2",
+  # "0.4-experimental" or "0.4.2-experimental"); without a pinned patch, the patch counts up from
+  # 0 per minor and channel. Pull requests get a -pr<number> channel that is never released. The
+  # update checker only offers its own channel.
   name:
     name: Name the build
     runs-on: ubuntu-24.04
@@ -58,21 +59,34 @@ jobs:
         run: |
           set -euo pipefail
           read -r base < .github/version
-          minor=${base%%-*}
-          suffix=${base#"$minor"}
-          [[ $minor =~ ^0\.[0-9]+$ && ( -z $suffix || $suffix =~ ^-[a-z]+$ ) ]] \
-            || { echo "::error::.github/version must read 0.<minor> or 0.<minor>-<channel>, not '$base'"; exit 1; }
+          version=${base%%-*}
+          suffix=${base#"$version"}
+          pinned_patch=
+          if [[ $version =~ ^0\.([0-9]+)\.([0-9]+)$ ]]; then
+            minor="0.${BASH_REMATCH[1]}"
+            pinned_patch=${BASH_REMATCH[2]}
+          elif [[ $version =~ ^0\.[0-9]+$ ]]; then
+            minor=$version
+          else
+            echo "::error::.github/version must read 0.<minor>[.patch] or 0.<minor>[.patch]-<channel>, not '$base'"; exit 1
+          fi
+          [[ -z $suffix || $suffix =~ ^-[a-z]+$ ]] \
+            || { echo "::error::.github/version must read 0.<minor>[.patch] or 0.<minor>[.patch]-<channel>, not '$base'"; exit 1; }
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             echo "channel=pr-$PR_NUMBER" >> "$GITHUB_OUTPUT"
-            echo "tag=v$minor.0$suffix-pr$PR_NUMBER" >> "$GITHUB_OUTPUT"
+            echo "tag=v$minor.${pinned_patch:-0}$suffix-pr$PR_NUMBER" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           channel=${suffix#-}
           tags=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
           # Newest release of this channel, for the changelog; then the highest patch of this minor.
           previous=$(grep -m1 -E "^v[0-9]+\.[0-9]+\.[0-9]+$suffix\$" <<< "$tags" || true)
-          last=$(sed -nE "s/^v${minor//./\\.}\.([0-9]+)$suffix\$/\1/p" <<< "$tags" | sort -n | tail -n 1)
-          tag="v$minor.$(( ${last:--1} + 1 ))$suffix"
+          if [ -n "$pinned_patch" ]; then
+            tag="v$minor.$pinned_patch$suffix"
+          else
+            last=$(sed -nE "s/^v${minor//./\\.}\.([0-9]+)$suffix\$/\1/p" <<< "$tags" | sort -n | tail -n 1)
+            tag="v$minor.$(( ${last:--1} + 1 ))$suffix"
+          fi
           echo "channel=${channel:-stable}" >> "$GITHUB_OUTPUT"
           echo "previous=$previous" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"

@@ -1286,7 +1286,7 @@ void MainWindow::InitializeHotkeys() {
     hotkey_registry.LoadHotkeys();
 
     LinkActionShortcut(ui->action_Load_File, QStringLiteral("Load File"));
-    LinkActionShortcut(ui->action_Exit, QStringLiteral("Exit Orchid"));
+    LinkActionShortcut(ui->action_Exit, QStringLiteral("Exit Loquat"));
     LinkActionShortcut(ui->action_Restart, QStringLiteral("Restart Emulation"));
     LinkActionShortcut(ui->action_Pause, QStringLiteral("Continue/Pause Emulation"));
     LinkActionShortcut(ui->action_Stop, QStringLiteral("Stop Emulation"));
@@ -1815,9 +1815,9 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
         Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::Vulkan) {
         LOG_CRITICAL(Frontend, "Refusing a Vulkan game start: Vulkan failed the startup probe");
         QMessageBox::critical(this, tr("Vulkan is not available"),
-                              tr("Vulkan failed to initialize when Orchid started, so games "
+                              tr("Vulkan failed to initialize when Loquat started, so games "
                                  "cannot run with Vulkan. Update or repair the GPU driver and "
-                                 "restart Orchid, or choose the Null renderer under "
+                                 "restart Loquat, or choose the Null renderer under "
                                  "Configure > Graphics."));
         return false;
     }
@@ -1967,7 +1967,7 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
         return;
     }
     emu_session.Claim();
-    LOG_INFO(Frontend, "Orchid starting...");
+    LOG_INFO(Frontend, "Loquat starting...");
 
     const bool application = params.IsGameLaunch();
     if (application) {
@@ -3696,7 +3696,7 @@ void MainWindow::OnReportCrash() {
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
         QMessageBox::warning(this, tr("Report an Issue"),
                              tr("No log of a previous run was found. Start the game again until "
-                                "it crashes, then use this menu entry after restarting Orchid."));
+                                "it crashes, then use this menu entry after restarting Loquat."));
         return;
     }
     const QStringList lines = QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'));
@@ -4766,7 +4766,7 @@ void MainWindow::LaunchFirmwareApplet(u64 raw_program_id,
         case FirmwareManager::HomeMenu::Switch2Format:
             QMessageBox::warning(
                 this, tr("Switch 2 firmware not supported yet"),
-                tr("The installed firmware uses the Switch 2 format (NHR0). Orchid cannot read it "
+                tr("The installed firmware uses the Switch 2 format (NHR0). Loquat cannot read it "
                    "yet, with or without decryption keys, so the Switch 2 Home Menu cannot start. "
                    "The Switch 1 Home Menu runs with Switch 1 firmware: install its prod.keys with "
                    "Tools > Install Decryption Keys, then the firmware with Tools > Install "
@@ -4775,7 +4775,7 @@ void MainWindow::LaunchFirmwareApplet(u64 raw_program_id,
         case FirmwareManager::HomeMenu::Unreadable:
             QMessageBox::warning(
                 this, tr("Firmware cannot be read"),
-                tr("Orchid cannot read a Home Menu from the installed firmware files. Either the "
+                tr("Loquat cannot read a Home Menu from the installed firmware files. Either the "
                    "decryption keys are missing or do not match the firmware, or the firmware is "
                    "incomplete. Install the prod.keys from the console the firmware came from with "
                    "Tools > Install Decryption Keys, then install the firmware again with Tools > "
@@ -5323,7 +5323,7 @@ void MainWindow::OnCheckGraphicsBackend() {
         UISettings::values.gui_force_x11.SetValue(true);
         GraphicsBackend::SetForceX11(true);
         QMessageBox::information(this, tr("Restart Required"),
-                                 tr("Restart Orchid to apply the X11 backend."));
+                                 tr("Restart Loquat to apply the X11 backend."));
     }
 }
 #endif
@@ -5462,8 +5462,8 @@ bool MainWindow::ConfirmClose() {
         UISettings::values.confirm_before_stopping.GetValue() == ConfirmStop::Ask_Based_On_Game)
         return true;
 
-    const auto text = tr("Are you sure you want to close Orchid?");
-    return question(this, tr("Orchid"), text);
+    const auto text = tr("Are you sure you want to close Loquat?");
+    return question(this, tr("Loquat"), text);
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
@@ -5569,7 +5569,7 @@ bool MainWindow::ConfirmChangeGame() {
 
     // Use custom question to link controller navigation
     return question(
-        this, tr("Orchid"),
+        this, tr("Loquat"),
         tr("Are you sure you want to stop the emulation? Any unsaved progress will be lost."),
         QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
 }
@@ -5578,10 +5578,10 @@ bool MainWindow::ConfirmForceLockedExit() {
     if (QtCommon::emu_thread == nullptr)
         return true;
 
-    const auto text = tr("The currently running application has requested Orchid to not exit.\n\n"
+    const auto text = tr("The currently running application has requested Loquat to not exit.\n\n"
                          "Would you like to bypass this and exit anyway?");
 
-    return question(this, tr("Orchid"), text);
+    return question(this, tr("Loquat"), text);
 }
 
 void MainWindow::RequestGameExit() {

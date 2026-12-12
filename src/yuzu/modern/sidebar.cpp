@@ -320,7 +320,7 @@ ModernSidebar::ModernSidebar(QMainWindow* main_window_, QWidget* parent)
                                 Qt::SmoothTransformation));
     icon->setFixedSize(28, 28);
     icon->setScaledContents(true);
-    auto* name = new QLabel(QStringLiteral("Orchid"), this);
+    auto* name = new QLabel(QStringLiteral("Loquat"), this);
     name->setFont(ModernTheme::Ui(16, 650));
     auto* version = new QLabel(this);
     version->setFont(ModernTheme::Mono(10.5));

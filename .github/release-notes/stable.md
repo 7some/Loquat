@@ -1,16 +1,16 @@
 > [!IMPORTANT]
 > ## Please read first
-> - **Android and OpenGL are gone.** The Android app and the OpenGL backend are removed in this release; Orchid is now Vulkan-only on Windows, Linux and macOS. If you used the OpenGL backend, switch to Vulkan before updating.
-> - **Kirby Air Riders:** races can still hang the GPU. Please don't play it on Orchid yet.
-> - Found a problem? Use **Help > Report an Issue on GitHub** inside Orchid. It fills in your build, system, GPU, driver and recent game log for you.
+> - **Android and OpenGL are gone.** The Android app and the OpenGL backend are removed in this release; Loquat is now Vulkan-only on Windows, Linux and macOS. If you used the OpenGL backend, switch to Vulkan before updating.
+> - **Kirby Air Riders:** races can still hang the GPU. Please don't play it on Loquat yet.
+> - Found a problem? Use **Help > Report an Issue on GitHub** inside Loquat. It fills in your build, system, GPU, driver and recent game log for you.
 
-# Orchid 0.14.0
+# Loquat 0.0.2
 
 Switch 2 games start from the Switch 1 Home Menu, a long list of Ampere shader and GPU cache fixes, much safer shutdown and settings saving, and the removal of Android and OpenGL.
 
 ## Removed
 
-- **Android app and OpenGL backend.** Orchid is Vulkan-only. Qt translation leftovers, Discord presence, the freezer and dead debug switches are gone too.
+- **Android app and OpenGL backend.** Loquat is Vulkan-only. Qt translation leftovers, Discord presence, the freezer and dead debug switches are gone too.
 
 ## New
 
@@ -41,7 +41,7 @@ Switch 2 games start from the Switch 1 Home Menu, a long list of Ampere shader a
 - **Guest-controlled values** are bounds-checked in am (Cabinet, Auth, Mii, Swkbd, Profile Select), fatal, nifm, loader, nvdrv, the texture cache and macros.
 - **CPU:** the Windows code-space retry, FPToFixed rounding, and emitter exceptions now report the guest PC.
 
-## Orchid itself
+## Loquat itself
 
 - Settings are saved atomically. Save write errors and mod install errors are reported instead of crashing or losing data, and profiles.dat is never replaced when it can't be read.
 - Album: PNG screenshots are readable again. Input profiles with non-ASCII names work. NCE is used only where available. Mod folders with a colon are rejected on Windows.

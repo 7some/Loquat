@@ -143,7 +143,7 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "game, SDR otherwise and on hosts that cannot tell.\n"
               "On: HDR whenever the display driver offers an HDR format. Use this on Linux "
               "(Wayland with colour management).\n"
-              "The game is told the display is HDR only while Orchid really presents HDR. SDR "
+              "The game is told the display is HDR only while Loquat really presents HDR. SDR "
               "games and menus are shown at the reference white.\n"
               "While HDR is active, anti-aliasing, post-processing, FSR/SGSR upscaling and frame "
               "generation are off and the window is scaled bilinearly.\n"

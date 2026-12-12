@@ -26,6 +26,7 @@ src/common/scm_rev.cpp
 .vs/
 .vscode/
 .cache/
+.ccache/
 profile.json.gz
 CMakeLists.txt.user*
 

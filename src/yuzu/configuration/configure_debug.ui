@@ -774,7 +774,7 @@
        </font>
       </property>
       <property name="text">
-    <string>**This will be reset automatically when Orchid closes.</string>
+    <string>**This will be reset automatically when Loquat closes.</string>
       </property>
       <property name="indent">
        <number>20</number>

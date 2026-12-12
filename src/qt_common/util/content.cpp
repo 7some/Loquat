@@ -106,7 +106,7 @@ void InstallFirmware(const QString& location, bool recursive) {
     if (FirmwareManager::CountSwitch2Ncas(sources) != 0) {
         QtCommon::Frontend::Warning(
             tr("Switch 2 firmware not supported yet"),
-            tr("This firmware uses the Switch 2 format (NHR0), which Orchid cannot read yet, with "
+            tr("This firmware uses the Switch 2 format (NHR0), which Loquat cannot read yet, with "
                "or without decryption keys. Nothing was installed and the installed firmware is "
                "unchanged. The Switch 1 Home Menu runs with Switch 1 firmware and its prod.keys."));
         return;

@@ -16,7 +16,8 @@
 </h1>
 
 <h4 align="center">A very experimental Switch 2 emulator. Loquat started from
-<a href="https://github.com/MythosOfs/Orchid">Orchid</a> and has grown into its own project</h4>
+<a href="https://github.com/zortos293/Eglantine">Eglantine</a> (and orchid) and has grown into its own project, with fixes aimed at
+Mario Tennis Fever first, plus the shader, kernel and graphics work other games need.</h4>
 
 > [!NOTE]
 > Loquat is an independent project. Problems with these builds are not caused by the Eglantine, Orchid, Yuzu,
@@ -30,7 +31,7 @@
 <p align="center">
   <a href="#project-scope">Project scope</a> |
   <a href="#branches-and-builds">Branches and builds</a> |
-  <a href="#what-orchid-adds">What Orchid adds</a> |
+  <a href="#what-orchid-adds">What loquat adds</a> |
   <a href="#performance-and-compatibility">Performance</a> |
   <a href="#showcase">Showcase</a> |
   <a href="#download">Download</a> |
@@ -81,8 +82,9 @@ Switch 2 exclusives get priority. Report reproducible bugs in [Issues](https://g
 |---|---|---|
 | `main` | stable | `v0.<minor>.<patch>`, regular release |
 
-`.github/version` sets the minor version; CI counts the patch up. In 0.5 all branches were merged
-into `main` (formerly `mario-tennis-fever`), including the experimental `mario-tennis-fever-perf`.
+`.github/version` sets the minor version and, optionally, a pinned patch (`0.0.2`); without a
+pinned patch, CI counts the patch up. In 0.5 all branches were merged into `main` (formerly
+`mario-tennis-fever`), including the experimental `mario-tennis-fever-perf`.
 
 Commits land often, but they do not start a build. Release builds are started by hand
 (Actions > release-binaries > Run workflow), so the newest release can be several commits behind

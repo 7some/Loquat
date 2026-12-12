@@ -7,7 +7,7 @@
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=Orchid
+Name=Loquat
 GenericName=Switch Emulator
 Comment=Multiplatform FOSS Switch 1 emulator written in C++, derived from Yuzu and Sudachi
 Icon=dev.orchid.orchid

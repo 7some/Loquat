@@ -47,7 +47,7 @@
 // An exception that nothing catches ends a GUI program without any trace: there is no console and
 // possibly no log file yet. Show it instead. Stays installed for the whole run.
 [[noreturn]] static void ShowFatalError() {
-    std::string text = "Orchid has to close because of an unexpected error.";
+    std::string text = "Loquat has to close because of an unexpected error.";
     if (const std::exception_ptr error = std::current_exception()) {
         try {
             std::rethrow_exception(error);
@@ -64,7 +64,7 @@
         const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
                                              wide.data(), static_cast<int>(wide.size()));
         wide.resize(size > 0 ? static_cast<size_t>(size) : 0);
-        MessageBoxW(nullptr, wide.c_str(), L"Orchid", MB_OK | MB_ICONERROR);
+        MessageBoxW(nullptr, wide.c_str(), L"Loquat", MB_OK | MB_ICONERROR);
     }
     std::abort();
 }

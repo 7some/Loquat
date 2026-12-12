@@ -115,7 +115,7 @@ GameDetails::GameDetails(GameList* game_list_, QMainWindow* main_window, Core::S
             art_changed();
         } else {
             QtCommon::Frontend::Warning(tr("Import Hero Art"),
-                                        tr("%1 is not an image Orchid can read.")
+                                        tr("%1 is not an image Loquat can read.")
                                             .arg(QFileInfo(path).fileName()));
         }
     });
