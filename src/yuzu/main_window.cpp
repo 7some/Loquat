@@ -1466,6 +1466,11 @@ void MainWindow::ConnectWidgetEvents() {
     connect(game_list_placeholder, &GameListPlaceholder::AddDirectory, this,
             &MainWindow::OnGameListAddDirectory);
     connect(game_list, &GameList::ShowList, this, &MainWindow::OnGameListShowList);
+    connect(game_list, &GameList::GameListModeRequested, this, &MainWindow::SetGameListMode);
+    connect(game_list, &GameList::GameIconSizeRequested, this, &MainWindow::SetGameIconSize);
+    connect(game_list, &GameList::ShowGameNameToggleRequested, this,
+            &MainWindow::ToggleShowGameName);
+    connect(game_list, &GameList::OpenSettingsRequested, this, &MainWindow::OnConfigure);
     connect(game_list, &GameList::PopulatingCompleted,
             [this] { multiplayer_state->UpdateGameList(game_list->GetModel()); });
     connect(game_list, &GameList::SaveConfig, this, &MainWindow::OnSaveConfig);
@@ -3100,6 +3105,9 @@ void MainWindow::OnGameListShowList(bool show) {
     show |= game_list->IsModernInterface();
     game_list->setVisible(show);
     game_list_placeholder->setVisible(!show);
+    if (show) {
+        game_list->SetFilterFocus();
+    }
 };
 
 void MainWindow::OnGameListOpenPerGameProperties(const std::string& file) {
@@ -3917,6 +3925,12 @@ void MainWindow::SetTreeView() {
 
 void MainWindow::SetCarouselView() {
     SetGameListMode(Settings::GameListMode::CarouselView);
+}
+
+void MainWindow::SetGameIconSize(u32 size) {
+    UISettings::GameIconSizeSetting(UISettings::values.game_list_mode.GetValue()).SetValue(size);
+    CheckIconSize();
+    game_list->UpdateIconSizes();
 }
 
 void MainWindow::CheckIconSize() {

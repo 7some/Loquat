@@ -36,6 +36,7 @@ public:
         COLUMN_SIZE,
         COLUMN_PLAY_TIME,
         COLUMN_ADD_ONS,
+        COLUMN_PATH,
         COLUMN_COUNT,
     };
 

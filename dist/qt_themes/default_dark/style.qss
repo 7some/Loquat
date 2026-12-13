@@ -729,3 +729,85 @@ QGroupBox::indicator {
   height: 16px;
   width: 16px;
 }
+
+QStatusBar {
+    background: palette(alternate-base);
+    border-top: 1px solid palette(midlight);
+    padding: 3px 5px;
+}
+
+QStatusBar::item {
+    border: 0;
+}
+
+QStatusBar QPushButton {
+    background: transparent;
+    border-radius: 6px;
+    min-height: 18px;
+    padding: 3px 7px;
+}
+
+QStatusBar QPushButton:enabled:hover,
+QStatusBar QPushButton:checked {
+    background: palette(midlight);
+}
+
+QStatusBar QPushButton#TogglableStatusBarButton,
+QStatusBar QPushButton#RendererStatusBarButton,
+QStatusBar QPushButton#RefreshButton,
+QStatusBar QPushButton#GPUStatusBarButton {
+    min-height: 18px;
+    padding: 3px 7px;
+}
+
+QScrollBar:vertical, QScrollBar:horizontal {
+    background: palette(base);
+    border: 0;
+}
+
+QScrollBar:vertical {
+    width: 12px;
+    margin: 2px 0;
+}
+
+QScrollBar:horizontal {
+    height: 12px;
+    margin: 0 2px;
+}
+
+QScrollBar::handle:vertical, QScrollBar::handle:horizontal {
+    background: palette(mid);
+    border-radius: 4px;
+    margin: 2px;
+    min-height: 28px;
+    min-width: 28px;
+}
+
+QScrollBar::handle:hover {
+    background: palette(highlight);
+}
+
+QScrollBar::add-line, QScrollBar::sub-line {
+    width: 0;
+    height: 0;
+}
+
+QScrollBar::add-page, QScrollBar::sub-page {
+    background: transparent;
+}
+
+QMenuBar {
+    background-color: palette(window);
+    color: palette(window-text);
+    border: none;
+}
+
+QMenuBar::item {
+    background: transparent;
+    border-radius: 6px;
+    padding: 4px 8px;
+}
+
+QMenuBar::item:selected {
+    background: palette(midlight);
+}

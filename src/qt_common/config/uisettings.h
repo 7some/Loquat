@@ -76,6 +76,14 @@ static constexpr Theme default_theme{
 using Themes = std::array<std::pair<const char*, const char*>, 6>;
 extern const Themes themes;
 
+constexpr u32 MinGameIconSize = 64;
+constexpr u32 MaxGameIconSize = 256;
+constexpr u32 GameIconSizeStep = 32;
+
+Settings::Setting<u32, true>& GameIconSizeSetting(Settings::GameListMode mode);
+u32 GameIconSize(Settings::GameListMode mode);
+u32 GameIconSize();
+
 struct GameDir {
     std::string path;
     bool deep_scan = false;
@@ -209,11 +217,15 @@ struct Values {
     // Game List
     Setting<bool> show_add_ons{linkage, true, "show_add_ons", Category::UiGameList};
     Setting<u32, true> game_icon_size{linkage, 64, 0, 512, "game_icon_size", Category::UiGameList};
+    Setting<u32, true> grid_icon_size{linkage, 128, 0, 512, "grid_icon_size", Category::UiGameList};
+    Setting<u32, true> carousel_icon_size{
+        linkage, 256, 0, 512, "carousel_icon_size", Category::UiGameList};
     Setting<u32, true> folder_icon_size{linkage, 48, 8, 512, "folder_icon_size", Category::UiGameList};
     Setting<u8> row_1_text_id{linkage, 3, "row_1_text_id", Category::UiGameList};
     Setting<u8> row_2_text_id{linkage, 2, "row_2_text_id", Category::UiGameList};
     Setting<Settings::GameListMode> game_list_mode{linkage, Settings::GameListMode::TreeView, "game_list_mode", Category::UiGameList};
     Setting<bool> show_game_name{linkage, true, "show_game_name", Category::UiGameList};
+    Setting<bool> show_path{linkage, true, "show_path", Category::UiGameList};
 
     std::atomic_bool is_game_list_reload_pending{false};
     Setting<bool> cache_game_list{linkage, true, "cache_game_list", Category::UiGameList};

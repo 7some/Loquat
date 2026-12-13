@@ -431,6 +431,7 @@ private slots:
     void SetCarouselView();
 
     void CheckIconSize();
+    void SetGameIconSize(u32 size);
     void ToggleShowGameName();
 
     void LaunchFirmwareApplet(u64 program_id, std::optional<Service::NFP::CabinetMode> mode,

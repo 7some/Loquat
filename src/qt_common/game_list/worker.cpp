@@ -260,13 +260,39 @@ QList<QStandardItem*> MakeGameListEntry(const std::string& path, const std::stri
                   });
 
     u64 play_time = play_time_manager.GetPlayTime(program_id);
+
+    FileSys::NACP nacp{};
+    const bool has_nacp = loader.ReadControlData(nacp) == Loader::ResultStatus::Success;
+    QString version = has_nacp ? QString::fromStdString(nacp.GetVersionString()) : QString{};
+    const QRegularExpression update_regex{QStringLiteral(R"(^Update \(([^)]+)\))")};
+    for (const QString& line : patch_versions.split(QLatin1Char('\n'))) {
+        const auto match = update_regex.match(line);
+        if (match.hasMatch()) {
+            version = match.captured(1);
+            break;
+        }
+    }
+
+    auto* path_item = new GameListItemPath(FormatGameName(path), icon,
+                                           QString::fromStdString(name), file_type_string,
+                                           program_id, play_time, patch_versions);
+    if (has_nacp) {
+        path_item->setData(QString::fromStdString(nacp.GetDeveloperName()),
+                           GameListItemPath::DeveloperRole);
+    }
+    path_item->setData(version, GameListItemPath::VersionRole);
+
+    const QString native_path = QDir::toNativeSeparators(QString::fromStdString(path));
+    auto* path_column_item = new GameListItem(native_path);
+    path_column_item->setToolTip(native_path);
+
     return QList<QStandardItem*>{
-        new GameListItemPath(FormatGameName(path), icon, QString::fromStdString(name),
-                             file_type_string, program_id, play_time, patch_versions),
+        path_item,
         new GameListItem(file_type_string),
         new GameListItemSize(size),
         new GameListItemPlayTime(play_time),
         new GameListItem(patch_versions),
+        path_column_item,
     };
 }
 } // Anonymous namespace

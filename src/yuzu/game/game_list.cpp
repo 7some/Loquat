@@ -62,6 +62,22 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
     search_field = new GameListSearchField(this);
     layout->addWidget(search_field);
 
+    connect(search_field, &GameListSearchField::ModeRequested, this,
+            &GameList::GameListModeRequested);
+    connect(search_field, &GameListSearchField::IconSizeRequested, this,
+            &GameList::GameIconSizeRequested);
+    connect(search_field, &GameListSearchField::ShowNamesToggled, this,
+            &GameList::ShowGameNameToggleRequested);
+    connect(search_field, &GameListSearchField::CustomizeRequested, this,
+            &GameList::OpenSettingsRequested);
+    connect(search_field, &GameListSearchField::SortRequested, this,
+            [this](int column, Qt::SortOrder order) {
+                tree_view->sortByColumn(column, order);
+                SyncBar();
+            });
+    connect(tree_view->header(), &QHeaderView::sortIndicatorChanged, this,
+            [this](int, Qt::SortOrder) { SyncBar(); });
+
     controller_navigation = new ControllerNavigation(system.HIDCore(), this);
 
     SetupScrollAnimation();
@@ -134,6 +150,10 @@ void GameList::SetFilterFocus() {
     if (m_modern) {
         modern_view->FocusSearch();
     } else if (item_model->rowCount() > 0) {
+        if (m_currentView->selectionModel()) {
+            m_currentView->selectionModel()->clearSelection();
+            m_currentView->setCurrentIndex(QModelIndex());
+        }
         search_field->setFocus();
     }
 }
@@ -256,7 +276,7 @@ void GameList::ResetViewMode() {
     // MainWindow switches the view right after starting the first populate; keep it disabled
     // until that finishes, as OnPopulate does for every other populate.
     m_currentView->setEnabled(!m_populating);
-    layout->insertWidget(0, m_currentView);
+    layout->insertWidget(layout->indexOf(search_field) + 1, m_currentView);
 
     auto view = m_currentView->viewport();
     view->installEventFilter(this);
@@ -281,6 +301,16 @@ void GameList::ResetViewMode() {
             item_model->PopulateAsync(UISettings::values.game_dirs);
         }
     }
+
+    SyncBar();
+}
+
+void GameList::SyncBar() {
+    if (!search_field)
+        return;
+    const auto* hdr = tree_view->header();
+    search_field->SyncState(game_list_mode, hdr->sortIndicatorSection(),
+                            hdr->sortIndicatorOrder());
 }
 
 void GameList::OnTextChanged(const QString& new_text) {
@@ -378,6 +408,7 @@ void GameList::OnPopulatingCompleted(const QStringList& watch_list) {
     // TODO: carousel/grid impl.
     item_model->sort(tree_view->header()->sortIndicatorSection(),
                      tree_view->header()->sortIndicatorOrder());
+    SyncBar();
 
     if (m_modern) {
         modern_view->Reload();
@@ -403,8 +434,10 @@ void GameList::UpdateIconSizes() {
         carousel_view->UpdateIconSize();
         break;
     case Settings::GameListMode::TreeView:
+        tree_view->UpdateIconSize();
         break;
     }
+    SyncBar();
 }
 
 void GameList::ValidateEntry(const QModelIndex& item) {

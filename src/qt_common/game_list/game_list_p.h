@@ -80,6 +80,8 @@ public:
     static constexpr int FullPathRole = SortRole + 2;
     static constexpr int ProgramIdRole = SortRole + 3;
     static constexpr int FileTypeRole = SortRole + 4;
+    static constexpr int DeveloperRole = SortRole + 5;
+    static constexpr int VersionRole = SortRole + 6;
 
     GameListItemPath() = default;
     GameListItemPath(const QString& game_path, const std::vector<u8>& picture_data,
@@ -112,10 +114,8 @@ public:
 
         setData(tooltip, Qt::ToolTipRole);
 
-        // The modern interface shows the icon large, whatever size the classic list is set to.
-        const u32 size = UISettings::values.modern_interface.GetValue()
-                             ? 256
-                             : UISettings::values.game_icon_size.GetValue();
+        // The tree delegate scales the decoration down to the configured icon size.
+        const u32 size = UISettings::MaxGameIconSize;
 
         QPixmap picture;
         if (!picture.loadFromData(picture_data.data(), static_cast<u32>(picture_data.size()))) {
@@ -139,7 +139,7 @@ public:
             const std::array<QString, 4> row_data{{
                 QString::fromStdString(filename),
                 data(FileTypeRole).toString(),
-                QString::fromStdString(fmt::format("{:#016x}", data(ProgramIdRole).toULongLong())),
+                QString::fromStdString(fmt::format("{:016X}", data(ProgramIdRole).toULongLong())),
                 data(TitleRole).toString(),
             }};
 

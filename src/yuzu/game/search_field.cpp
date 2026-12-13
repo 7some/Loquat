@@ -3,28 +3,207 @@
 
 #include "game/game_list.h"
 #include "game/search_field.h"
+#include "qt_common/game_list/icons.h"
 
+#include <algorithm>
+#include <array>
+#include <utility>
+
+#include <QActionGroup>
+#include <QApplication>
+#include <QButtonGroup>
+#include <QCheckBox>
+#include <QEnterEvent>
+#include <QHBoxLayout>
 #include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
+#include <QPainter>
+#include <QSignalBlocker>
+#include <QSlider>
 #include <QToolButton>
 
-// TODO: Remove GameList dependence?
+#include "qt_common/game_list/model.h"
+
+namespace {
+
+constexpr int SideMargin = 16;
+constexpr int ControlSpacing = 8;
+constexpr int ModeIconSize = 18;
+constexpr int SearchWidth = 280;
+constexpr int SortMinWidth = 150;
+constexpr int SortPadding = 12;
+constexpr int SortGlyph = 16;
+constexpr int LibrarySize = 34;
+
+constexpr std::array<Settings::GameListMode, 3> Modes{
+    Settings::GameListMode::TreeView, Settings::GameListMode::GridView,
+    Settings::GameListMode::CarouselView};
+constexpr std::array<const char*, 3> ModeIcons{"layout-list", "layout-grid",
+                                               "gallery-horizontal-end"};
+
+u32 IconSizeAt(int step) {
+    return UISettings::MinGameIconSize + static_cast<u32>(step) * UISettings::GameIconSizeStep;
+}
+
+int IconSizeStep(u32 size) {
+    return static_cast<int>((size - UISettings::MinGameIconSize) / UISettings::GameIconSizeStep);
+}
+
+constexpr std::array<int, 5> SortColumns{
+    GameListModel::COLUMN_NAME, GameListModel::COLUMN_PLAY_TIME,
+    GameListModel::COLUMN_FILE_TYPE, GameListModel::COLUMN_SIZE, GameListModel::COLUMN_PATH};
+
+QString SortColumnName(int column) {
+    switch (column) {
+    case GameListModel::COLUMN_PLAY_TIME:
+        return GameListSearchField::tr("Play Time");
+    case GameListModel::COLUMN_FILE_TYPE:
+        return GameListSearchField::tr("File Type");
+    case GameListModel::COLUMN_SIZE:
+        return GameListSearchField::tr("Size");
+    case GameListModel::COLUMN_PATH:
+        return GameListSearchField::tr("Path");
+    default:
+        return GameListSearchField::tr("Name");
+    }
+}
+
+QColor WithAlpha(QColor color, int alpha) {
+    color.setAlpha(alpha);
+    return color;
+}
+
+class BarButton : public QToolButton {
+public:
+    BarButton(int icon_size, QWidget* parent) : QToolButton{parent} {
+        setIconSize(QSize(icon_size, icon_size));
+        setCursor(Qt::PointingHandCursor);
+        setFocusPolicy(Qt::TabFocus);
+        setToolButtonStyle(Qt::ToolButtonIconOnly);
+        setAttribute(Qt::WA_Hover);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+
+        const QPalette& pal = palette();
+        const QColor text = pal.color(QPalette::WindowText);
+        const bool hovered = underMouse();
+        const bool pressed = isDown();
+
+        const QColor accent = pal.color(QPalette::Highlight);
+        const bool checked = isChecked();
+        const QColor fill = checked   ? WithAlpha(accent, pressed ? 110 : (hovered ? 90 : 70))
+                            : pressed ? WithAlpha(text, 45)
+                            : hovered ? WithAlpha(text, 25)
+                                      : QColor(Qt::transparent);
+        const QColor border = checked ? accent : WithAlpha(text, 60);
+
+        const QRectF box = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        p.setPen(Qt::NoPen);
+        p.setBrush(fill);
+        p.drawRoundedRect(box, 8, 8);
+
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(hasFocus() ? accent : border, 1));
+        p.drawRoundedRect(box, 8, 8);
+
+        const QSize glyph = iconSize();
+        const QRect glyph_rect(
+            QPoint((width() - glyph.width()) / 2, (height() - glyph.height()) / 2), glyph);
+        const QIcon::Mode mode =
+            !isEnabled() ? QIcon::Disabled : (hovered ? QIcon::Active : QIcon::Normal);
+        icon().paint(&p, glyph_rect, Qt::AlignCenter, mode, QIcon::Off);
+    }
+
+    void enterEvent(QEnterEvent* event) override {
+        update();
+        QToolButton::enterEvent(event);
+    }
+    void leaveEvent(QEvent* event) override {
+        update();
+        QToolButton::leaveEvent(event);
+    }
+};
+
+class SortButton : public QToolButton {
+public:
+    explicit SortButton(QWidget* parent) : QToolButton{parent} {
+        setPopupMode(QToolButton::InstantPopup);
+        setCursor(Qt::PointingHandCursor);
+        setFocusPolicy(Qt::TabFocus);
+        setAttribute(Qt::WA_Hover);
+        setIconSize(QSize(SortGlyph, SortGlyph));
+    }
+
+    QSize sizeHint() const override {
+        const int text = fontMetrics().horizontalAdvance(this->text());
+        const int width = SortPadding * 2 + SortGlyph * 2 + ControlSpacing * 2 + text;
+        return {std::max(width, SortMinWidth), QToolButton::sizeHint().height()};
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+
+        const QPalette& pal = palette();
+        const QColor text = pal.color(QPalette::ButtonText);
+        const QColor accent = pal.color(QPalette::Highlight);
+        const bool open = isDown();
+        QColor fill = pal.color(QPalette::Button);
+        if (open) {
+            fill = fill.darker(115);
+        } else if (underMouse()) {
+            fill = fill.lighter(fill.lightness() < 128 ? 125 : 105);
+        }
+
+        const QRectF box = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        p.setPen(QPen(hasFocus() || open ? accent : QColor(Qt::transparent), 1));
+        p.setBrush(fill);
+        p.drawRoundedRect(box, 9, 9);
+
+        const int glyph_y = (height() - SortGlyph) / 2;
+        icon().paint(&p, QRect(SortPadding, glyph_y, SortGlyph, SortGlyph));
+
+        const QRect chevron(width() - SortPadding - SortGlyph, glyph_y, SortGlyph, SortGlyph);
+        QtCommon::Icons::Get(QStringLiteral("chevron-down"), text).paint(&p, chevron);
+
+        const int text_left = SortPadding + SortGlyph + ControlSpacing;
+        const QRect text_rect(text_left, 0, chevron.left() - ControlSpacing - text_left, height());
+        p.setPen(text);
+        p.drawText(text_rect, Qt::AlignVCenter | Qt::AlignLeft,
+                   fontMetrics().elidedText(this->text(), Qt::ElideRight, text_rect.width()));
+    }
+
+    void enterEvent(QEnterEvent* event) override {
+        update();
+        QToolButton::enterEvent(event);
+    }
+    void leaveEvent(QEvent* event) override {
+        update();
+        QToolButton::leaveEvent(event);
+    }
+};
+
+} // namespace
+
 GameListSearchField::KeyReleaseEater::KeyReleaseEater(GameList* gamelist_, QObject* parent)
     : QObject(parent), gamelist{gamelist_} {}
 
-// EventFilter in order to process systemkeys while editing the searchfield
 bool GameListSearchField::KeyReleaseEater::eventFilter(QObject* obj, QEvent* event) {
-    // If it isn't a KeyRelease event then continue with standard event processing
     if (event->type() != QEvent::KeyRelease)
         return QObject::eventFilter(obj, event);
 
     QKeyEvent* keyEvent = static_cast<QKeyEvent*>(event);
     QString edit_filter_text = gamelist->search_field->edit_filter->text().toLower();
 
-    // If the searchfield's text hasn't changed special function keys get checked
-    // If no function key changes the searchfield's text the filter doesn't need to get reloaded
     if (edit_filter_text == edit_filter_text_old) {
         switch (keyEvent->key()) {
-        // Escape: Resets the searchfield
         case Qt::Key_Escape: {
             if (edit_filter_text_old.isEmpty()) {
                 return QObject::eventFilter(obj, event);
@@ -34,16 +213,11 @@ bool GameListSearchField::KeyReleaseEater::eventFilter(QObject* obj, QEvent* eve
             }
             break;
         }
-        // Return and Enter
-        // If the enter key gets pressed first checks how many and which entry is visible
-        // If there is only one result launch this game
         case Qt::Key_Return:
         case Qt::Key_Enter: {
             if (gamelist->search_field->visible == 1) {
                 const QString file_path = gamelist->GetLastFilterResultItem();
 
-                // To avoid loading error dialog loops while confirming them using enter
-                // Also users usually want to run a different game after closing one
                 gamelist->search_field->edit_filter->clear();
                 edit_filter_text.clear();
                 emit gamelist->GameChosen(file_path);
@@ -65,6 +239,7 @@ void GameListSearchField::setFilterResult(int visible_, int total_) {
     total = total_;
 
     label_filter_result->setText(tr("%1 of %n result(s)", "", total).arg(visible));
+    label_filter_result->setVisible(!edit_filter->text().isEmpty());
 }
 
 QString GameListSearchField::filterText() const {
@@ -73,6 +248,10 @@ QString GameListSearchField::filterText() const {
 
 void GameListSearchField::clear() {
     edit_filter->clear();
+}
+
+void GameListSearchField::AddTrailingWidget(QWidget* widget) {
+    layout_filter->addWidget(widget);
 }
 
 void GameListSearchField::setFocus() {
@@ -84,41 +263,185 @@ void GameListSearchField::setFocus() {
 GameListSearchField::GameListSearchField(GameList* parent) : QWidget{parent} {
     auto* const key_release_eater = new KeyReleaseEater(parent, this);
     layout_filter = new QHBoxLayout;
-    layout_filter->setContentsMargins(8, 8, 8, 8);
-    label_filter = new QLabel;
+    layout_filter->setContentsMargins(SideMargin, 12, SideMargin, 10);
+    layout_filter->setSpacing(ControlSpacing);
+
+    auto* library = new QLabel(this);
+    library->setFixedSize(LibrarySize, LibrarySize);
+    library->setAlignment(Qt::AlignCenter);
+    library->setPixmap(QtCommon::Icons::Pixmap(
+        QStringLiteral("library"), 22,
+        QApplication::palette().color(QPalette::WindowText)));
+    layout_filter->addWidget(library);
+
+    mode_group = new QButtonGroup(this);
+    mode_group->setExclusive(true);
+    for (int i = 0; i < static_cast<int>(Modes.size()); ++i) {
+        auto* button = new BarButton(ModeIconSize, this);
+        button->setCheckable(true);
+        mode_buttons[i] = button;
+        mode_group->addButton(button, i);
+        layout_filter->addWidget(button);
+    }
+    connect(mode_group, &QButtonGroup::idClicked, this,
+            [this](int id) { emit ModeRequested(Modes[id]); });
+
+    layout_filter->addSpacing(ControlSpacing);
+    icon_size_slider = new QSlider(Qt::Horizontal, this);
+    icon_size_slider->setRange(0, IconSizeStep(UISettings::MaxGameIconSize));
+    icon_size_slider->setPageStep(1);
+    icon_size_slider->setTickPosition(QSlider::NoTicks);
+    icon_size_slider->setFixedWidth(140);
+    connect(icon_size_slider, &QSlider::valueChanged, this, [this](int step) {
+        icon_size_slider->setToolTip(tr("Icon size: %1 px").arg(IconSizeAt(step)));
+        emit IconSizeRequested(IconSizeAt(step));
+    });
+    layout_filter->addWidget(icon_size_slider);
+
+    show_names = new QCheckBox(this);
+    connect(show_names, &QCheckBox::clicked, this, [this] { emit ShowNamesToggled(); });
+    layout_filter->addWidget(show_names);
+
+    layout_filter->addStretch(1);
+
+    label_filter_result = new QLabel;
+    label_filter_result->hide();
+    layout_filter->addWidget(label_filter_result);
+
+    sort_menu = new QMenu(this);
+    sort_button = new SortButton(this);
+    sort_button->setMenu(sort_menu);
+    layout_filter->addWidget(sort_button);
+
+    customize_button = new BarButton(ModeIconSize, this);
+    connect(customize_button, &QToolButton::clicked, this,
+            [this] { emit CustomizeRequested(); });
+    layout_filter->addWidget(customize_button);
+
     edit_filter = new QLineEdit;
     edit_filter->clear();
     edit_filter->installEventFilter(key_release_eater);
     edit_filter->setClearButtonEnabled(true);
+    edit_filter->setFixedWidth(SearchWidth);
+    edit_filter->addAction(QtCommon::Icons::Get(QStringLiteral("search")),
+                           QLineEdit::LeadingPosition);
     connect(edit_filter, &QLineEdit::textChanged, parent, &GameList::OnTextChanged);
-    label_filter_result = new QLabel;
-    button_filter_close = new QToolButton(this);
-    button_filter_close->setText(QStringLiteral("X"));
-    button_filter_close->setCursor(Qt::ArrowCursor);
-    button_filter_close->setStyleSheet(
-        QStringLiteral("QToolButton{ border: none; padding: 0px; color: "
-                       "#000000; font-weight: bold; background: #F0F0F0; }"
-                       "QToolButton:hover{ border: none; padding: 0px; color: "
-                       "#EEEEEE; font-weight: bold; background: #E81123}"));
-    connect(button_filter_close, &QToolButton::clicked, parent, &GameList::OnFilterCloseClicked);
-    layout_filter->setSpacing(10);
-    layout_filter->addWidget(label_filter);
     layout_filter->addWidget(edit_filter);
-    layout_filter->addWidget(label_filter_result);
-    layout_filter->addWidget(button_filter_close);
     setLayout(layout_filter);
+    RefreshResultPalette();
+    RefreshStyles();
     RetranslateUI();
+}
+
+void GameListSearchField::SyncState(Settings::GameListMode mode, int column,
+                                    Qt::SortOrder order) {
+    for (int i = 0; i < static_cast<int>(Modes.size()); ++i) {
+        mode_buttons[i]->setChecked(Modes[i] == mode);
+    }
+
+    const bool tree = mode == Settings::GameListMode::TreeView;
+    const bool names = UISettings::values.show_game_name.GetValue();
+    {
+        const QSignalBlocker blocker(icon_size_slider);
+        const u32 size = UISettings::GameIconSize(mode);
+        icon_size_slider->setValue(IconSizeStep(size));
+        icon_size_slider->setToolTip(tr("Icon size: %1 px").arg(size));
+    }
+    {
+        const QSignalBlocker blocker(show_names);
+        show_names->setChecked(names);
+    }
+    show_names->setVisible(!tree);
+
+    sort_column = column;
+    sort_order = order;
+    RebuildSortMenu();
+}
+
+void GameListSearchField::RebuildSortMenu() {
+    sort_menu->clear();
+    auto* columns = new QActionGroup(sort_menu);
+    for (const int column : SortColumns) {
+        QAction* action = sort_menu->addAction(SortColumnName(column));
+        action->setCheckable(true);
+        action->setChecked(column == sort_column);
+        columns->addAction(action);
+        connect(action, &QAction::triggered, this,
+                [this, column] { emit SortRequested(column, sort_order); });
+    }
+    sort_menu->addSeparator();
+    auto* orders = new QActionGroup(sort_menu);
+    for (const auto& [label, order] : {std::pair{tr("Ascending"), Qt::AscendingOrder},
+                                       std::pair{tr("Descending"), Qt::DescendingOrder}}) {
+        QAction* action = sort_menu->addAction(label);
+        action->setCheckable(true);
+        action->setChecked(order == sort_order);
+        orders->addAction(action);
+        connect(action, &QAction::triggered, this,
+                [this, order] { emit SortRequested(sort_column, order); });
+    }
+
+    sort_button->setText(SortColumnName(sort_column));
+    sort_button->updateGeometry();
+    sort_button->setIcon(QtCommon::Icons::Get(sort_order == Qt::AscendingOrder
+                                                  ? QStringLiteral("arrow-up-narrow-wide")
+                                                  : QStringLiteral("arrow-down-wide-narrow")));
+}
+
+void GameListSearchField::RefreshResultPalette() {
+    QPalette pal = label_filter_result->palette();
+    QColor color = QApplication::palette().color(QPalette::WindowText);
+    color.setAlpha(160);
+    pal.setColor(QPalette::WindowText, color);
+    label_filter_result->setPalette(pal);
+}
+
+void GameListSearchField::RefreshStyles() {
+    const QPalette& pal = palette();
+    edit_filter->ensurePolished();
+    const int height = edit_filter->sizeHint().height();
+    sort_button->setFixedHeight(height);
+    customize_button->setFixedSize(height, height);
+    customize_button->setIcon(
+        QtCommon::Icons::Get(QStringLiteral("customize"), pal.color(QPalette::WindowText)));
+    customize_button->update();
+    sort_button->updateGeometry();
+    for (int i = 0; i < static_cast<int>(Modes.size()); ++i) {
+        mode_buttons[i]->setFixedSize(height, height);
+        mode_buttons[i]->setIcon(QtCommon::Icons::Get(QString::fromLatin1(ModeIcons[i]),
+                                                      pal.color(QPalette::WindowText)));
+        mode_buttons[i]->update();
+    }
+    sort_button->update();
 }
 
 void GameListSearchField::changeEvent(QEvent* event) {
     if (event->type() == QEvent::LanguageChange) {
         RetranslateUI();
     }
+    if (event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange) {
+        if (!style_refresh_queued) {
+            style_refresh_queued = true;
+            QMetaObject::invokeMethod(
+                this,
+                [this] {
+                    style_refresh_queued = false;
+                    RefreshResultPalette();
+                    RefreshStyles();
+                },
+                Qt::QueuedConnection);
+        }
+    }
 
     QWidget::changeEvent(event);
 }
 
 void GameListSearchField::RetranslateUI() {
-    label_filter->setText(tr("Filter:"));
-    edit_filter->setPlaceholderText(tr("Enter pattern to filter"));
+    edit_filter->setPlaceholderText(tr("Search..."));
+    mode_buttons[0]->setToolTip(tr("Tree View"));
+    mode_buttons[1]->setToolTip(tr("Grid View"));
+    mode_buttons[2]->setToolTip(tr("Carousel View"));
+    customize_button->setToolTip(tr("Open Configuration"));
+    show_names->setText(tr("Show Names"));
+    RebuildSortMenu();
 }

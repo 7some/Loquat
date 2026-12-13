@@ -4,6 +4,8 @@
 // SPDX-FileCopyrightText: 2016 Citra Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+
 #include <QSettings>
 #include "common/fs/fs.h"
 #include "common/fs/path_util.h"
@@ -79,6 +81,28 @@ bool IsDarkTheme() {
     const auto& theme = UISettings::values.theme;
     return theme == std::string("qdarkstyle") || theme == std::string("qdarkstyle_midnight_blue") ||
            theme == std::string("colorful_dark") || theme == std::string("colorful_midnight_blue");
+}
+
+Settings::Setting<u32, true>& GameIconSizeSetting(Settings::GameListMode mode) {
+    switch (mode) {
+    case Settings::GameListMode::GridView:
+        return values.grid_icon_size;
+    case Settings::GameListMode::CarouselView:
+        return values.carousel_icon_size;
+    default:
+        return values.game_icon_size;
+    }
+}
+
+u32 GameIconSize(Settings::GameListMode mode) {
+    const u32 size = std::clamp(GameIconSizeSetting(mode).GetValue(), MinGameIconSize,
+                                MaxGameIconSize);
+    return MinGameIconSize +
+           (size - MinGameIconSize + GameIconSizeStep / 2) / GameIconSizeStep * GameIconSizeStep;
+}
+
+u32 GameIconSize() {
+    return GameIconSize(values.game_list_mode.GetValue());
 }
 
 Values values = {};

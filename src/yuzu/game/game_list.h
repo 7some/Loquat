@@ -137,6 +137,10 @@ signals:
     void ShowList(bool show);
     void PopulatingCompleted();
     void SaveConfig();
+    void GameListModeRequested(Settings::GameListMode mode);
+    void GameIconSizeRequested(u32 size);
+    void ShowGameNameToggleRequested();
+    void OpenSettingsRequested();
 
 private slots:
     void OnTextChanged(const QString& new_text);
@@ -145,6 +149,7 @@ private slots:
 
 private:
     void SetupViews();
+    void SyncBar();
     void SetupScrollAnimation();
     bool eventFilter(QObject* obj, QEvent* event) override;
     void changeEvent(QEvent*) override;
