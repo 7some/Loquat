@@ -19,6 +19,13 @@ Switch 2 games start from the Switch 1 Home Menu, a long list of Ampere shader a
 - **Updates:** dotted update folders (Switch 2 Edition) are recognised and reachable from the game list; the upgrade pack sits on top of the update RomFS.
 - **Default GPU:** the discrete GPU with the most VRAM, remembered by name. The shader disk cache can grow to 10 GiB on Mesa and NVIDIA.
 
+## Game list
+
+- **Classic view** has the Eglantine card layout again, with the toolbar and search in the same place.
+- **Grid view** shows plain artwork tiles with a single-line name.
+- **Artwork:** home-menu icons are read from any package of a `.nup`, including update packages. Games with no icon can be given an image with right-click **Set Cover Image...**; covers live in the covers folder and can be removed again.
+- **`tools/fetch-covers.py`** scans a library and downloads official artwork from public title databases, then lists the titles it could not find.
+
 ## What's better in your games
 
 - **Pokémon Pokopia and Kirby (Switch 2 Edition):** reactive flushing stays on.

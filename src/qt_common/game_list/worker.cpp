@@ -16,6 +16,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QSettings>
+#include <QVariant>
 
 #include "common/fs/fs.h"
 #include "common/fs/fs_util.h"
@@ -33,16 +34,17 @@
 #include "core/file_sys/registered_cache.h"
 #include "core/file_sys/submission_package.h"
 #include "core/loader/loader.h"
-#include "core/loader/nx.h"
 #include "core/loader/loose_directory.h"
+#include "core/loader/nx.h"
 
 #include "qt_common/config/uisettings.h"
 #include "qt_common/qt_common.h"
 
+#include "qt_common/game_list/cover_cache.h"
 #include "qt_common/game_list/game_list_p.h"
 
-#include "qt_common/game_list/model.h"
 #include "qt_common/game_list/discovery.h"
+#include "qt_common/game_list/model.h"
 #include "qt_common/game_list/worker.h"
 
 namespace {
@@ -182,11 +184,10 @@ QString LooseExeFSName(const std::string& physical_name) {
             name.compare(QStringLiteral("updates"), Qt::CaseInsensitive) == 0) {
             return true;
         }
-        return !name.isEmpty() &&
-               std::all_of(name.cbegin(), name.cend(), [](QChar c) {
-                   return c.isDigit() || (c >= QLatin1Char('a') && c <= QLatin1Char('f')) ||
-                          (c >= QLatin1Char('A') && c <= QLatin1Char('F'));
-               });
+        return !name.isEmpty() && std::all_of(name.cbegin(), name.cend(), [](QChar c) {
+            return c.isDigit() || (c >= QLatin1Char('a') && c <= QLatin1Char('f')) ||
+                   (c >= QLatin1Char('A') && c <= QLatin1Char('F'));
+        });
     };
 
     bool is_update = false;
@@ -253,11 +254,11 @@ QList<QStandardItem*> MakeGameListEntry(const std::string& path, const std::stri
     QString patch_versions =
         (file_type == Loader::FileType::NUP || file_type == Loader::FileType::NX)
             ? FormatPatchNameVersions(patch, loader, loader.IsRomFSUpdatable())
-            : patch_cache.Get(
-                  patch.GetTitleID(), UISettings::values.cache_game_list.GetValue(),
-                  [&patch, &loader] {
-                      return FormatPatchNameVersions(patch, loader, loader.IsRomFSUpdatable());
-                  });
+            : patch_cache.Get(patch.GetTitleID(), UISettings::values.cache_game_list.GetValue(),
+                              [&patch, &loader] {
+                                  return FormatPatchNameVersions(patch, loader,
+                                                                 loader.IsRomFSUpdatable());
+                              });
 
     u64 play_time = play_time_manager.GetPlayTime(program_id);
 
@@ -273,9 +274,18 @@ QList<QStandardItem*> MakeGameListEntry(const std::string& path, const std::stri
         }
     }
 
-    auto* path_item = new GameListItemPath(FormatGameName(path), icon,
-                                           QString::fromStdString(name), file_type_string,
-                                           program_id, play_time, patch_versions);
+    std::vector<u8> artwork = icon;
+    const QByteArray cover = GameListCovers::Read(program_id);
+    if (!cover.isEmpty()) {
+        artwork.assign(cover.begin(), cover.end());
+    }
+
+    auto* path_item =
+        new GameListItemPath(FormatGameName(path), artwork, QString::fromStdString(name),
+                             file_type_string, program_id, play_time, patch_versions);
+    path_item->setData(QVariant::fromValue(QByteArray(reinterpret_cast<const char*>(icon.data()),
+                                                      static_cast<qsizetype>(icon.size()))),
+                       GameListItemPath::EmbeddedIconRole);
     if (has_nacp) {
         path_item->setData(QString::fromStdString(nacp.GetDeveloperName()),
                            GameListItemPath::DeveloperRole);
@@ -316,14 +326,13 @@ QString LooseDumpName(FileSys::VfsFilesystem& vfs, const std::string& physical_n
                               .parent_path()
                               .parent_path();
     FileSys::ProgramMetadata base_meta;
-    const auto base_npdm = vfs.OpenFile(
-        Common::FS::PathToUTF8String(game_dir / "base" / "exefs" / "main.npdm"),
-        FileSys::OpenMode::Read);
+    const auto base_npdm =
+        vfs.OpenFile(Common::FS::PathToUTF8String(game_dir / "base" / "exefs" / "main.npdm"),
+                     FileSys::OpenMode::Read);
     if ((program_id >> 56) == 0x04 && name.ends_with(UpdateSuffix) && base_npdm != nullptr &&
         base_meta.Load(base_npdm) == Loader::ResultStatus::Success &&
         (base_meta.GetTitleID() >> 56) == 0x01) {
-        name.replace(name.size() - UpdateSuffix.size(), UpdateSuffix.size(),
-                     " (Switch 2 Edition)");
+        name.replace(name.size() - UpdateSuffix.size(), UpdateSuffix.size(), " (Switch 2 Edition)");
     }
     return QString::fromStdString(name);
 }
@@ -334,8 +343,7 @@ GameListWorker::GameListWorker(FileSys::VirtualFilesystem vfs_,
                                const PlayTime::PlayTimeManager& play_time_manager_,
                                Core::System& system_)
     : vfs{std::move(vfs_)}, provider{provider_}, game_dirs{game_dirs_},
-      play_time_manager{play_time_manager_},
-      system{system_} {
+      play_time_manager{play_time_manager_}, system{system_} {
     // We want the game list to manage our lifetime.
     setAutoDelete(false);
 }
@@ -442,10 +450,10 @@ void GameListWorker::AddTitlesToGameList(GameListDir* parent_dir, GameListItemTy
     }
 }
 
-void GameListWorker::ScanFileSystem(ScanTarget target, const std::vector<std::filesystem::path>& files,
+void GameListWorker::ScanFileSystem(ScanTarget target,
+                                    const std::vector<std::filesystem::path>& files,
                                     GameListDir* parent_dir) {
-    const auto process_candidate = [this, target,
-                                    parent_dir](const std::filesystem::path& path) {
+    const auto process_candidate = [this, target, parent_dir](const std::filesystem::path& path) {
         const auto physical_name = Common::FS::PathToUTF8String(path);
         const auto file = vfs->OpenFile(physical_name, FileSys::OpenMode::Read);
         if (!file) {
@@ -462,8 +470,7 @@ void GameListWorker::ScanFileSystem(ScanTarget target, const std::vector<std::fi
             return;
         }
 
-        if (target == ScanTarget::PopulateGameList &&
-            Loader::IsContainerType(file_type) &&
+        if (target == ScanTarget::PopulateGameList && Loader::IsContainerType(file_type) &&
             !Loader::IsBootableGameContainer(file, file_type)) {
             return;
         }
@@ -482,10 +489,8 @@ void GameListWorker::ScanFileSystem(ScanTarget target, const std::vector<std::fi
             } else if (file_type == Loader::FileType::DeconstructedRomDirectory) {
                 provider->RegisterApplicationFile(*loader, file);
             } else if (Settings::values.ext_content_from_game_dirs.GetValue() &&
-                       (file_type == Loader::FileType::XCI ||
-                        file_type == Loader::FileType::XCZ ||
-                        file_type == Loader::FileType::NSP ||
-                        file_type == Loader::FileType::NSZ)) {
+                       (file_type == Loader::FileType::XCI || file_type == Loader::FileType::XCZ ||
+                        file_type == Loader::FileType::NSP || file_type == Loader::FileType::NSZ)) {
                 void(provider->AddEntriesFromContainer(file));
             }
         } else {
@@ -533,9 +538,8 @@ void GameListWorker::ScanFileSystem(ScanTarget target, const std::vector<std::fi
                         tr("Folder size is not calculated during game discovery."));
                 }
                 auto pending = std::make_shared<PendingRow>(std::move(entry));
-                RecordEvent([=](GameListModel* model) {
-                    model->AddEntry(pending->Release(), parent_dir);
-                });
+                RecordEvent(
+                    [=](GameListModel* model) { model->AddEntry(pending->Release(), parent_dir); });
             };
 
             if (res2 == Loader::ResultStatus::Success && program_ids.size() > 1 &&
@@ -618,10 +622,11 @@ void GameListWorker::run() {
             for (const auto& directory : discovery.directories) {
                 watch_list.append(QString::fromStdString(Common::FS::PathToUTF8String(directory)));
             }
-            LOG_INFO(Frontend,
-                     "Discovery: candidates={} directories={} skipped_romfs={} errors={} cancelled={}",
-                     discovery.files.size(), discovery.directories.size(), discovery.skipped_romfs,
-                     discovery.errors, stop_requested.load());
+            LOG_INFO(
+                Frontend,
+                "Discovery: candidates={} directories={} skipped_romfs={} errors={} cancelled={}",
+                discovery.files.size(), discovery.directories.size(), discovery.skipped_romfs,
+                discovery.errors, stop_requested.load());
             ScanFileSystem(ScanTarget::FillManualContentProvider, discovery.files, game_list_dir);
             scanned_dirs.emplace_back(game_list_dir, std::move(discovery.files));
         } else {
@@ -646,7 +651,8 @@ void GameListWorker::run() {
     watch_list.removeDuplicates();
     LOG_INFO(Frontend, "Game discovery finished: elapsed_ms={} watched={} cancelled={}",
              std::chrono::duration_cast<std::chrono::milliseconds>(
-                 std::chrono::steady_clock::now() - started).count(),
+                 std::chrono::steady_clock::now() - started)
+                 .count(),
              watch_list.size(), stop_requested.load());
     RecordEvent([this](GameListModel* model) { model->DonePopulating(watch_list); });
     processing_completed.Set();

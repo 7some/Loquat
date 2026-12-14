@@ -83,6 +83,7 @@ public:
     static constexpr int DeveloperRole = SortRole + 5;
     static constexpr int VersionRole = SortRole + 6;
     static constexpr int HasIconRole = SortRole + 7;
+    static constexpr int EmbeddedIconRole = SortRole + 8;
 
     GameListItemPath() = default;
     GameListItemPath(const QString& game_path, const std::vector<u8>& picture_data,

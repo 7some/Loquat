@@ -7,6 +7,7 @@
 #include <QAbstractItemView>
 #include <QApplication>
 #include <QDir>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QHeaderView>
 #include <QJsonArray>
@@ -15,6 +16,7 @@
 #include <QList>
 #include <QListView>
 #include <QMenu>
+#include <QMessageBox>
 #include <QScrollBar>
 #include <QScroller>
 #include <QScrollerProperties>
@@ -25,11 +27,12 @@
 #include "common/common_types.h"
 #include "common/fs/path_util.h"
 #include "core/core.h"
-#include "core/loader/loose_directory.h"
 #include "core/file_sys/nup_writer.h"
 #include "core/file_sys/patch_manager.h"
 #include "core/file_sys/registered_cache.h"
+#include "core/loader/loose_directory.h"
 #include "qt_common/config/uisettings.h"
+#include "qt_common/game_list/cover_cache.h"
 #include "qt_common/game_list/game_list_p.h"
 #include "qt_common/game_list/model.h"
 #include "qt_common/qt_common.h"
@@ -89,7 +92,8 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
     connect(grid_view, &QListView::customContextMenuRequested, this, &GameList::PopupContextMenu);
 
     connect(carousel_view, &QListView::activated, this, &GameList::ValidateEntry);
-    connect(carousel_view, &QListView::customContextMenuRequested, this, &GameList::PopupContextMenu);
+    connect(carousel_view, &QListView::customContextMenuRequested, this,
+            &GameList::PopupContextMenu);
 
     connect(controller_navigation, &ControllerNavigation::TriggerKeyboardEvent, this,
             [this](Qt::Key key) {
@@ -309,8 +313,7 @@ void GameList::SyncBar() {
     if (!search_field)
         return;
     const auto* hdr = tree_view->header();
-    search_field->SyncState(game_list_mode, hdr->sortIndicatorSection(),
-                            hdr->sortIndicatorOrder());
+    search_field->SyncState(game_list_mode, hdr->sortIndicatorSection(), hdr->sortIndicatorOrder());
 }
 
 void GameList::OnTextChanged(const QString& new_text) {
@@ -364,7 +367,8 @@ void GameList::OnPopulatingCompleted(const QStringList& watch_list) {
 
     QStringList to_remove, to_add;
 
-    const auto slice = [&](const QStringList& list, std::function<void(const QStringList&)> callback) {
+    const auto slice = [&](const QStringList& list,
+                           std::function<void(const QStringList&)> callback) {
         const int len = (std::min)(list.size(), LIMIT_WATCH_DIRECTORIES);
         for (int i = 0; i < len; i += SLICE_SIZE) {
             auto chunk = list.mid(i, SLICE_SIZE);
@@ -498,8 +502,11 @@ void GameList::PopupContextMenu(const QPoint& menu_location) {
 
         QMenu blank_menu;
         QAction* addGameDirAction = blank_menu.addAction(tr("&Add New Game Directory"));
+        QAction* openCoversAction = blank_menu.addAction(tr("Open Covers Folder"));
 
         connect(addGameDirAction, &QAction::triggered, this, &GameList::AddDirectory);
+        connect(openCoversAction, &QAction::triggered, this,
+                [this] { emit OpenDirectory(GameListCovers::Directory()); });
         blank_menu.exec(m_currentView->viewport()->mapToGlobal(menu_location));
         return;
     }
@@ -509,7 +516,8 @@ void GameList::PopupContextMenu(const QPoint& menu_location) {
     switch (selected.data(GameListItem::TypeRole).value<GameListItemType>()) {
     case GameListItemType::Game:
         AddGamePopup(context_menu, selected.data(GameListItemPath::ProgramIdRole).toULongLong(),
-                     selected.data(GameListItemPath::FullPathRole).toString().toStdString());
+                     selected.data(GameListItemPath::FullPathRole).toString().toStdString(),
+                     selected);
         break;
     case GameListItemType::CustomDir:
         AddPermDirPopup(context_menu, selected);
@@ -529,7 +537,8 @@ void GameList::PopupContextMenu(const QPoint& menu_location) {
     context_menu.exec(m_currentView->viewport()->mapToGlobal(menu_location));
 }
 
-void GameList::AddGamePopup(QMenu& context_menu, u64 program_id, const std::string& path) {
+void GameList::AddGamePopup(QMenu& context_menu, u64 program_id, const std::string& path,
+                            const QModelIndex& selected) {
     // TODO(crueter): Refactor this and make it less bad
     QAction* favorite = context_menu.addAction(tr("Favorite"));
     context_menu.addSeparator();
@@ -579,6 +588,11 @@ void GameList::AddGamePopup(QMenu& context_menu, u64 program_id, const std::stri
     QAction* create_applications_menu_shortcut =
         shortcut_menu->addAction(tr("Add to Applications Menu"));
 #endif
+    context_menu.addSeparator();
+    QAction* set_cover = context_menu.addAction(tr("Set Cover Image..."));
+    QAction* remove_cover = context_menu.addAction(tr("Remove Cover Image"));
+    QAction* open_covers = context_menu.addAction(tr("Open Covers Folder"));
+    remove_cover->setVisible(GameListCovers::HasCover(program_id));
     context_menu.addSeparator();
     QAction* properties = context_menu.addAction(tr("Configure Game"));
 
@@ -667,6 +681,39 @@ void GameList::AddGamePopup(QMenu& context_menu, u64 program_id, const std::stri
                 emit CreateShortcut(program_id, path, QtCommon::Game::ShortcutTarget::Applications);
             });
 #endif
+    const auto apply_cover = [this, selected](const QByteArray& data) {
+        QPixmap picture;
+        const bool has_icon = !data.isEmpty() && picture.loadFromData(data) && !picture.isNull();
+        if (!has_icon) {
+            picture = GetDefaultIcon(UISettings::MaxGameIconSize);
+        }
+        picture = picture.scaled(UISettings::MaxGameIconSize, UISettings::MaxGameIconSize,
+                                 Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        item_model->setData(selected, QVariant::fromValue(picture), Qt::DecorationRole);
+        item_model->setData(selected, has_icon, GameListItemPath::HasIconRole);
+    };
+
+    connect(set_cover, &QAction::triggered, this, [this, program_id, apply_cover] {
+        const QString file =
+            QFileDialog::getOpenFileName(this, tr("Set Cover Image"), QDir::homePath(),
+                                         tr("Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif)"));
+        if (file.isEmpty()) {
+            return;
+        }
+        QString error;
+        if (!GameListCovers::Save(program_id, file, &error)) {
+            QMessageBox::warning(this, tr("Set Cover Image"), error);
+            return;
+        }
+        apply_cover(GameListCovers::Read(program_id));
+    });
+    connect(remove_cover, &QAction::triggered, this, [program_id, selected, apply_cover] {
+        GameListCovers::Remove(program_id);
+        apply_cover(selected.data(GameListItemPath::EmbeddedIconRole).toByteArray());
+    });
+    connect(open_covers, &QAction::triggered, this,
+            [this] { emit OpenDirectory(GameListCovers::Directory()); });
+
     connect(properties, &QAction::triggered, this,
             [this, path]() { emit OpenPerGameGeneralRequested(path); });
 

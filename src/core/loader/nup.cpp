@@ -9,9 +9,9 @@
 #include "common/logging.h"
 #include "common/string_util.h"
 #include "core/core.h"
-#include "core/file_sys/nup_container.h"
 #include "core/file_sys/common_funcs.h"
 #include "core/file_sys/control_metadata.h"
+#include "core/file_sys/nup_container.h"
 #include "core/file_sys/patch_manager.h"
 #include "core/file_sys/program_metadata.h"
 #include "core/file_sys/romfs.h"
@@ -34,10 +34,24 @@ struct LanguageSlot {
 };
 
 constexpr std::array<LanguageSlot, 18> LanguageSlots{{
-    {"en-us", 0},   {"en-gb", 1},  {"ja", 2},     {"fr", 3},     {"de", 4},
-    {"es-419", 5},  {"es", 6},     {"it", 7},     {"nl", 8},     {"fr-ca", 9},
-    {"pt", 10},     {"ru", 11},    {"ko", 12},    {"zh-hant", 13}, {"zh-hans", 14},
-    {"pt-br", 15},  {"pl", 16},    {"th", 17},
+    {"en-us", 0},
+    {"en-gb", 1},
+    {"ja", 2},
+    {"fr", 3},
+    {"de", 4},
+    {"es-419", 5},
+    {"es", 6},
+    {"it", 7},
+    {"nl", 8},
+    {"fr-ca", 9},
+    {"pt", 10},
+    {"ru", 11},
+    {"ko", 12},
+    {"zh-hant", 13},
+    {"zh-hans", 14},
+    {"pt-br", 15},
+    {"pl", 16},
+    {"th", 17},
 }};
 
 void CopyNameToEntry(FileSys::LanguageEntry& entry, std::string_view name) {
@@ -392,8 +406,8 @@ AppLoader_NUP::AppLoader_NUP(FileSys::VirtualFile file_, std::optional<std::size
 
     if (update_index && !base_romfs_only) {
         const auto& update = nup->GetPackages()[*update_index];
-        display_version = update.display_version.empty() ? DecodeVersion(update.version)
-                                                         : update.display_version;
+        display_version =
+            update.display_version.empty() ? DecodeVersion(update.version) : update.display_version;
     } else {
         display_version = program.display_version.empty() ? DecodeVersion(program.version)
                                                           : program.display_version;
@@ -421,18 +435,41 @@ AppLoader_NUP::AppLoader_NUP(FileSys::VirtualFile file_, std::optional<std::size
     if (!boot.control && !control_package.nacp.empty()) {
         title_override = control_package.title_name;
     }
-    if (nacp_file != nullptr && !program.icon.empty()) {
-        icon_file = std::make_shared<FileSys::VectorVfsFile>(program.icon, "icon.dat");
-    } else if (nacp_file != nullptr) {
-        for (const auto& [lang, icon] : program.localized_icons) {
-            if (lang == "en-us") {
-                icon_file = std::make_shared<FileSys::VectorVfsFile>(icon, "icon_" + lang + ".dat");
+    if (nacp_file != nullptr) {
+        const auto& packages = nup->GetPackages();
+        const auto has_icon = [](const NupContainer::PackageInfo& package) {
+            return !package.icon.empty() || !package.localized_icons.empty();
+        };
+        const NupContainer::PackageInfo* icon_package = nullptr;
+        for (const auto* candidate : {&control_package, &program}) {
+            if (has_icon(*candidate)) {
+                icon_package = candidate;
                 break;
             }
         }
-        if (icon_file == nullptr && !program.localized_icons.empty()) {
-            icon_file = std::make_shared<FileSys::VectorVfsFile>(
-                program.localized_icons.front().second, "icon.dat");
+        if (icon_package == nullptr) {
+            for (const auto& package : packages) {
+                if (FileSys::SameTitleOnAnyPlatform(package.title_id, base_title_id) &&
+                    has_icon(package)) {
+                    icon_package = &package;
+                    break;
+                }
+            }
+        }
+        if (icon_package != nullptr && !icon_package->icon.empty()) {
+            icon_file = std::make_shared<FileSys::VectorVfsFile>(icon_package->icon, "icon.dat");
+        } else if (icon_package != nullptr) {
+            for (const auto& [lang, icon] : icon_package->localized_icons) {
+                if (lang == "en-us") {
+                    icon_file =
+                        std::make_shared<FileSys::VectorVfsFile>(icon, "icon_" + lang + ".dat");
+                    break;
+                }
+            }
+            if (icon_file == nullptr && !icon_package->localized_icons.empty()) {
+                icon_file = std::make_shared<FileSys::VectorVfsFile>(
+                    icon_package->localized_icons.front().second, "icon.dat");
+            }
         }
     }
 }
@@ -509,8 +546,7 @@ Result AppLoader_NUP::RegisterProcessRomFS(Core::System& system, u64 process_id)
     R_RETURN(fs.SetProcessBootContent(process_id, std::move(boot_content)));
 }
 
-ResultStatus AppLoader_NUP::VerifyIntegrity(
-    std::function<bool(size_t, size_t)> progress_callback) {
+ResultStatus AppLoader_NUP::VerifyIntegrity(std::function<bool(size_t, size_t)> progress_callback) {
     if (nup->GetStatus() != ResultStatus::Success) {
         return nup->GetStatus();
     }
@@ -613,9 +649,9 @@ FileSys::VirtualDir AppLoader_NUP::MergedLegacyRomFS() {
 }
 
 ResultStatus AppLoader_NUP::ReadRomFS(FileSys::VirtualFile& out_file) {
-    auto merged = edition_romfs ? edition_romfs
-                                : NupContainer::MergeShadowDirs(MergedLegacyRomFS(),
-                                                                legacy_edition_overlay);
+    auto merged = edition_romfs
+                      ? edition_romfs
+                      : NupContainer::MergeShadowDirs(MergedLegacyRomFS(), legacy_edition_overlay);
     if (!base_romfs_only) {
         if (const auto pack_index = nup->FindUpgradePack(base_title_id)) {
             LOG_INFO(Loader, "NUP upgrade pack {:016X} layered over the update",

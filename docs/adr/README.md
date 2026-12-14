@@ -53,3 +53,4 @@ Decisions and facts the code cannot show. Code in `src/` carries no comments ([0
 | [0050](0050-nup-codec-3-zstd-chunked.md) | NUP codec 3: members above 64 KiB stored as independent zstd blocks behind a size table, read block by block, validated table, `--nup-chunked` and `--chunk-nup` |
 | [0051](0051-totk-ampere-lowering-gaps.md) | Tears of the Kingdom shaders the Ampere lowering rejected (register `SGXT`, `F2F` F32/F64, `DMUL`/`DADD`/`DFMA` forms, `SR_THREAD_KILL`, `TLD` AOFFI, `REDUX`/`RED` MIN.S32, immediate `UIMAD.WIDE.U32` of the cutscene video programs) |
 | [0052](0052-vulkan-pipeline-cache-files.md) | Vulkan pipeline cache files: no driver blob on NVIDIA, AMD proprietary and RADV (their disk caches replace it), used-pipeline list written on the serialization thread |
+| [0053](0053-nup-icons-and-user-covers.md) | NUP icons from any package, user covers in the covers directory, `Set Cover Image...`, and the one-time `tools/fetch-covers.py` helper |

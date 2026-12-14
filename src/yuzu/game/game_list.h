@@ -109,7 +109,9 @@ public slots:
     void RefreshExternalContent();
     void UpdateIconSizes();
     void OnPopulate();
-    bool IsPopulating() const { return m_populating; }
+    bool IsPopulating() const {
+        return m_populating;
+    }
 
 signals:
     void BootGame(const QString& game_path, StartGameType type);
@@ -159,7 +161,8 @@ private:
     void ToggleFavorite(u64 program_id);
 
     void PopupContextMenu(const QPoint& menu_location);
-    void AddGamePopup(QMenu& context_menu, u64 program_id, const std::string& path);
+    void AddGamePopup(QMenu& context_menu, u64 program_id, const std::string& path,
+                      const QModelIndex& selected);
     void AddCustomDirPopup(QMenu& context_menu, QModelIndex selected);
     void AddPermDirPopup(QMenu& context_menu, QModelIndex selected);
     void AddFavoritesPopup(QMenu& context_menu);

@@ -35,6 +35,7 @@ add_library(qt_common STATIC
     game_list/worker.h game_list/worker.cpp
     game_list/patch_cache.h
     game_list/game_list_p.h
+    game_list/cover_cache.h
 
     qt_string_lookup.h
     session_delivery.h
