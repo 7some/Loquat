@@ -3,9 +3,9 @@
 
 #include "qt_common/config/uisettings.h"
 #include "qt_common/game_list/model.h"
+#include "yuzu/game/carousel.h"
 #include "yuzu/game/common.h"
 #include "yuzu/game/game_card.h"
-#include "yuzu/game/carousel.h"
 
 GameCarousel::GameCarousel(QWidget* parent) : QListView{parent} {
     m_gameCard = new GameCard(this);
@@ -91,7 +91,7 @@ void GameCarousel::UpdateIconSize() {
         setUpdatesEnabled(false);
 
         setGridSize(grid_size);
-        m_gameCard->setSize(grid_size, content_size, 0, 0);
+        m_gameCard->setSize(grid_size, content_size, 0, 0, icon_size);
 
         setUpdatesEnabled(true);
     }

@@ -26,8 +26,8 @@ GameGrid::GameGrid(QWidget* parent) : QListView{parent} {
     setEditTriggers(QAbstractItemView::NoEditTriggers);
     setContextMenuPolicy(Qt::CustomContextMenu);
 
-    setSpacing(10);
-    setWordWrap(true);
+    setSpacing(0);
+    setWordWrap(false);
     setTextElideMode(Qt::ElideRight);
     setFlow(QListView::LeftToRight);
     setWrapping(true);
@@ -55,47 +55,24 @@ void GameGrid::ApplyFilter(const QString& edit_filter_text, GameListModel* model
 }
 
 void GameGrid::UpdateIconSize() {
-    const u32 icon_size = UISettings::values.game_icon_size.GetValue();
+    const u32 icon_size = UISettings::GameIconSize(Settings::GameListMode::GridView);
+    const bool show_name = UISettings::values.show_game_name.GetValue();
 
-    int heightMargin = 0;
-    int widthMargin = 80;
-
-    if (UISettings::values.show_game_name) {
-        switch (icon_size) {
-        case 128:
-            heightMargin = 65;
-            break;
-        case 0:
-            widthMargin = 120;
-            heightMargin = 120;
-            break;
-        case 64:
-            heightMargin = 77;
-            break;
-        case 32:
-        case 256:
-            heightMargin = 81;
-            break;
-        }
-    } else {
-        widthMargin = 24;
-        heightMargin = 24;
-    }
-
+    const int width_margin = 28;
+    const int height_margin = show_name ? 46 : 16;
     const int view_width = viewport()->width();
 
-    const double spacing = 0.01;
-    const int min_item_width = icon_size + widthMargin;
+    const int min_item_width = icon_size + width_margin;
+    const int columns = std::max(1, (view_width - 16) / min_item_width);
+    const int stretched_width = view_width / columns;
 
-    int columns = std::max(1, (view_width - 16) / min_item_width);
-    int stretched_width = ((view_width) - (spacing * (columns - 1))) / columns;
-
-    QSize grid_size(stretched_width, icon_size + heightMargin);
+    QSize grid_size(stretched_width, icon_size + height_margin);
     if (gridSize() != grid_size) {
         setUpdatesEnabled(false);
 
         setGridSize(grid_size);
-        m_gameCard->setSize(grid_size, grid_size, stretched_width - min_item_width, columns);
+        m_gameCard->setSize(grid_size, grid_size, stretched_width - min_item_width, columns,
+                            icon_size);
 
         setUpdatesEnabled(true);
     }

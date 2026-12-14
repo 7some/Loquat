@@ -82,6 +82,7 @@ public:
     static constexpr int FileTypeRole = SortRole + 4;
     static constexpr int DeveloperRole = SortRole + 5;
     static constexpr int VersionRole = SortRole + 6;
+    static constexpr int HasIconRole = SortRole + 7;
 
     GameListItemPath() = default;
     GameListItemPath(const QString& game_path, const std::vector<u8>& picture_data,
@@ -118,12 +119,15 @@ public:
         const u32 size = UISettings::MaxGameIconSize;
 
         QPixmap picture;
-        if (!picture.loadFromData(picture_data.data(), static_cast<u32>(picture_data.size()))) {
+        const bool has_icon =
+            picture.loadFromData(picture_data.data(), static_cast<u32>(picture_data.size()));
+        if (!has_icon) {
             picture = GetDefaultIcon(size);
         }
         picture = picture.scaled(size, size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
 
         setData(picture, Qt::DecorationRole);
+        setData(has_icon, HasIconRole);
     }
 
     int type() const override {

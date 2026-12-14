@@ -16,6 +16,8 @@ photo_viewer_applet_mode # see cabinet_applet_mode
 player_select_applet_mode # see cabinet_applet_mode
 swkbd_applet_mode     # see cabinet_applet_mode
 web_applet_mode       # see cabinet_applet_mode
+grid_icon_size        # read through UISettings::GameIconSize() in uisettings.cpp, used by the grid view
+carousel_icon_size    # read through UISettings::GameIconSize() in uisettings.cpp, shown by the size slider
 '
 
 tmp=$(mktemp -d) || exit 1
