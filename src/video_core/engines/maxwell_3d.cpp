@@ -1188,6 +1188,10 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
                 // MME_DMA_READ (into data RAM) and MME_DMA_READ_FIFOED (into the load FIFO).
                 if (address == 0x157 || address == 0x158) {
                     FrontDmaRead(split, fs, address, value);
+                } else if (address == 0x159) {
+                    FrontDmaWrite(split, fs, value);
+                } else if (address == 0x15c) {
+                    FrontDmaSync(fs, value);
                 }
                 return true;
             });
@@ -1349,6 +1353,29 @@ void Maxwell3D::FrontDmaRead(VideoCommon::GpuSplit& split, FrontState& fs, u32 m
         } else if (ram + i < native_data_ram.size()) {
             native_data_ram[ram + i] = word;
         }
+    }
+}
+
+void Maxwell3D::FrontDmaWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 count) {
+    // The back may still hold dirty host copies of this memory: let it finish before the DMA
+    // write lands, as FrontDmaRead does before it reads.
+    split.Drain();
+    const GPUVAddr destination =
+        (GPUVAddr{fs.regs[0x154] & 0x1ffffff} << 32) | fs.regs[0x155];
+    const u32 ram = fs.regs[0x156];
+    const u32 words = std::min<u32>(count, 0x1000);
+    std::array<u32, 0x1000> buffer{};
+    for (u32 i = 0; i < words; ++i) {
+        buffer[i] = ram + i < native_data_ram.size() ? native_data_ram[ram + i] : 0U;
+    }
+    memory_manager.WriteBlock(destination, buffer.data(), size_t{words} * sizeof(u32));
+}
+
+void Maxwell3D::FrontDmaSync(FrontState& fs, u32 value) {
+    // The completion flag a macro polls after MME_DMA_SYNC (see MacroEngine::SyncNativeMemory).
+    const u32 ram = fs.regs[0x156];
+    if (ram < native_data_ram.size()) {
+        native_data_ram[ram] = value;
     }
 }
 
