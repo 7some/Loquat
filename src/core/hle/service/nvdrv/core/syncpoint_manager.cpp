@@ -68,11 +68,17 @@ bool SyncpointManager::IsSyncpointAllocated(u32 id) const {
 }
 
 bool SyncpointManager::HasSyncpointExpired(u32 id, u32 threshold) const {
-    const SyncpointInfo& syncpoint{syncpoints.at(id)};
+    if (id >= SyncpointCount) {
+        // Guest-managed syncpoint on NX2 (id >= HostSyncpoints), handled by the video core
+        // manager rather than this host1x manager. Treat as already signaled.
+        return true;
+    }
+    const SyncpointInfo& syncpoint{syncpoints[id]};
 
     if (!syncpoint.reserved) {
-        ASSERT(false);
-        return false;
+        // Not reserved (e.g. a guest syncpoint on NX2). Treat as already signaled rather than
+        // stalling the channel on a syncpoint this manager does not own.
+        return true;
     }
 
     // If the interface manages counters then we don't keep track of the maximum value as it handles
@@ -85,10 +91,12 @@ bool SyncpointManager::HasSyncpointExpired(u32 id, u32 threshold) const {
 }
 
 u32 SyncpointManager::IncrementSyncpointMaxExt(u32 id, u32 amount) {
-    auto& syncpoint = syncpoints.at(id);
+    if (id >= SyncpointCount) {
+        return 0;
+    }
+    auto& syncpoint = syncpoints[id];
 
     if (!syncpoint.reserved) {
-        ASSERT(false);
         return 0;
     }
 
@@ -96,10 +104,12 @@ u32 SyncpointManager::IncrementSyncpointMaxExt(u32 id, u32 amount) {
 }
 
 u32 SyncpointManager::ReadSyncpointMinValue(u32 id) {
-    auto& syncpoint = syncpoints.at(id);
+    if (id >= SyncpointCount) {
+        return 0;
+    }
+    auto& syncpoint = syncpoints[id];
 
     if (!syncpoint.reserved) {
-        ASSERT(false);
         return 0;
     }
 
@@ -107,10 +117,12 @@ u32 SyncpointManager::ReadSyncpointMinValue(u32 id) {
 }
 
 u32 SyncpointManager::UpdateMin(u32 id) {
-    auto& syncpoint = syncpoints.at(id);
+    if (id >= SyncpointCount) {
+        return 0;
+    }
+    auto& syncpoint = syncpoints[id];
 
     if (!syncpoint.reserved) {
-        ASSERT(false);
         return 0;
     }
 
@@ -119,10 +131,12 @@ u32 SyncpointManager::UpdateMin(u32 id) {
 }
 
 NvFence SyncpointManager::GetSyncpointFence(u32 id) {
-    auto& syncpoint = syncpoints.at(id);
+    if (id >= SyncpointCount) {
+        return NvFence{};
+    }
+    auto& syncpoint = syncpoints[id];
 
     if (!syncpoint.reserved) {
-        ASSERT(false);
         return NvFence{};
     }
 
