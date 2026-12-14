@@ -4,7 +4,7 @@
 > - **Kirby Air Riders:** races can still hang the GPU. Please don't play it on Loquat yet.
 > - Found a problem? Use **Help > Report an Issue on GitHub** inside Loquat. It fills in your build, system, GPU, driver and recent game log for you.
 
-# Loquat 0.0.5
+# Loquat 1.0.0
 
 Switch 2 games start from the Switch 1 Home Menu, a long list of Ampere shader and GPU cache fixes, much safer shutdown and settings saving, and the removal of Android and OpenGL.
 

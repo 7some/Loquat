@@ -79,11 +79,11 @@ Switch 2 exclusives get priority. Report reproducible bugs in [Issues](https://g
 
 | Branch | Channel | Release name |
 |---|---|---|
-| `main` | stable | `v0.<minor>.<patch>`, regular release |
+| `main` | stable | `v<major>.<minor>.<patch>`, regular release |
 
-`.github/version` sets the minor version and, optionally, a pinned patch (`0.0.5`); without a
-pinned patch, CI counts the patch up. In 0.5 all branches were merged into `main` (formerly
-`mario-tennis-fever`), including the experimental `mario-tennis-fever-perf`.
+`.github/version` sets the major and minor version and, optionally, a pinned patch (`1.0.0`);
+without a pinned patch, CI counts the patch up. In 0.5 all branches were merged into `main`
+(formerly `mario-tennis-fever`), including the experimental `mario-tennis-fever-perf`.
 
 Commits land often, but they do not start a build. Release builds are started by hand
 (Actions > release-binaries > Run workflow), so the newest release can be several commits behind

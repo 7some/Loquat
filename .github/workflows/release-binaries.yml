@@ -28,10 +28,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Every build is named v0.<minor>.<patch>, with -<channel> appended on every channel but stable:
-  # its release tag, its version string, and the prefix of its release files. The branch picks
-  # minor, optional pinned patch and channel in .github/version ("0.4", "0.4.2",
-  # "0.4-experimental" or "0.4.2-experimental"); without a pinned patch, the patch counts up from
+  # Every build is named v<major>.<minor>.<patch>, with -<channel> appended on every channel but
+  # stable: its release tag, its version string, and the prefix of its release files. The version
+  # file picks major and minor, an optional pinned patch and the channel ("1.0", "1.0.0",
+  # "1.0-experimental" or "1.0.0-experimental"); without a pinned patch, the patch counts up from
   # 0 per minor and channel. Pull requests get a -pr<number> channel that is never released. The
   # update checker only offers its own channel.
   name:
@@ -62,16 +62,16 @@ jobs:
           version=${base%%-*}
           suffix=${base#"$version"}
           pinned_patch=
-          if [[ $version =~ ^0\.([0-9]+)\.([0-9]+)$ ]]; then
-            minor="0.${BASH_REMATCH[1]}"
-            pinned_patch=${BASH_REMATCH[2]}
-          elif [[ $version =~ ^0\.[0-9]+$ ]]; then
+          if [[ $version =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            minor="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+            pinned_patch=${BASH_REMATCH[3]}
+          elif [[ $version =~ ^([0-9]+)\.([0-9]+)$ ]]; then
             minor=$version
           else
-            echo "::error::.github/version must read 0.<minor>[.patch] or 0.<minor>[.patch]-<channel>, not '$base'"; exit 1
+            echo "::error::.github/version must read <major>.<minor>[.patch] or <major>.<minor>[.patch]-<channel>, not '$base'"; exit 1
           fi
           [[ -z $suffix || $suffix =~ ^-[a-z]+$ ]] \
-            || { echo "::error::.github/version must read 0.<minor>[.patch] or 0.<minor>[.patch]-<channel>, not '$base'"; exit 1; }
+            || { echo "::error::.github/version must read <major>.<minor>[.patch] or <major>.<minor>[.patch]-<channel>, not '$base'"; exit 1; }
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             echo "channel=pr-$PR_NUMBER" >> "$GITHUB_OUTPUT"
             echo "tag=v$minor.${pinned_patch:-0}$suffix-pr$PR_NUMBER" >> "$GITHUB_OUTPUT"
