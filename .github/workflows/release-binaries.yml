@@ -30,8 +30,8 @@ concurrency:
 jobs:
   # Every build is named v<major>.<minor>.<patch>, with -<channel> appended on every channel but
   # stable: its release tag, its version string, and the prefix of its release files. The version
-  # file picks major and minor, an optional pinned patch and the channel ("1.0", "1.0.0",
-  # "1.0-experimental" or "1.0.0-experimental"); without a pinned patch, the patch counts up from
+  # file picks major and minor, an optional pinned patch and the channel ("1.2", "1.2.0",
+  # "1.2-experimental" or "1.2.0-experimental"); without a pinned patch, the patch counts up from
   # 0 per minor and channel. Pull requests get a -pr<number> channel that is never released. The
   # update checker only offers its own channel.
   name:
