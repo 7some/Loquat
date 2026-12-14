@@ -6,8 +6,10 @@
 Loquat shows a cover from ``covers/<TITLEID>.<ext>`` before falling back to the icon embedded
 in a game file. Some dumps (notably many Switch 2 ``.nup`` packages) carry no icon at all, so
 this helper scans a library's NUP packages and loose ``main.npdm`` files for title IDs and
-downloads the official eShop artwork that public databases already index. Anything it cannot
-find is listed at the end so it can be added by hand with *Set Cover Image...* in Loquat.
+downloads the official eShop artwork that public databases already index. Switch 2 titles that
+those databases do not list fall back to the square artwork on Nintendo's store pages. Anything
+it still cannot find is listed at the end so it can be added by hand with *Set Cover Image...*
+in Loquat.
 
 Examples::
 
@@ -23,6 +25,7 @@ import os
 import re
 import struct
 import sys
+import unicodedata
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -31,7 +34,62 @@ TITLEDB_REGIONS = ("US.en", "JP.ja")
 TITLEDB_URL = "https://raw.githubusercontent.com/blawar/titledb/master/{}.json"
 TINFOIL_URL = "https://tinfoil.media/ti/{title_id}/256/256"
 NLIB_URL = "https://api.nlib.cc/nx/{title_id}/icon"
+NINTENDO_STORE_SITEMAP = "https://www.nintendo.com/us/store/sitemap.xml"
+NINTENDO_STORE_PRODUCT = "https://www.nintendo.com/us/store/products/{slug}/"
+NINTENDO_STORE_IMAGE = "https://assets.nintendo.com/image/upload/q_auto/f_auto/"
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Loquat-Cover-Fetch/1.0"
+
+STORE_EDITION_WORDS = {
+    "deluxe",
+    "complete",
+    "definitive",
+    "collector",
+    "collectors",
+    "bundle",
+    "edition",
+    "upgrade",
+    "expansion",
+    "digital",
+    "steelbook",
+    "pack",
+    "pass",
+    "dlc",
+}
+STORE_STOP_WORDS = {
+    "the",
+    "and",
+    "of",
+    "for",
+    "a",
+    "to",
+    "in",
+    "on",
+    "with",
+    "switch",
+    "2",
+}
+STORE_MERCHANDISE_WORDS = {
+    "amiibo",
+    "plush",
+    "keychain",
+    "sweatshirt",
+    "shirt",
+    "poster",
+    "figure",
+    "mug",
+    "bag",
+    "case",
+    "controller",
+    "headset",
+    "wallet",
+    "notebook",
+    "patch",
+    "pin",
+    "statue",
+    "replica",
+    "soundtrack",
+    "artbook",
+}
 
 GAME_EXTENSIONS = {".nup", ".nsp", ".xci", ".nsz", ".xcz"}
 TITLE_ID_IN_NAME = re.compile(r"\[([0-9A-Fa-f]{16})\]")
@@ -216,15 +274,157 @@ def image_extension(data: bytes) -> str | None:
     return None
 
 
-def download(url: str) -> bytes | None:
+def download(url: str, timeout: int = 15) -> bytes | None:
     try:
         request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(request, timeout=15) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             if response.status != 200:
                 return None
             return response.read()
     except (OSError, urllib.error.URLError, ValueError):
         return None
+
+
+def clean_store_name(name: str) -> str:
+    name = re.sub(r"\[[^\]]*\]", " ", name)
+    name = re.sub(r"\([^)]*\)", " ", name)
+    name = re.sub(r"\.(?:nup|nsp|xci|nsz|xcz)$", "", name, flags=re.IGNORECASE)
+    name = name.replace("_", " ")
+    name = re.sub(r"\bnetwork test ver\b", " ", name, flags=re.IGNORECASE)
+    name = re.sub(r"\bswitch 2 edition\b", " ", name, flags=re.IGNORECASE)
+    name = re.sub(r"\bbase game\b", " ", name, flags=re.IGNORECASE)
+    name = re.sub(r"\bupdate\b", " ", name, flags=re.IGNORECASE)
+    return " ".join(name.split())
+
+
+def store_words(text: str) -> list[str]:
+    text = unicodedata.normalize("NFKD", text)
+    text = text.encode("ascii", "ignore").decode("ascii")
+    text = text.lower().replace("&", " and ")
+    return [word for word in re.split(r"[^a-z0-9]+", text) if word]
+
+
+def store_slug_words(slug: str) -> list[str]:
+    words = store_words(slug)
+    for suffix in (["switch", "2"], ["switch"]):
+        if words[-len(suffix) :] == suffix:
+            return words[: -len(suffix)]
+    return words
+
+
+def score_store_slug(name_words: list[str], slug: str) -> float:
+    slug_words = store_slug_words(slug)
+    if not name_words or not slug_words:
+        return 0.0
+    name_set = set(name_words)
+    slug_set = set(slug_words)
+    score = len(name_set & slug_set) / len(name_set)
+    if slug_words == name_words:
+        score += 1.0
+    for word in slug_set:
+        if word in STORE_MERCHANDISE_WORDS and word not in name_set:
+            score -= 0.5
+        elif word in STORE_EDITION_WORDS and word not in name_set:
+            score -= 0.15
+    return score
+
+
+def load_nintendo_store_sitemap(cache_dir: Path) -> list[str]:
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cache = cache_dir / "nintendo-store-sitemap.xml"
+    if not cache.is_file():
+        print("Downloading Nintendo store sitemap...")
+        data = download(NINTENDO_STORE_SITEMAP, timeout=120)
+        if data is None:
+            return []
+        cache.write_bytes(data)
+    try:
+        text = cache.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    slugs: list[str] = []
+    for slug in re.findall(r"/us/store/products/([a-z0-9-]+)/", text):
+        if slug not in slugs:
+            slugs.append(slug)
+    return slugs
+
+
+def store_candidates(title_id: int, name: str, slugs: list[str]) -> list[str]:
+    name_words = store_words(clean_store_name(name))
+    core_words = {word for word in name_words if word not in STORE_STOP_WORDS | STORE_EDITION_WORDS}
+    wants_switch2 = (title_id >> 56) == 0x04
+    scored: list[tuple[float, str]] = []
+    for slug in slugs:
+        if wants_switch2 and not slug.endswith("-switch-2"):
+            continue
+        if not wants_switch2 and slug.endswith("-switch-2"):
+            continue
+        slug_words = set(store_slug_words(slug))
+        if core_words and not core_words <= slug_words:
+            continue
+        score = score_store_slug(name_words, slug)
+        if score >= 0.3:
+            scored.append((score, slug))
+    scored.sort(key=lambda item: (-item[0], len(item[1])))
+    return [slug for _score, slug in scored[:8]]
+
+
+def extract_store_square_image(page: bytes, product_url: str) -> str | None:
+    match = re.search(
+        r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>',
+        page.decode("utf-8", "replace"),
+        re.DOTALL,
+    )
+    if match is None:
+        return None
+    try:
+        data = json.loads(match.group(1))
+    except ValueError:
+        return None
+
+    matches: list[tuple[str, str]] = []
+
+    def walk(node) -> None:
+        if isinstance(node, dict):
+            image = None
+            for key, value in node.items():
+                if key.startswith("productImage(") and isinstance(value, dict):
+                    image = value.get("url") or value.get("publicId")
+            seo = node.get("seo")
+            canonical = seo.get("canonicalUrl") if isinstance(seo, dict) else None
+            if image and canonical:
+                matches.append((canonical.rstrip("/"), image))
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(data)
+    for canonical, image in matches:
+        if canonical == product_url.rstrip("/"):
+            return image
+    return None
+
+
+def fetch_nintendo_store_cover(title_id: int, name: str, slugs: list[str]) -> tuple[bytes, str] | None:
+    for slug in store_candidates(title_id, name, slugs):
+        product_url = NINTENDO_STORE_PRODUCT.format(slug=slug)
+        page = download(product_url, timeout=30)
+        if page is None:
+            continue
+        image_url = extract_store_square_image(page, product_url)
+        if not image_url:
+            continue
+        if not image_url.startswith("http"):
+            image_url = NINTENDO_STORE_IMAGE + image_url
+        data = download(image_url, timeout=30)
+        if data is None:
+            continue
+        extension = image_extension(data)
+        if extension is not None:
+            return data, extension
+    return None
 
 
 def fetch_cover(title_id: int, entry: dict | None) -> tuple[bytes, str] | None:
@@ -302,6 +502,7 @@ def main() -> int:
     titledb = load_titledb(covers.parent / "titledb-cache")
     downloaded = skipped = 0
     missing: list[tuple[int, str]] = []
+    store_slugs: list[str] | None = None
 
     for title_id, name in found.items():
         existing = [
@@ -316,6 +517,10 @@ def main() -> int:
         entry = lookup_entry(titledb, title_id)
         label = (entry or {}).get("name") or name
         result = fetch_cover(title_id, entry)
+        if result is None:
+            if store_slugs is None:
+                store_slugs = load_nintendo_store_sitemap(covers.parent / "titledb-cache")
+            result = fetch_nintendo_store_cover(title_id, label, store_slugs)
         if result is None:
             missing.append((title_id, label))
             print(f"  missing  {title_id:016X}  {label}")

@@ -24,14 +24,15 @@ absent from the container, and public title databases index only part of the Swi
 - Cover lookup falls back to the base title ID, so a file named after the application also serves
   programs with a nonzero index.
 - `tools/fetch-covers.py` fills the directory from `blawar/titledb`, tinfoil.media and the nlib
-  API, scans `.nup` package records and loose `main.npdm` files for title IDs, and lists the
-  titles no database knows. It is a one-time helper, not part of the emulator, so Loquat has no
-  network dependency for artwork.
+  API, scans `.nup` package records and loose `main.npdm` files for title IDs, and falls back to
+  the square artwork on Nintendo's store pages for Switch 2 titles that those databases do not
+  index. It lists anything still unknown. It is a one-time helper, not part of the emulator, so
+  Loquat has no network dependency for artwork.
 - Missing artwork still renders the rounded placeholder with the controller glyph.
 
 ## Consequences
 
 - Icons stored only in an update now appear without a cover file.
-- Titles with no icon and no cover stay placeholders until the user supplies an image; the fetch
-  helper says which ones those are.
+- Titles that no public source carries stay placeholders until the user supplies an image; the
+  fetch helper says which ones those are.
 - Covers are per title ID, so base games, updates and DLC of one application share the image.
