@@ -24,7 +24,7 @@ Switch 2 games start from the Switch 1 Home Menu, a long list of Ampere shader a
 - **Classic view** has the Eglantine card layout again, with the toolbar and search in the same place.
 - **Grid view** shows plain artwork tiles with a single-line name.
 - **Artwork:** home-menu icons are read from any package of a `.nup`, including update packages. Games with no icon can be given an image with right-click **Set Cover Image...**; covers live in the covers folder and can be removed again.
-- **`tools/fetch-covers.py`** scans a library, downloads official artwork from public title databases, falls back to Nintendo's store pages for Switch 2 titles those databases do not index, and lists anything it could not find.
+- **`tools/fetch-covers.py`** scans a library, downloads official artwork from public title databases, falls back to Nintendo's store pages for Switch 2 titles those databases do not index (never substituting the Switch 1 box art for a Switch 2 Edition), and lists anything it could not find.
 
 ## What's better in your games
 

@@ -26,8 +26,10 @@ absent from the container, and public title databases index only part of the Swi
 - `tools/fetch-covers.py` fills the directory from `blawar/titledb`, tinfoil.media and the nlib
   API, scans `.nup` package records and loose `main.npdm` files for title IDs, and falls back to
   the square artwork on Nintendo's store pages for Switch 2 titles that those databases do not
-  index. It lists anything still unknown. It is a one-time helper, not part of the emulator, so
-  Loquat has no network dependency for artwork.
+  index. It never translates a `0400...` title ID to its `0100...` Switch 1 counterpart: that ID
+  carries the previous generation's box art, which is what a Switch 2 Edition must not show. It
+  lists anything still unknown. It is a one-time helper, not part of the emulator, so Loquat has
+  no network dependency for artwork.
 - Missing artwork still renders the rounded placeholder with the controller glyph.
 
 ## Consequences

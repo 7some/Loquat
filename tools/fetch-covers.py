@@ -126,6 +126,10 @@ def base_title_id(title_id: int) -> int:
     return title_id & 0xFFFFFFFFFFFFE000
 
 
+def is_switch2_title(title_id: int) -> bool:
+    return (title_id >> 56) == 0x04
+
+
 def switch1_id(title_id: int) -> int:
     return (title_id & 0x00FFFFFFFFFFFFFF) | 0x0100000000000000
 
@@ -246,8 +250,15 @@ def load_titledb(cache_dir: Path) -> dict[str, dict]:
 
 def title_id_candidates(title_id: int) -> list[int]:
     base = base_title_id(title_id)
-    candidates: list[int] = []
-    for candidate in (title_id, base, switch1_id(base), switch1_id(title_id)):
+    candidates: list[int] = [title_id]
+    if base != title_id:
+        candidates.append(base)
+    if is_switch2_title(title_id):
+        # A Switch 2 title never reuses the 0100... ID of its Switch 1 release: that artwork
+        # is the previous generation's box art, including "Nintendo Switch 2 Edition" entries
+        # whose cover and icon are stored under the original game's ID.
+        return candidates
+    for candidate in (switch1_id(base), switch1_id(title_id)):
         if candidate not in candidates:
             candidates.append(candidate)
     return candidates
@@ -258,6 +269,8 @@ def lookup_entry(titledb: dict[str, dict], title_id: int) -> dict | None:
         entry = titledb.get(f"{candidate:016X}")
         if entry is not None:
             return entry
+    if is_switch2_title(title_id):
+        return None
     suffix = f"{title_id & 0x00FFFFFFFFFFFFFF:014X}"
     for key, entry in titledb.items():
         if key.endswith(suffix):
@@ -304,6 +317,13 @@ def store_words(text: str) -> list[str]:
     return [word for word in re.split(r"[^a-z0-9]+", text) if word]
 
 
+def stem_word(word: str) -> str:
+    """Collapse simple plurals so library folder names match store slugs."""
+    if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+        return word[:-1]
+    return word
+
+
 def store_slug_words(slug: str) -> list[str]:
     words = store_words(slug)
     for suffix in (["switch", "2"], ["switch"]):
@@ -312,14 +332,22 @@ def store_slug_words(slug: str) -> list[str]:
     return words
 
 
+def is_switch2_slug(slug: str) -> bool:
+    return (
+        slug.endswith("-switch-2")
+        or "-nintendo-switch-2-edition" in slug
+        or slug.startswith("nintendo-switch-2-")
+    )
+
+
 def score_store_slug(name_words: list[str], slug: str) -> float:
     slug_words = store_slug_words(slug)
     if not name_words or not slug_words:
         return 0.0
-    name_set = set(name_words)
-    slug_set = set(slug_words)
+    name_set = {stem_word(word) for word in name_words}
+    slug_set = {stem_word(word) for word in slug_words}
     score = len(name_set & slug_set) / len(name_set)
-    if slug_words == name_words:
+    if slug_set == name_set:
         score += 1.0
     for word in slug_set:
         if word in STORE_MERCHANDISE_WORDS and word not in name_set:
@@ -351,15 +379,19 @@ def load_nintendo_store_sitemap(cache_dir: Path) -> list[str]:
 
 def store_candidates(title_id: int, name: str, slugs: list[str]) -> list[str]:
     name_words = store_words(clean_store_name(name))
-    core_words = {word for word in name_words if word not in STORE_STOP_WORDS | STORE_EDITION_WORDS}
-    wants_switch2 = (title_id >> 56) == 0x04
+    core_words = {
+        stem_word(word)
+        for word in name_words
+        if word not in STORE_STOP_WORDS | STORE_EDITION_WORDS
+    }
+    wants_switch2 = is_switch2_title(title_id)
     scored: list[tuple[float, str]] = []
     for slug in slugs:
-        if wants_switch2 and not slug.endswith("-switch-2"):
+        if wants_switch2 != is_switch2_slug(slug):
             continue
-        if not wants_switch2 and slug.endswith("-switch-2"):
+        slug_words = {stem_word(word) for word in store_slug_words(slug)}
+        if wants_switch2 and {"upgrade", "pack"} <= slug_words:
             continue
-        slug_words = set(store_slug_words(slug))
         if core_words and not core_words <= slug_words:
             continue
         score = score_store_slug(name_words, slug)
@@ -477,6 +509,11 @@ def main() -> int:
         action="store_true",
         help="print the title IDs found in the library and exit",
     )
+    parser.add_argument(
+        "--refresh",
+        action="store_true",
+        help="download covers again for titles that already have one",
+    )
     args = parser.parse_args()
 
     paths = args.paths or [Path.cwd()]
@@ -510,7 +547,7 @@ def main() -> int:
             for extension in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")
             if (covers / f"{title_id:016X}{extension}").is_file()
         ]
-        if existing:
+        if existing and not args.refresh:
             skipped += 1
             continue
 
@@ -522,12 +559,19 @@ def main() -> int:
                 store_slugs = load_nintendo_store_sitemap(covers.parent / "titledb-cache")
             result = fetch_nintendo_store_cover(title_id, label, store_slugs)
         if result is None:
+            if existing:
+                skipped += 1
+                print(f"  kept     {title_id:016X}  {label} (no replacement found)")
+                continue
             missing.append((title_id, label))
             print(f"  missing  {title_id:016X}  {label}")
             continue
 
         data, extension = result
         target = covers / f"{title_id:016X}{extension}"
+        for old in existing:
+            if old != target:
+                old.unlink(missing_ok=True)
         target.write_bytes(data)
         downloaded += 1
         print(f"  saved    {title_id:016X}  {label}")
