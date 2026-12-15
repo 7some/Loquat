@@ -1,10 +1,11 @@
 name: release-binaries
 
-# Builds run only for releases, started by hand: Actions > release-binaries > Run workflow, or
-# `gh workflow run release-binaries.yml --ref <branch>`. Pushes and pull requests never start one
-# (the maintainer's choice, 2026-11-19). Without the old cache-warming push builds, a release after
-# many commits misses more of the compiler cache, so its Windows jobs take longer.
+# Auto-builds Linux/Windows (standard + PGO) on pushes and pull requests.
+# Can also be started by hand: Actions > release-binaries > Run workflow.
+# Publishing a GitHub release is opt-in via workflow_dispatch (defaults to true there).
 on:
+  push:
+  pull_request:
   workflow_dispatch:
     inputs:
       publish_release:
@@ -747,12 +748,11 @@ jobs:
           key: objects-${{ matrix.platform }}-sha-${{ github.sha }}
 
   # Publishes every binary as a GitHub release (a pre-release outside stable) once every platform
-  # built: on pushes to nx2 and nx2-experimental, and on manual runs unless "Publish the binaries as
-  # a GitHub release" is unticked.
+  # built. Manual runs only, and only when "Publish the binaries as a GitHub release" is checked.
   release:
     name: Publish release
     needs: [name, build]
-    if: inputs.publish_release
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release
     runs-on: ubuntu-24.04
     permissions:
       contents: write
