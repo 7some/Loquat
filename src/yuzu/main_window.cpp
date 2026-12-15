@@ -13,6 +13,12 @@
 #include <boost/algorithm/string/split.hpp>
 #include "common/fs/fs_paths.h"
 #include "common/fs/path_util.h"
+#include "core/file_sys/registered_cache.h"
+#include "core/file_sys/patch_manager.h"
+#include "core/loader/loader.h"
+#include "qt_common/game_list/game_list_p.h"
+#include "yuzu/mod_store/mod_store_dialog.h"
+#include "yuzu/mod_store/mod_store_install.h"
 #include "common/game_presets.h"
 #include "common/settings.h"
 #include "common/settings_enums.h"
@@ -46,19 +52,6 @@
 #include "set_play_time_dialog.h"
 #include "util/util.h"
 #include "yuzu/game/game_list.h"
-#include <fmt/format.h>
-
-#include "yuzu/mod_store/mod_store_dialog.h"
-
-#include "yuzu/mod_store/mod_store_install.h"
-#include "common/fs/path_util.h"
-#include "core/file_sys/registered_cache.h"
-#include "core/loader/loader.h"
-#include "qt_common/game_list/game_list_p.h"
-#include <QDir>
-#include <QIcon>
-
-
 #include "yuzu/modern/theme.h"
 #include "yuzu/nup_dialogs.h"
 
@@ -111,6 +104,8 @@
 #include <QShortcut>
 #include <QStatusBar>
 #include <QtConcurrentRun>
+#include <algorithm>
+#include <QIcon>
 #include <QSet>
 
 #ifdef __APPLE__
@@ -3684,188 +3679,8 @@ void MainWindow::OpenURL(const QUrl& url) {
     }
 }
 
-static u64 ParseModStoreTitleId(const QString& title_id) {
-    if (title_id.size() != 16) {
-        return 0;
-    }
-    bool ok = false;
-    const auto id = title_id.toULongLong(&ok, 16);
-    if (!ok) {
-        return 0;
-    }
-    return QString::fromStdString(fmt::format("{:016X}", id)).compare(title_id, Qt::CaseInsensitive) == 0
-               ? id
-               : 0;
-}
-
-static QString ReadDisplayVersion(u64 title_id, Loader::AppLoader& loader) {
-    std::string version;
-    if (loader.ReadDisplayVersion(version) == Loader::ResultStatus::Success && !version.empty()) {
-        return QString::fromStdString(version).trimmed();
-    }
-    // Fallback: numeric game version from patch metadata.
-    FileSys::PatchManager pm{
-        title_id,
-        QtCommon::system->GetFileSystemController(),
-        QtCommon::system->GetContentProvider()};
-    if (const auto v = pm.GetGameVersion(); v && *v != 0) {
-        return QString::number(*v);
-    }
-    return {};
-}
-
-static QString ReadBuildId(Loader::AppLoader& loader) {
-    (void)loader;
-    return {};
-}
-
-void MainWindow::OnOpenModStore() {
-    if (mod_store_open || close_pending || boot_in_progress || QtCommon::system->IsPoweredOn()) {
-        return;
-    }
-    if (game_list->IsPopulating()) {
-        QMessageBox::information(this, tr("Mod Store"),
-                                 tr("Wait for the game list to finish loading before browsing mods."));
-        return;
-    }
-
-    game_list->SetScanEnabled(false);
-    mod_store_open = true;
-    SCOPE_EXIT {
-        mod_store_open = false;
-        game_list->SetScanEnabled(true);
-    };
-
-    const auto lookup = [&](const QString& title_id) -> ModStore::GameIdentity {
-        const auto id = ParseModStoreTitleId(title_id);
-        if (id == 0) {
-            return {};
-        }
-
-        const auto open_game = [&](FileSys::VirtualFile file) -> std::unique_ptr<Loader::AppLoader> {
-            auto loader = Loader::GetLoader(*QtCommon::system, std::move(file), id);
-            u64 actual_id{};
-            return loader && loader->ReadProgramId(actual_id) == Loader::ResultStatus::Success &&
-                           actual_id == id
-                       ? std::move(loader)
-                       : nullptr;
-        };
-        const auto open_path = [&](const std::string& path) {
-            return open_game(Core::GetGameFileFromPath(QtCommon::vfs, path));
-        };
-
-        std::unique_ptr<Loader::AppLoader> loader;
-        // Try current game path first when it matches.
-        if (QtCommon::system->GetApplicationProcessProgramID() == id && !current_game_path.isEmpty()) {
-            loader = open_path(current_game_path.toStdString());
-        }
-        if (!loader) {
-            const auto* const model = game_list->GetModel();
-            const auto matches =
-                model->match(model->index(0, 0), GameListItemPath::ProgramIdRole,
-                             QVariant::fromValue(qulonglong{id}), -1,
-                             Qt::MatchExactly | Qt::MatchRecursive);
-            for (const auto& match : matches) {
-                const auto candidate =
-                    match.data(GameListItemPath::FullPathRole).toString().toStdString();
-                if (!candidate.empty()) {
-                    loader = open_path(candidate);
-                    if (loader) {
-                        break;
-                    }
-                }
-            }
-        }
-        if (!loader) {
-            loader = open_game(QtCommon::system->GetContentProvider().GetEntryUnparsed(
-                id, FileSys::ContentRecordType::Program));
-        }
-        if (!loader) {
-            // Fallback: if it's in the game list, treat as installed so mod install isn't blocked.
-            const auto* const model = game_list->GetModel();
-            const auto matches =
-                model->match(model->index(0, 0), GameListItemPath::ProgramIdRole,
-                             QVariant::fromValue(qulonglong{id}), -1,
-                             Qt::MatchExactly | Qt::MatchRecursive);
-            if (!matches.isEmpty()) {
-                return ModStore::GameIdentity{.installed = true};
-            }
-            return {};
-        }
-
-        ModStore::GameIdentity result{.installed = true};
-        result.display_version = ReadDisplayVersion(id, *loader);
-        result.build_id = ReadBuildId(*loader);
-        return result;
-    };
-
-    QList<ModStore::LibraryGame> library_games;
-    const auto* const library = game_list->GetModel();
-    for (const auto& game :
-         library->match(library->index(0, 0), GameListItem::TypeRole,
-                        QVariant::fromValue(GameListItemType::Game), -1,
-                        Qt::MatchExactly | Qt::MatchRecursive)) {
-        const auto id = game.data(GameListItemPath::ProgramIdRole).toULongLong();
-        if (id != 0) {
-            library_games.append({.title_id = QString::fromStdString(fmt::format("{:016X}", id)),
-                                  .name = game.data(GameListItemPath::TitleRole).toString(),
-                                  .icon = QIcon(game.data(Qt::DecorationRole).value<QPixmap>())});
-        }
-    }
-    std::ranges::sort(library_games, [](const auto& a, const auto& b) {
-        return a.name.localeAwareCompare(b.name) < 0;
-    });
-
-    QString initial_title_id;
-    if (QtCommon::system->GetApplicationProcessProgramID() != 0) {
-        // no-op for now; menu open has no running game
-    }
-
-    ModStore::ShowDialog(
-        this,
-        {.base_url = QString::fromStdString(UISettings::values.mod_store_api_url.GetValue()),
-         .initial_title_id = initial_title_id,
-         .mods_root = QDir(QString::fromStdString(
-                               Common::FS::GetEdenPathString(Common::FS::EdenPath::LoadDir)))
-                          .absolutePath(),
-         .game_identity = lookup,
-         .is_enabled = [](const QString& title_id, const QString& addon) {
-             const auto id = ParseModStoreTitleId(title_id);
-             if (id == 0 || addon.isEmpty()) {
-                 return false;
-             }
-             const auto& disabled = Settings::values.disabled_addons;
-             const auto it = disabled.find(id);
-             return it == disabled.end() ||
-                    std::ranges::find(it->second, addon.toStdString()) == it->second.end();
-         },
-         .set_enabled = [this](const QString& title_id, const QString& addon, bool enabled) {
-             const auto id = ParseModStoreTitleId(title_id);
-             if (id == 0 || addon.isEmpty() || QtCommon::system->IsPoweredOn()) {
-                 return false;
-             }
-             const std::string addon_key = addon.toStdString();
-             auto& disabled = Settings::values.disabled_addons[id];
-             const auto it = std::find(disabled.begin(), disabled.end(), addon_key);
-             if (enabled) {
-                 if (it != disabled.end()) disabled.erase(it);
-             } else {
-                 if (it == disabled.end()) disabled.push_back(addon_key);
-             }
-             std::sort(disabled.begin(), disabled.end());
-             config->SaveAllValues();
-             UISettings::values.is_game_list_reload_pending.exchange(true);
-             return true;
-         },
-         .library_games = std::move(library_games)});
-
-    if (UISettings::values.is_game_list_reload_pending.exchange(false)) {
-        game_list->PopulateAsync(UISettings::values.game_dirs);
-    }
-}
-
 void MainWindow::OnOpenModsPage() {
-    OnOpenModStore();
+    OpenURL(QUrl(QStringLiteral("https://github.com/eden-emulator/yuzu-mod-archive")));
 }
 
 void MainWindow::OnOpenUserHandbook() {
@@ -4474,6 +4289,183 @@ void MainWindow::OnToggleGraphicsAPI() {
     Settings::values.renderer_backend.SetValue(api);
     renderer_status_button->setChecked(api == Settings::RendererBackend::Vulkan);
     UpdateAPIText();
+}
+
+static u64 ParseModStoreTitleId(const QString& title_id) {
+    if (title_id.size() != 16) {
+        return 0;
+    }
+    bool ok = false;
+    const auto id = title_id.toULongLong(&ok, 16);
+    if (!ok) {
+        return 0;
+    }
+    return QString::fromStdString(fmt::format("{:016X}", id)).compare(title_id, Qt::CaseInsensitive) == 0
+               ? id
+               : 0;
+}
+
+static QString ReadDisplayVersion(u64 title_id, Loader::AppLoader& loader) {
+    std::string version;
+    if (loader.ReadDisplayVersion(version) == Loader::ResultStatus::Success && !version.empty()) {
+        return QString::fromStdString(version).trimmed();
+    }
+    // Fallback: numeric game version from patch metadata.
+    FileSys::PatchManager pm{
+        title_id,
+        QtCommon::system->GetFileSystemController(),
+        QtCommon::system->GetContentProvider()};
+    if (const auto v = pm.GetGameVersion(); v && *v != 0) {
+        return QString::number(*v);
+    }
+    return {};
+}
+
+static QString ReadBuildId(Loader::AppLoader& loader) {
+    (void)loader;
+    return {};
+}
+
+void MainWindow::OnOpenModStore() {
+    if (mod_store_open || close_pending || boot_in_progress || QtCommon::system->IsPoweredOn()) {
+        return;
+    }
+    if (game_list->IsPopulating()) {
+        QMessageBox::information(this, tr("Mod Store"),
+                                 tr("Wait for the game list to finish loading before browsing mods."));
+        return;
+    }
+
+    game_list->SetScanEnabled(false);
+    mod_store_open = true;
+    SCOPE_EXIT {
+        mod_store_open = false;
+        game_list->SetScanEnabled(true);
+    };
+
+    const auto lookup = [&](const QString& title_id) -> ModStore::GameIdentity {
+        const auto id = ParseModStoreTitleId(title_id);
+        if (id == 0) {
+            return {};
+        }
+
+        const auto open_game = [&](FileSys::VirtualFile file) -> std::unique_ptr<Loader::AppLoader> {
+            auto loader = Loader::GetLoader(*QtCommon::system, std::move(file), id);
+            u64 actual_id{};
+            return loader && loader->ReadProgramId(actual_id) == Loader::ResultStatus::Success &&
+                           actual_id == id
+                       ? std::move(loader)
+                       : nullptr;
+        };
+        const auto open_path = [&](const std::string& path) {
+            return open_game(Core::GetGameFileFromPath(QtCommon::vfs, path));
+        };
+
+        std::unique_ptr<Loader::AppLoader> loader;
+        // Try current game path first when it matches.
+        if (QtCommon::system->GetApplicationProcessProgramID() == id && !current_game_path.isEmpty()) {
+            loader = open_path(current_game_path.toStdString());
+        }
+        if (!loader) {
+            const auto* const model = game_list->GetModel();
+            const auto matches =
+                model->match(model->index(0, 0), GameListItemPath::ProgramIdRole,
+                             QVariant::fromValue(qulonglong{id}), -1,
+                             Qt::MatchExactly | Qt::MatchRecursive);
+            for (const auto& match : matches) {
+                const auto candidate =
+                    match.data(GameListItemPath::FullPathRole).toString().toStdString();
+                if (!candidate.empty()) {
+                    loader = open_path(candidate);
+                    if (loader) {
+                        break;
+                    }
+                }
+            }
+        }
+        if (!loader) {
+            loader = open_game(QtCommon::system->GetContentProvider().GetEntryUnparsed(
+                id, FileSys::ContentRecordType::Program));
+        }
+        if (!loader) {
+            // Fallback: if it's in the game list, treat as installed so mod install isn't blocked.
+            const auto* const model = game_list->GetModel();
+            const auto matches =
+                model->match(model->index(0, 0), GameListItemPath::ProgramIdRole,
+                             QVariant::fromValue(qulonglong{id}), -1,
+                             Qt::MatchExactly | Qt::MatchRecursive);
+            if (!matches.isEmpty()) {
+                return ModStore::GameIdentity{.installed = true};
+            }
+            return {};
+        }
+
+        ModStore::GameIdentity result{.installed = true};
+        result.display_version = ReadDisplayVersion(id, *loader);
+        result.build_id = ReadBuildId(*loader);
+        return result;
+    };
+
+    QList<ModStore::LibraryGame> library_games;
+    const auto* const library = game_list->GetModel();
+    for (const auto& game :
+         library->match(library->index(0, 0), GameListItem::TypeRole,
+                        QVariant::fromValue(GameListItemType::Game), -1,
+                        Qt::MatchExactly | Qt::MatchRecursive)) {
+        const auto id = game.data(GameListItemPath::ProgramIdRole).toULongLong();
+        if (id != 0) {
+            library_games.append({.title_id = QString::fromStdString(fmt::format("{:016X}", id)),
+                                  .name = game.data(GameListItemPath::TitleRole).toString(),
+                                  .icon = QIcon(game.data(Qt::DecorationRole).value<QPixmap>())});
+        }
+    }
+    std::sort(library_games.begin(), library_games.end(), [](const auto& a, const auto& b) {
+        return a.name.localeAwareCompare(b.name) < 0;
+    });
+
+    QString initial_title_id;
+
+    ModStore::ShowDialog(
+        this,
+        {.base_url = QString::fromStdString(UISettings::values.mod_store_api_url.GetValue()),
+         .initial_title_id = initial_title_id,
+         .mods_root = QDir(QString::fromStdString(
+                               Common::FS::GetEdenPathString(Common::FS::EdenPath::LoadDir)))
+                          .absolutePath(),
+         .game_identity = lookup,
+         .is_enabled = [](const QString& title_id, const QString& addon) {
+             const auto id = ParseModStoreTitleId(title_id);
+             if (id == 0 || addon.isEmpty()) {
+                 return false;
+             }
+             const auto& disabled = Settings::values.disabled_addons;
+             const auto it = disabled.find(id);
+             return it == disabled.end() ||
+                    std::find(it->second.begin(), it->second.end(), addon.toStdString()) == it->second.end();
+         },
+         .set_enabled = [this](const QString& title_id, const QString& addon, bool enabled) {
+             const auto id = ParseModStoreTitleId(title_id);
+             if (id == 0 || addon.isEmpty() || QtCommon::system->IsPoweredOn()) {
+                 return false;
+             }
+             const std::string addon_key = addon.toStdString();
+             auto& disabled = Settings::values.disabled_addons[id];
+             const auto it = std::find(disabled.begin(), disabled.end(), addon_key);
+             if (enabled) {
+                 if (it != disabled.end()) disabled.erase(it);
+             } else {
+                 if (it == disabled.end()) disabled.push_back(addon_key);
+             }
+             std::sort(disabled.begin(), disabled.end());
+             config->SaveAllValues();
+             UISettings::values.is_game_list_reload_pending.exchange(true);
+             return true;
+         },
+         .library_games = std::move(library_games)});
+
+    if (UISettings::values.is_game_list_reload_pending.exchange(false)) {
+        game_list->PopulateAsync(UISettings::values.game_dirs);
+    }
 }
 
 void MainWindow::OnConfigurePerGame() {

@@ -230,10 +230,6 @@ struct MacroEngine {
     // Store the uploaded macro code to compile them when they're called.
     inline void AddCode(u32 method, u32 data) noexcept {
         if (native_turing) {
-            // Whether this engine was ever given macro code. The compute class runs the code
-            // uploaded to its own engine, or the 3D class's code when only its positions were
-            // bound: the MME code RAM is shared by the classes.
-            native_code_uploaded = true;
             // The generation recompiles the JIT program and clears the call memo: move it only
             // when a word really changes (a driver uploading the same macros again changes none).
             if (native_write_offset < native_code.size()) {
@@ -256,8 +252,6 @@ struct MacroEngine {
     // Compiles the macro if its not in the cache, and executes the compiled macro
     void Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u32 method, std::span<const u32> parameters);
     void ReadNativeMemory(Engines::Maxwell3D& maxwell3d, u32 method, u32 address, u32 value);
-    void WriteNativeMemory(Engines::Maxwell3D& maxwell3d, u32 count);
-    void SyncNativeMemory(Engines::Maxwell3D& maxwell3d, u32 value);
     AnyCachedMacro Compile(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> code);
     struct CacheInfo {
         AnyCachedMacro program;
@@ -268,7 +262,6 @@ struct MacroEngine {
     bool is_interpreted;
     bool native_turing{};
     bool native_execution_failed{};
-    bool native_code_uploaded{};
     u32 native_write_offset{};
     std::array<u32, 0x8000> native_code{};
     TuringMacroInterpreter native_interpreter;
@@ -282,13 +275,6 @@ struct MacroEngine {
     u64 native_calls{};
 
 };
-
-// EDEN_NX2_MME_FAIL_DUMP=<dir>: write the uploaded macro code, the bind-position table and the
-// call state of the first failing call at each (engine, start) address, to disassemble it offline.
-void DumpNativeMacroFailure(const char* tag, u32 start, u64 generation, u32 write_offset,
-                            std::span<const u32> code, std::span<const u32> positions,
-                            std::span<const u32> parameters = {},
-                            std::span<const u32> data_ram = {});
 
 struct NativeMacroContext {
     MacroEngine engine{true};

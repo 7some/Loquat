@@ -68,10 +68,6 @@ enum class BufferMethods : u32 {
     MemOpC = 0xC,
     MemOpD = 0xD,
     RefCnt = 0x14,
-    // Ampere (Switch 2) semaphore setup methods; values stored in reg_array.
-    SemAddrLo = 0x17,
-    SemAddrHi = 0x18,
-    SemPayloadLo = 0x19,
     SemaphoreAcquire = 0x1A,
     SemaphoreRelease = 0x1B,
     SyncpointPayload = 0x1C,

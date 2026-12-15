@@ -109,11 +109,7 @@ void KeplerCompute::ProcessNativeReportSemaphore(u32 argument) {
 bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 argument, bool is_last_call) {
     if (native_context && !front_macros) {
         if (method == 0x45 || method == 0x47) native_compute_uploaded = true;
-        // The compute class runs the code uploaded to its own engine, or the 3D class's code
-        // when only its positions were bound: the MME code RAM is shared by the classes.
-        native_macro = native_compute_uploaded && native_context->compute_engine.native_code_uploaded
-                           ? &native_context->compute_engine
-                           : &native_context->engine;
+        native_macro = native_compute_uploaded ? &native_context->compute_engine : &native_context->engine;
         native_macro_positions = native_compute_uploaded ? std::span<u32>{native_context->compute_positions} : std::span<u32>{native_context->positions};
     }
     if (method >= native_registers.size()) {
@@ -160,10 +156,6 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                 native_macro->native_execution_failed = true;
                 LOG_ERROR(HW_GPU, "Native MME (JIT) failed: compute start={:#x}, consumed={}/{}, error={}",
                           start, result.consumed, native_parameters.size(), result.error);
-                DumpNativeMacroFailure("compute", start, native_macro->native_code_generation,
-                                       native_macro->native_write_offset, native_macro->native_code,
-                                       native_macro_positions, native_parameters,
-                                       *native_macro->native_interpreter.active_dram);
             }
             native_parameters.clear();
             return true;
@@ -843,11 +835,7 @@ void KeplerCompute::FrontApply(FrontState& fs, u32 method, u32 argument) {
 
 MacroEngine& KeplerCompute::FrontMacroEngine(FrontState& fs) {
     if (native_context) {
-        // As ProcessNativeMethod: the compute class's own code, or the 3D class's code when
-        // only the compute class's positions were bound (the MME code RAM is shared).
-        return fs.compute_uploaded && native_context->compute_engine.native_code_uploaded
-                   ? native_context->compute_engine
-                   : native_context->engine;
+        return fs.compute_uploaded ? native_context->compute_engine : native_context->engine;
     }
     return *fs.macro;
 }

@@ -12,7 +12,7 @@ if (YUZU_USE_BUNDLED_QT AND LINUX)
     set(CMAKE_BUILD_RPATH "${CMAKE_BINARY_DIR}/bin/lib/")
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
+find_package(Qt6 REQUIRED COMPONENTS Widgets)
 
 add_executable(yuzu
     Info.plist
@@ -144,26 +144,6 @@ add_executable(yuzu
     configuration/configure_web.cpp
     configuration/configure_web.h
     configuration/configure_web.ui
-    mod_store/mod_store_client.cpp
-    mod_store/mod_store_client.h
-    mod_store/mod_store_dialog.cpp
-    mod_store/mod_store_dialog.h
-    mod_store/mod_store_install.cpp
-    mod_store/mod_store_install.h
-    spotlight/dialog.cpp
-    spotlight/dialog.h
-    spotlight/menu.cpp
-    spotlight/menu.h
-    spotlight/notice.cpp
-    spotlight/notice.h
-    spotlight/style.cpp
-    spotlight/style.h
-    spotlight/theme.cpp
-    spotlight/theme.h
-    spotlight/top_bar.cpp
-    spotlight/top_bar.h
-    spotlight/widgets.cpp
-    spotlight/widgets.h
     configuration/input_profiles.cpp
     configuration/input_profiles.h
     configuration/shared_widget.cpp
@@ -242,6 +222,27 @@ add_executable(yuzu
     util/url_request_interceptor.h
     util/util.cpp
     util/util.h
+
+    mod_store/mod_store_client.cpp
+    mod_store/mod_store_client.h
+    mod_store/mod_store_dialog.cpp
+    mod_store/mod_store_dialog.h
+    mod_store/mod_store_install.cpp
+    mod_store/mod_store_install.h
+    spotlight/dialog.cpp
+    spotlight/dialog.h
+    spotlight/menu.cpp
+    spotlight/menu.h
+    spotlight/notice.cpp
+    spotlight/notice.h
+    spotlight/style.cpp
+    spotlight/style.h
+    spotlight/theme.cpp
+    spotlight/theme.h
+    spotlight/top_bar.cpp
+    spotlight/top_bar.h
+    spotlight/widgets.cpp
+    spotlight/widgets.h
 
     user_data_migration.h user_data_migration.cpp
 
@@ -360,9 +361,17 @@ endif()
 
 target_link_libraries(yuzu PRIVATE nlohmann_json::nlohmann_json)
 target_link_libraries(yuzu PRIVATE common core input_common frontend_common network video_core qt_common)
-target_link_libraries(yuzu PRIVATE QuaZip::QuaZip)
-target_link_libraries(yuzu PRIVATE archive)
 target_link_libraries(yuzu PRIVATE Boost::headers Qt6::Widgets Qt6::Concurrent Qt6::Network)
+target_link_libraries(yuzu PRIVATE QuaZip::QuaZip)
+find_package(LibArchive QUIET)
+if (LibArchive_FOUND)
+    target_link_libraries(yuzu PRIVATE LibArchive::LibArchive)
+else()
+    find_library(LIBARCHIVE_LIB archive)
+    if (LIBARCHIVE_LIB)
+        target_link_libraries(yuzu PRIVATE ${LIBARCHIVE_LIB})
+    endif()
+endif()
 target_link_libraries(yuzu PRIVATE ${PLATFORM_LIBRARIES} Threads::Threads)
 
 if (UNIX AND NOT APPLE)
@@ -424,7 +433,6 @@ if (NOT MSVC AND (APPLE OR NOT YUZU_STATIC_BUILD))
 endif()
 
 # Remember that the linker is incredibly stupid.
-target_link_libraries(yuzu PRIVATE
-    OpenSSL::SSL OpenSSL::Crypto SDL3::SDL3)
+target_link_libraries(yuzu PRIVATE OpenSSL::SSL OpenSSL::Crypto SDL3::SDL3)
 
 create_target_directory_groups(yuzu)

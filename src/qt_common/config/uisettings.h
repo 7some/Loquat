@@ -214,7 +214,7 @@ struct Values {
     Setting<std::string> steamgriddb_api_key{linkage, {}, "steamgriddb_api_key", Category::Ui};
     Setting<bool> hero_art_auto_download{linkage, false, "hero_art_auto_download", Category::Ui};
 
-    Setting<std::string> mod_store_api_url{linkage, "https://lichii-api.zortos.me",
+    Setting<std::string> mod_store_api_url{linkage, "https://mods.lichii.dev",
                                            "mod_store_api_url", Category::Ui,
                                            Settings::Specialization::Default, true, true};
 

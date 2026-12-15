@@ -4,9 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2020 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <mutex>
-#include <set>
-#include <string>
 #include <array>
 #include <atomic>
 #include <cstdlib>
@@ -1412,77 +1409,6 @@ YUZU_NO_INLINE void MacroEngine::ReadNativeMemory(Engines::Maxwell3D& maxwell3d,
     }
 }
 
-void MacroEngine::WriteNativeMemory(Engines::Maxwell3D& maxwell3d, u32 count) {
-    constexpr u32 MemAddressA = 0x154, MemAddressB = 0x155, DataRamAddress = 0x156;
-    const GPUVAddr destination = (GPUVAddr{maxwell3d.GetRegisterValue(MemAddressA) & 0x1ffffff}
-                                  << 32) |
-                                 maxwell3d.GetRegisterValue(MemAddressB);
-    const u32 ram = maxwell3d.GetRegisterValue(DataRamAddress);
-    auto& dram = *native_interpreter.active_dram;
-    const u32 available = ram < dram.size() ? static_cast<u32>(dram.size() - ram) : 0;
-    const u32 words = std::min<u32>({count, 0x1000U, available});
-    if (words == 0) {
-        return;
-    }
-    // The macro DMA write copies from data RAM to guest memory (usually a fence or query
-    // write-back). Invalidate the caches so later reads, guest ones included, see it.
-    std::array<u32, 0x1000> buffer;
-    std::memcpy(buffer.data(), dram.data() + ram, size_t{words} * sizeof(u32));
-    maxwell3d.GetMemoryManager().WriteBlock(destination, buffer.data(),
-                                            size_t{words} * sizeof(u32));
-}
-
-void MacroEngine::SyncNativeMemory(Engines::Maxwell3D& maxwell3d, u32 value) {
-    // MME_DMA_SYNC waits for the outstanding DMA operations, then writes its value to the data
-    // RAM word in SET_MME_DATA_RAM_ADDRESS (a macro polls that word to know the write landed).
-    const u32 ram = maxwell3d.GetRegisterValue(0x156);
-    auto& dram = *native_interpreter.active_dram;
-    if (ram < dram.size()) {
-        dram[ram] = value;
-    }
-}
-
-void DumpNativeMacroFailure(const char* tag, u32 start, u64 generation, u32 write_offset,
-                            std::span<const u32> code, std::span<const u32> positions,
-                            std::span<const u32> parameters, std::span<const u32> data_ram) {
-    static const char* const directory = std::getenv("EDEN_NX2_MME_FAIL_DUMP");
-    if (directory == nullptr) {
-        return;
-    }
-    static std::mutex mutex;
-    static std::set<std::string> written;
-    {
-        std::scoped_lock lock{mutex};
-        if (!written.emplace(fmt::format("{}/{}_{:x}", directory, tag, start)).second) {
-            return;
-        }
-    }
-    const auto name = fmt::format("{}/{}_{:x}.txt", directory, tag, start);
-    std::ofstream file{name};
-    if (!file) {
-        return;
-    }
-    file << fmt::format("tag={} start={:#x} generation={} write_offset={:#x} words={}\n", tag,
-                        start, generation, write_offset, code.size());
-    file << "positions:";
-    for (const u32 position : positions) {
-        file << fmt::format(" {:x}", position);
-    }
-    file << "\nparameters:";
-    for (const u32 parameter : parameters) {
-        file << fmt::format(" {:08x}", parameter);
-    }
-    file << "\ndata_ram:";
-    for (const u32 word : data_ram) {
-        file << fmt::format(" {:08x}", word);
-    }
-    file << "\n";
-    for (std::size_t pc = 0; pc * 3 + 2 < code.size(); ++pc) {
-        file << fmt::format("{:04x}: {:08x} {:08x} {:08x}\n", pc, code[pc * 3],
-                            code[pc * 3 + 1], code[pc * 3 + 2]);
-    }
-}
-
 void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u32 method,
                           std::span<const u32> parameters) {
     VideoCommon::Nx2Profile::Scope profile_scope{VideoCommon::Nx2Profile::Zone::Macro};
@@ -1541,14 +1467,9 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
                 // address, 0x55c MME_DMA_READ into data RAM, 0x560 MME_DMA_READ_FIFOED into
                 // the load FIFO, which the macro then reads after a load barrier).
                 constexpr u32 DmaRead = 0x157, DmaReadFifoed = 0x158;
-                constexpr u32 DmaWrite = 0x159, DmaSync = 0x15c;
                 if (address == DmaRead || address == DmaReadFifoed) {
                     read_memory = true;
                     ReadNativeMemory(maxwell3d, method, address, value);
-                } else if (address == DmaWrite) {
-                    WriteNativeMemory(maxwell3d, value);
-                } else if (address == DmaSync) {
-                    SyncNativeMemory(maxwell3d, value);
                 }
                 return true;
             };
@@ -1575,9 +1496,6 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
                 native_execution_failed = true;
                 LOG_ERROR(HW_GPU, "Native MME (JIT) failed: start={:#x}, consumed={}/{}, error={}",
                           method, result.consumed, parameters.size(), result.error);
-                DumpNativeMacroFailure("3d", method, native_code_generation, native_write_offset,
-                                       native_code, maxwell3d.GetNativeMacroPositions(),
-                                       parameters, *native_interpreter.active_dram);
             }
             return;
         }

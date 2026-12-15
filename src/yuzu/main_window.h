@@ -380,7 +380,6 @@ private slots:
     void OnMenuLoadFolder();
     void IncrementInstallProgress();
     void OnMenuInstallToNAND();
-    void OnOpenModStore();
     void OnMenuRecentFile();
     void OnConfigure();
     void OnConfigureTas();
@@ -405,6 +404,7 @@ private slots:
     void OnInstallFirmware();
     void OnInstallFirmwareFromZIP();
     void OnInstallDecryptionKeys();
+    void OnOpenModStore();
     void OnAbout();
     void OnEdenDependencies();
     void OnDataDialog();
@@ -565,6 +565,7 @@ private:
     bool game_booted = false;
     bool boot_in_progress = false;
     bool close_pending = false;
+    bool mod_store_open = false;
     // The path to the game currently running
     QString current_game_path;
     // Whether a user was set on the command line (skips UserSelector if it's forced to show up)
@@ -621,7 +622,6 @@ private:
 
     // True if amiibo file select is visible
     bool is_amiibo_file_select_active{};
-    bool mod_store_open = false;
 
     // True if load file select is visible
     bool is_load_file_select_active{};
