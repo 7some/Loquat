@@ -3584,7 +3584,7 @@ void MainWindow::OnHomeMenuReturnRequested() {
         return;
     }
     std::string game_name;
-    QtCommon::system->GetGameName(game_name);
+    (void)QtCommon::system->GetGameName(game_name);
     QMessageBox box(this);
     box.setWindowTitle(tr("Return to Home Menu"));
     box.setText(tr("Close %1 and return to the Home Menu? Unsaved progress will be lost.")
