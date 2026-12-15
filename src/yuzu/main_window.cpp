@@ -46,6 +46,15 @@
 #include "set_play_time_dialog.h"
 #include "util/util.h"
 #include "yuzu/game/game_list.h"
+#include <fmt/format.h>
+
+#include "yuzu/mod_store/mod_store_dialog.h"
+
+#include "yuzu/mod_store/mod_store_install.h"
+#include "common/fs/path_util.h"
+#include <QDir>
+
+
 #include "yuzu/modern/theme.h"
 #include "yuzu/nup_dialogs.h"
 
@@ -1635,6 +1644,7 @@ void MainWindow::ConnectMenuEvents() {
     connect_menu(ui->action_Firmware_From_Folder, &MainWindow::OnInstallFirmware);
     connect_menu(ui->action_Firmware_From_ZIP, &MainWindow::OnInstallFirmwareFromZIP);
     connect_menu(ui->action_Install_Keys, &MainWindow::OnInstallDecryptionKeys);
+    connect_menu(ui->action_Mod_Store, &MainWindow::OnOpenModStore);
     connect_menu(ui->action_About, &MainWindow::OnAbout);
 #ifdef ENABLE_UPDATE_CHECKER
     connect_menu(ui->action_Check_For_Updates, [this] { CheckForUpdates(true); });
@@ -3669,8 +3679,90 @@ void MainWindow::OpenURL(const QUrl& url) {
     }
 }
 
+static u64 ParseModStoreTitleId(const QString& title_id) {
+    if (title_id.size() != 16) {
+        return 0;
+    }
+    bool ok = false;
+    const auto id = title_id.toULongLong(&ok, 16);
+    if (!ok) {
+        return 0;
+    }
+    return QString::fromStdString(fmt::format("{:016X}", id)).compare(title_id, Qt::CaseInsensitive) == 0
+               ? id
+               : 0;
+}
+
+void MainWindow::OnOpenModStore() {
+    if (mod_store_open || close_pending || boot_in_progress || QtCommon::system->IsPoweredOn()) {
+        return;
+    }
+    if (game_list->IsPopulating()) {
+        QMessageBox::information(this, tr("Mod Store"),
+                                 tr("Wait for the game list to finish loading before browsing mods."));
+        return;
+    }
+
+    game_list->SetScanEnabled(false);
+    mod_store_open = true;
+    SCOPE_EXIT {
+        mod_store_open = false;
+        game_list->SetScanEnabled(true);
+    };
+
+    QList<ModStore::LibraryGame> library_games;
+
+    const auto lookup = [](const QString& title_id) {
+        (void)title_id;
+        // Compatibility matching is best-effort; installed version/build lookup can be added later.
+        return ModStore::GameIdentity{};
+    };
+
+    ModStore::ShowDialog(
+        this,
+        {.base_url = QString::fromStdString(UISettings::values.mod_store_api_url.GetValue()),
+         .initial_title_id = {},
+         .mods_root = QDir(QString::fromStdString(
+                               Common::FS::GetEdenPathString(Common::FS::EdenPath::LoadDir)))
+                          .absolutePath(),
+         .game_identity = lookup,
+         .is_enabled = [](const QString& title_id, const QString& addon) {
+             const auto id = ParseModStoreTitleId(title_id);
+             if (id == 0 || addon.isEmpty()) {
+                 return false;
+             }
+             const auto& disabled = Settings::values.disabled_addons;
+             const auto it = disabled.find(id);
+             return it == disabled.end() ||
+                    std::ranges::find(it->second, addon.toStdString()) == it->second.end();
+         },
+         .set_enabled = [this](const QString& title_id, const QString& addon, bool enabled) {
+             const auto id = ParseModStoreTitleId(title_id);
+             if (id == 0 || addon.isEmpty() || QtCommon::system->IsPoweredOn()) {
+                 return false;
+             }
+             const std::string addon_key = addon.toStdString();
+             auto& disabled = Settings::values.disabled_addons[id];
+             const auto it = std::find(disabled.begin(), disabled.end(), addon_key);
+             if (enabled) {
+                 if (it != disabled.end()) disabled.erase(it);
+             } else {
+                 if (it == disabled.end()) disabled.push_back(addon_key);
+             }
+             std::sort(disabled.begin(), disabled.end());
+             config->SaveAllValues();
+             UISettings::values.is_game_list_reload_pending.exchange(true);
+             return true;
+         },
+         .library_games = std::move(library_games)});
+
+    if (UISettings::values.is_game_list_reload_pending.exchange(false)) {
+        game_list->PopulateAsync(UISettings::values.game_dirs);
+    }
+}
+
 void MainWindow::OnOpenModsPage() {
-    OpenURL(QUrl(QStringLiteral("https://github.com/eden-emulator/yuzu-mod-archive")));
+    OnOpenModStore();
 }
 
 void MainWindow::OnOpenUserHandbook() {

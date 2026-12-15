@@ -220,6 +220,7 @@
     <addaction name="menuInstall_Firmware"/>
     <addaction name="action_Verify_installed_contents"/>
     <addaction name="action_Data_Manager"/>
+    <addaction name="action_Mod_Store"/>
     <addaction name="separator"/>
     <addaction name="menu_cabinet_applet"/>
     <addaction name="menu_Applets"/>
@@ -628,6 +629,11 @@
    </property>
    <property name="text">
     <string>&amp;Carousel View</string>
+   </property>
+  </action>
+  <action name="action_Mod_Store">
+   <property name="text">
+    <string>&amp;Mod Store</string>
    </property>
   </action>
  </widget>

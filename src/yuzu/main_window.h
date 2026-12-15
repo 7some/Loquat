@@ -380,6 +380,7 @@ private slots:
     void OnMenuLoadFolder();
     void IncrementInstallProgress();
     void OnMenuInstallToNAND();
+    void OnOpenModStore();
     void OnMenuRecentFile();
     void OnConfigure();
     void OnConfigureTas();
@@ -620,6 +621,7 @@ private:
 
     // True if amiibo file select is visible
     bool is_amiibo_file_select_active{};
+    bool mod_store_open = false;
 
     // True if load file select is visible
     bool is_load_file_select_active{};
