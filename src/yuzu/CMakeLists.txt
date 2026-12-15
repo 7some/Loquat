@@ -150,6 +150,20 @@ add_executable(yuzu
     mod_store/mod_store_dialog.h
     mod_store/mod_store_install.cpp
     mod_store/mod_store_install.h
+    spotlight/dialog.cpp
+    spotlight/dialog.h
+    spotlight/menu.cpp
+    spotlight/menu.h
+    spotlight/notice.cpp
+    spotlight/notice.h
+    spotlight/style.cpp
+    spotlight/style.h
+    spotlight/theme.cpp
+    spotlight/theme.h
+    spotlight/top_bar.cpp
+    spotlight/top_bar.h
+    spotlight/widgets.cpp
+    spotlight/widgets.h
     configuration/input_profiles.cpp
     configuration/input_profiles.h
     configuration/shared_widget.cpp
