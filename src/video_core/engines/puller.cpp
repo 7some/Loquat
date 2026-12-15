@@ -422,6 +422,32 @@ void Puller::ProcessSemaphoreExecute(DmaPusher& dma_pusher, u32 argument) {
         NoteQueuedRelease(dma_pusher, address, payload);
         return;
     }
+    if (operation == 0 || operation == 2 || operation == 3 || operation == 4 || operation == 5) {
+        // Acquire op routed through SEM_EXECUTE: handle like release-side acquire.
+        DrainBack();
+        dma_pusher.rasterizer->ReleaseFences();
+        const u32 word = dma_pusher.memory_manager.Read<u32>(address);
+        const bool ready = operation == 0   ? word == payload
+                           : operation == 2 ? word >= payload
+                           : operation == 3 ? static_cast<s32>(word - payload) >= 0
+                           : operation == 4 ? (word & payload) != 0
+                                            : (word & payload) == 0;
+        if (!ready) {
+            auto& waiters = Nx2SemaphoreWaiters::Get();
+            if (const auto device = dma_pusher.memory_manager.GpuToCpuAddress(address)) {
+                waiters.Add(this, *device, payload, operation);
+            }
+            if (!waiters.Latched(this) && !PendingAcquire{address, payload, operation, {}, false}.Matches(word)) {
+                pending_acquire = PendingAcquire{address, payload, operation,
+                                                 std::chrono::steady_clock::now(), false};
+                dma_pusher.suspensions.fetch_add(1, std::memory_order_release);
+                VideoCommon::Nx2Profile::Add(VideoCommon::Nx2Profile::Counter::AcquireWaits, 1);
+            } else {
+                waiters.Remove(this);
+            }
+        }
+        return;
+    }
     // Acquires: check once after flushing pending fences; never block the GPU thread on them.
     DrainBack();
     dma_pusher.rasterizer->ReleaseFences();
@@ -460,6 +486,9 @@ void Puller::CallPullerMethod(DmaPusher& dma_pusher, const MethodCall& method_ca
     case BufferMethods::SemaphoreAddressHigh:
     case BufferMethods::SemaphoreAddressLow:
     case BufferMethods::SemaphoreSequencePayload:
+    case BufferMethods::SemAddrLo:
+    case BufferMethods::SemAddrHi:
+    case BufferMethods::SemPayloadLo:
     case BufferMethods::SyncpointPayload:
     case BufferMethods::WrcacheFlush:
         break;
@@ -503,7 +532,44 @@ void Puller::CallPullerMethod(DmaPusher& dma_pusher, const MethodCall& method_ca
     }
     case BufferMethods::SemaphoreRelease: {
         if (g_nx2_ampere) {
-            ProcessSemaphoreExecute(dma_pusher, method_call.argument);
+            // On Switch 2 this method doubles as a puller-side semaphore acquire: if the
+            // argument's low op nibble encodes an acquire, dispatch it (op 0 is AcquireEqual).
+            const u32 op = method_call.argument & 7;
+            const bool is_acquire =
+                op == static_cast<u32>(GpuSemaphoreOperation::AcquireEqual) ||
+                op == static_cast<u32>(GpuSemaphoreOperation::AcquireGequal) ||
+                op == static_cast<u32>(GpuSemaphoreOperation::AcquireMask);
+            if (is_acquire) {
+                const GPUVAddr address =
+                    (GPUVAddr{regs.reg_array[static_cast<u32>(BufferMethods::SemAddrHi)] & 0x1FFFFFF}
+                     << 32) |
+                    (regs.reg_array[static_cast<u32>(BufferMethods::SemAddrLo)] & ~3U);
+                const u32 payload = regs.reg_array[static_cast<u32>(BufferMethods::SemPayloadLo)];
+                DrainBack();
+                dma_pusher.rasterizer->ReleaseFences();
+                const u32 word = dma_pusher.memory_manager.Read<u32>(address);
+                const bool ready =
+                    op == static_cast<u32>(GpuSemaphoreOperation::AcquireEqual) ? word == payload
+                    : op == static_cast<u32>(GpuSemaphoreOperation::AcquireGequal)
+                        ? static_cast<s32>(word - payload) >= 0
+                    : (word & payload) != 0;
+                if (!ready) {
+                    auto& waiters = Nx2SemaphoreWaiters::Get();
+                    if (const auto device = dma_pusher.memory_manager.GpuToCpuAddress(address)) {
+                        waiters.Add(this, *device, payload, op);
+                    }
+                    if (!waiters.Latched(this) && !PendingAcquire{address, payload, op, {}, false}.Matches(word)) {
+                        pending_acquire =
+                            PendingAcquire{address, payload, op, std::chrono::steady_clock::now(), false};
+                        dma_pusher.suspensions.fetch_add(1, std::memory_order_release);
+                        VideoCommon::Nx2Profile::Add(VideoCommon::Nx2Profile::Counter::AcquireWaits, 1);
+                    } else {
+                        waiters.Remove(this);
+                    }
+                }
+            } else {
+                ProcessSemaphoreExecute(dma_pusher, method_call.argument);
+            }
         } else {
             ProcessSemaphoreRelease(dma_pusher);
         }
@@ -515,6 +581,11 @@ void Puller::CallPullerMethod(DmaPusher& dma_pusher, const MethodCall& method_ca
         break;
     }
     default:
+        if (g_nx2_ampere && (method_call.method == 0x17 || method_call.method == 0x18 ||
+                             method_call.method == 0x19)) {
+            // Ampere host SEM_ADDR_LO/HI and SEM_PAYLOAD_LO are latched into regs above.
+            break;
+        }
         LOG_ERROR(HW_GPU, "Special puller engine method {:X} not implemented", method);
         if (static bool dumped = false; g_nx2_ampere && !dumped) {
             dumped = true;

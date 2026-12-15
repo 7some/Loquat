@@ -121,30 +121,48 @@ void MaxwellDMA::Launch() {
             const auto dst_kind = memory_manager.GetPageKind(regs.offset_out);
             const bool is_src_pitch = IsPitchKind(src_kind);
             const bool is_dst_pitch = IsPitchKind(dst_kind);
+            const bool can_fast_swizzle = (regs.line_length_in % 16 == 0) &&
+                                          (regs.offset_in % 16 == 0) && (regs.offset_out % 16 == 0);
             if (!is_src_pitch && is_dst_pitch) {
-                UNIMPLEMENTED_IF(regs.line_length_in % 16 != 0);
-                UNIMPLEMENTED_IF(regs.offset_in % 16 != 0);
-                UNIMPLEMENTED_IF(regs.offset_out % 16 != 0);
-                read_buffer.resize_destructive(16);
-                for (u32 offset = 0; offset < regs.line_length_in; offset += 16) {
-                    Tegra::Memory::GpuGuestMemoryScoped<
-                        u8, Tegra::Memory::GuestMemoryFlags::SafeReadCachedWrite>
-                        tmp_write_buffer(memory_manager,
-                                         convert_linear_2_blocklinear_addr(regs.offset_in + offset),
-                                         16, &read_buffer);
-                    tmp_write_buffer.SetAddressAndSize(regs.offset_out + offset, 16);
+                if (can_fast_swizzle) {
+                    read_buffer.resize_destructive(16);
+                    for (u32 offset = 0; offset < regs.line_length_in; offset += 16) {
+                        Tegra::Memory::GpuGuestMemoryScoped<
+                            u8, Tegra::Memory::GuestMemoryFlags::SafeReadCachedWrite>
+                            tmp_write_buffer(memory_manager,
+                                             convert_linear_2_blocklinear_addr(regs.offset_in + offset),
+                                             16, &read_buffer);
+                        tmp_write_buffer.SetAddressAndSize(regs.offset_out + offset, 16);
+                    }
+                } else {
+                    // Fallback for unaligned DMA (seen on Switch 2/NX2 titles). Copy by bytes.
+                    read_buffer.resize_destructive(regs.line_length_in);
+                    for (u32 offset = 0; offset < regs.line_length_in; ++offset) {
+                        read_buffer[offset] = memory_manager.Read<u8>(
+                            convert_linear_2_blocklinear_addr(regs.offset_in + offset));
+                    }
+                    memory_manager.WriteBlockCached(regs.offset_out, read_buffer.data(),
+                                                    regs.line_length_in);
                 }
             } else if (is_src_pitch && !is_dst_pitch) {
-                UNIMPLEMENTED_IF(regs.line_length_in % 16 != 0);
-                UNIMPLEMENTED_IF(regs.offset_in % 16 != 0);
-                UNIMPLEMENTED_IF(regs.offset_out % 16 != 0);
-                read_buffer.resize_destructive(16);
-                for (u32 offset = 0; offset < regs.line_length_in; offset += 16) {
-                    Tegra::Memory::GpuGuestMemoryScoped<
-                        u8, Tegra::Memory::GuestMemoryFlags::SafeReadCachedWrite>
-                        tmp_write_buffer(memory_manager, regs.offset_in + offset, 16, &read_buffer);
-                    tmp_write_buffer.SetAddressAndSize(
-                        convert_linear_2_blocklinear_addr(regs.offset_out + offset), 16);
+                if (can_fast_swizzle) {
+                    read_buffer.resize_destructive(16);
+                    for (u32 offset = 0; offset < regs.line_length_in; offset += 16) {
+                        Tegra::Memory::GpuGuestMemoryScoped<
+                            u8, Tegra::Memory::GuestMemoryFlags::SafeReadCachedWrite>
+                            tmp_write_buffer(memory_manager, regs.offset_in + offset, 16, &read_buffer);
+                        tmp_write_buffer.SetAddressAndSize(
+                            convert_linear_2_blocklinear_addr(regs.offset_out + offset), 16);
+                    }
+                } else {
+                    // Fallback for unaligned DMA (seen on Switch 2/NX2 titles). Copy by bytes.
+                    read_buffer.resize_destructive(regs.line_length_in);
+                    memory_manager.ReadBlock(regs.offset_in, read_buffer.data(), regs.line_length_in);
+                    for (u32 offset = 0; offset < regs.line_length_in; ++offset) {
+                        memory_manager.Write<u8>(
+                            convert_linear_2_blocklinear_addr(regs.offset_out + offset),
+                            read_buffer[offset]);
+                    }
                 }
             } else {
                 if (!accelerate.BufferCopy(regs.offset_in, regs.offset_out, regs.line_length_in)) {
