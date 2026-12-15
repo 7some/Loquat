@@ -648,16 +648,19 @@ public:
                               tr("Refresh catalog"), this);
         refresh->setShortcut(QKeySequence::Refresh);
         refresh->setShortcutContext(Qt::WidgetShortcut);
-        store_menu = new CircleButton(QStringLiteral("dots-three"), 34, header);
-        store_menu->setAccessibleName(tr("More Mod Store actions"));
-        store_menu->setToolTip(tr("Installed mods and catalog refresh"));
-        auto* menu = new Spotlight::Menu(store_menu);
-        menu->addAction(installed_mode);
-        menu->addAction(refresh);
-        connect(store_menu, &QAbstractButton::clicked, this, [this, menu] {
-            menu->popup(store_menu->mapToGlobal(
-                QPoint(store_menu->width() - menu->sizeHint().width(), store_menu->height() + 5)));
-        });
+        store_menu = new PillButton(tr("Installed mods"), {}, PillButton::Kind::Control, 38, header);
+        store_menu->setAccessibleName(tr("Show installed mods"));
+        store_menu->setToolTip(tr("Show installed mods"));
+        store_menu->setCheckable(true);
+        const auto sync_store_menu = [this] {
+            const bool on = installed_mode->isChecked();
+            store_menu->setChecked(on);
+            store_menu->SetIcon(on ? QStringLiteral("archive") : QString{});
+            store_menu->SetKind(on ? PillButton::Kind::Accent : PillButton::Kind::Control);
+        };
+        connect(installed_mode, &QAction::toggled, this, [sync_store_menu](bool) { sync_store_menu(); });
+        connect(store_menu, &QAbstractButton::toggled, installed_mode, &QAction::setChecked);
+        sync_store_menu();
         search = new QLineEdit(header);
         search->setObjectName(QStringLiteral("storeSearch"));
         search->setAccessibleName(tr("Search mods"));
@@ -1137,7 +1140,8 @@ private:
         install = new PillButton(tr("Install"), QStringLiteral("download-simple"),
                                  PillButton::Kind::Accent, 36, action_row);
         enable = new PillButton({}, {}, PillButton::Kind::Control, 36, action_row);
-        uninstall = new CircleButton(QStringLiteral("trash"), 36, action_row);
+        uninstall = new PillButton(tr("Uninstall"), QStringLiteral("trash"),
+                                   PillButton::Kind::Control, 36, action_row);
         uninstall->setAccessibleName(tr("Uninstall"));
         uninstall->setToolTip(tr("Uninstall"));
         mod_actions->addWidget(install);
@@ -2806,12 +2810,12 @@ private:
     PillButton* cancel_button{};
     QAction* refresh{};
     QAction* installed_mode{};
-    CircleButton* store_menu{};
+    PillButton* store_menu{};
     QPixmap backdrop;
     PillButton* more{};
     PillButton* install{};
     PillButton* enable{};
-    CircleButton* uninstall{};
+    PillButton* uninstall{};
     CircleButton* back{};
     Spotlight::FrameEdges* edges{};
     QEventLoop loop;

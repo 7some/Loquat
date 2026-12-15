@@ -245,6 +245,7 @@ add_executable(yuzu
 
     user_data_migration.h user_data_migration.cpp
 
+    ../../dist/qt_themes/loquat/spotlight.qrc
     yuzu.qrc
     yuzu.rc
     migration_dialog.h migration_dialog.cpp

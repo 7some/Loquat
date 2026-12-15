@@ -17,6 +17,7 @@
 #include "common/fs/fs_paths.h"
 #include "frontend_common/shader_disk_cache.h"
 #include "startup_checks.h"
+#include "yuzu/spotlight/theme.h"
 
 #if YUZU_ROOM
 #include <cstring>
@@ -319,6 +320,7 @@ int main(int argc, char* argv[]) {
 #endif
 
     QApplication app(argc, argv);
+    Spotlight::LoadFonts();
 
 #ifdef _WIN32
     OverrideWindowsFont();
