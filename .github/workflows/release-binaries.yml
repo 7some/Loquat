@@ -629,7 +629,7 @@ jobs:
           chmod +x "$tools"/*.AppImage
           # The desktop file names its icon dev.orchid.orchid.
           icon="$RUNNER_TEMP/dev.orchid.orchid.png"
-          cp dist/Orchid.png "$icon"
+          cp dist/dev.orchid.orchid.png "$icon"
           export APPIMAGE_EXTRACT_AND_RUN=1
           export QMAKE="$QT_ROOT_DIR/bin/qmake"
           export LDAI_OUTPUT="$ASSET_NAME.AppImage"
