@@ -254,8 +254,8 @@ jobs:
         run: |
           test "$(uname -m)" = arm64
           brew install autoconf automake boost ccache cmake ffmpeg fmt glslang \
-            libtool libusb lz4 ninja nlohmann-json openssl@3 pkgconf sdl3 \
-            speexdsp zlib zstd
+            libarchive libtool libusb lz4 ninja nlohmann-json openssl@3 pkgconf \
+            sdl3 speexdsp zlib zstd
 
       - name: Install Qt on macOS
         if: runner.os == 'macOS'
@@ -459,28 +459,30 @@ jobs:
       - name: Configure macOS ARM
         if: runner.os == 'macOS'
         shell: bash
-        run: >-
-          cmake -S . -B build/release -G Ninja
-          -DCMAKE_BUILD_TYPE=Release
-          -DCMAKE_OSX_ARCHITECTURES=arm64
-          -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
-          -DBUILD_TESTING=OFF
-          -DYUZU_TESTS=OFF
-          -DYUZU_CMD=ON
-          -DYUZU_ROOM=OFF
-          -DYUZU_ROOM_STANDALONE=OFF
-          -DYUZU_USE_BUNDLED_QT=OFF
-          "-DCMAKE_PREFIX_PATH=$QT_ROOT_DIR;$(brew --prefix)"
-          "-DOPENSSL_ROOT_DIR=$(brew --prefix openssl@3)"
-          -DYUZU_USE_BUNDLED_SDL3=OFF
-          -DYUZU_USE_BUNDLED_MOLTENVK=ON
-          -DVulkanHeaders_FORCE_BUNDLED=ON
-          -DVulkanUtilityLibraries_FORCE_BUNDLED=ON
-          -DENABLE_UPDATE_CHECKER=ON
-          "-DORCHID_UPDATE_REPO=$GITHUB_REPOSITORY"
-          "-DORCHID_BUILD_TAG=$BUILD_TAG"
-          "-DORCHID_BUILD_PLATFORM=${{ matrix.platform }}"
-          -DUSE_CCACHE=ON
+        run: |
+          libarchive_prefix="$(brew --prefix libarchive)"
+          export PKG_CONFIG_PATH="$libarchive_prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+          cmake -S . -B build/release -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DBUILD_TESTING=OFF \
+            -DYUZU_TESTS=OFF \
+            -DYUZU_CMD=ON \
+            -DYUZU_ROOM=OFF \
+            -DYUZU_ROOM_STANDALONE=OFF \
+            -DYUZU_USE_BUNDLED_QT=OFF \
+            "-DCMAKE_PREFIX_PATH=$QT_ROOT_DIR;$(brew --prefix);$libarchive_prefix" \
+            "-DOPENSSL_ROOT_DIR=$(brew --prefix openssl@3)" \
+            -DYUZU_USE_BUNDLED_SDL3=OFF \
+            -DYUZU_USE_BUNDLED_MOLTENVK=ON \
+            -DVulkanHeaders_FORCE_BUNDLED=ON \
+            -DVulkanUtilityLibraries_FORCE_BUNDLED=ON \
+            -DENABLE_UPDATE_CHECKER=ON \
+            "-DORCHID_UPDATE_REPO=$GITHUB_REPOSITORY" \
+            "-DORCHID_BUILD_TAG=$BUILD_TAG" \
+            "-DORCHID_BUILD_PLATFORM=${{ matrix.platform }}" \
+            -DUSE_CCACHE=ON
 
       - name: Configure Windows
         if: matrix.platform == 'windows-x86_64'
