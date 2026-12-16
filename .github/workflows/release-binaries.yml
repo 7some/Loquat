@@ -201,7 +201,7 @@ jobs:
             libswscale-dev pkg-config zlib1g-dev libva-dev libvdpau-dev
             spirv-tools spirv-headers libusb-1.0-0-dev
             libboost-dev libboost-context-dev
-            libopus-dev libasound2-dev ccache
+            libopus-dev libasound2-dev ccache libarchive-dev
             libxcb-cursor0 libxcb-icccm4 libxcb-image0
             libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
           )
@@ -371,7 +371,7 @@ jobs:
             ffmpeg:p pkgconf:p
             vulkan-memory-allocator:p vulkan-devel:p glslang:p enet:p opus:p
             libusb:p unordered_dense:p jbigkit:p xz:p libdeflate:p bzip2:p
-            lerc:p graphite2:p libwebp:p libtiff:p brotli:p ccache:p
+            libarchive:p lerc:p graphite2:p libwebp:p libtiff:p brotli:p ccache:p
 
       - name: Set up MSYS2 (retry)
         if: matrix.mingw && steps.msys2.outcome == 'failure'
@@ -389,7 +389,7 @@ jobs:
             ffmpeg:p pkgconf:p
             vulkan-memory-allocator:p vulkan-devel:p glslang:p enet:p opus:p
             libusb:p unordered_dense:p jbigkit:p xz:p libdeflate:p bzip2:p
-            lerc:p graphite2:p libwebp:p libtiff:p brotli:p ccache:p
+            libarchive:p lerc:p graphite2:p libwebp:p libtiff:p brotli:p ccache:p
 
       - name: Cache CPM downloads
         uses: actions/cache@v5
