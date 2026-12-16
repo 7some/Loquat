@@ -350,6 +350,12 @@ jobs:
         shell: pwsh
         run: glslangValidator --version
 
+      - name: Install libarchive on Windows (MSVC)
+        if: matrix.platform == 'windows-x86_64'
+        shell: pwsh
+        run: |
+          vcpkg install libarchive --triplet x64-windows --clean-after-build
+
       # Eden builds its Windows PGO binaries with MSYS2's clang toolchain, so we do the same.
       # Use MSYS2's FFmpeg with dav1d: the bundled MinGW package has no AV1 decoder.
       # repo.msys2.org answered one 0.7.2 test run with HTTP 504, so a failed setup gets one retry.
@@ -503,6 +509,8 @@ jobs:
           "-DORCHID_BUILD_PLATFORM=${{ matrix.platform }}"
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+          -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+          -DVCPKG_TARGET_TRIPLET=x64-windows
 
       # MinGW build: system Qt and libraries from MSYS2, clang plus the repo's PGO profile. The profile
       # path is converted to its Windows form because clang runs with the MSYS mount underneath.
@@ -657,6 +665,12 @@ jobs:
           foreach ($exe in 'orchid.exe', 'eden-cli.exe') {
             if (-not (Test-Path "build/release/bin/$exe")) {
               throw "build/release/bin/$exe was not produced"
+            }
+          }
+          $vcpkgBin = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed/x64-windows/bin'
+          if (Test-Path $vcpkgBin) {
+            Get-ChildItem -Path $vcpkgBin -Filter '*.dll' | ForEach-Object {
+              Copy-Item $_.FullName -Destination 'build/release/bin/' -Force
             }
           }
           windeployqt --release --no-translations build/release/bin/orchid.exe

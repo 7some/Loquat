@@ -681,9 +681,10 @@ void GameList::AddGamePopup(QMenu& context_menu, u64 program_id, const std::stri
                 emit CreateShortcut(program_id, path, QtCommon::Game::ShortcutTarget::Applications);
             });
 #endif
-    const auto apply_cover = [this, selected](const QByteArray& data) {
+    const auto apply_cover = [this, selected](const QByteArray& cover_data) {
         QPixmap picture;
-        const bool has_icon = !data.isEmpty() && picture.loadFromData(data) && !picture.isNull();
+        const bool has_icon =
+            !cover_data.isEmpty() && picture.loadFromData(cover_data) && !picture.isNull();
         if (!has_icon) {
             picture = GetDefaultIcon(UISettings::MaxGameIconSize);
         }
