@@ -1,4 +1,4 @@
-## Loquat 2.4.0 (Unreleased)
+## Loquat 2.4.0 (Pre-release)
 
 Work in progress.
 
