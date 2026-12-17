@@ -55,6 +55,7 @@
 #include "yuzu/modern/theme.h"
 #include "yuzu/nup_dialogs.h"
 #include "yuzu/save_backup.h"
+#include "yuzu/save_bank_dialog.h"
 #include <QDateTime>
 
 #include "applets/qt_amiibo_settings.h"
@@ -1459,6 +1460,7 @@ void MainWindow::ConnectWidgetEvents() {
     connect(game_list, &GameList::RestoreSaveRequested, this, &MainWindow::OnGameListRestoreSave);
     connect(game_list, &GameList::ExportSaveRequested, this, &MainWindow::OnGameListExportSave);
     connect(game_list, &GameList::ImportSaveRequested, this, &MainWindow::OnGameListImportSave);
+    connect(game_list, &GameList::OpenSaveBankRequested, this, &MainWindow::OnGameListOpenSaveBank);
     connect(game_list, &GameList::BackupModsRequested, this, &MainWindow::OnGameListBackupMods);
     connect(game_list, &GameList::RestoreModsRequested, this, &MainWindow::OnGameListRestoreMods);
     connect(game_list, &GameList::OpenTransferableShaderCacheRequested, this,
@@ -2930,6 +2932,14 @@ void MainWindow::OnGameListExportSave(u64 program_id, const std::string& game_pa
         return;
     }
     QMessageBox::information(this, tr("Export Save"), tr("Save exported to:\n%1").arg(file));
+}
+
+
+void MainWindow::OnGameListOpenSaveBank(u64 program_id, const std::string& game_path) {
+    const auto save_path = ResolveSaveDataPath(program_id, game_path);
+    const auto backup_dir = SaveBackup::SaveBackupsDir(program_id);
+    SaveBankDialog dialog(this, program_id, save_path, backup_dir);
+    dialog.exec();
 }
 
 void MainWindow::OnGameListImportSave(u64 program_id, const std::string& game_path) {

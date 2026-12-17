@@ -38,5 +38,8 @@ struct Slot {
                                const QString& label, bool clear_destination = false);
 
 [[nodiscard]] QList<Slot> ListZipSlots(const std::filesystem::path& dir);
+[[nodiscard]] bool DirectoryHasContent(const std::filesystem::path& path);
+[[nodiscard]] Result CopyDirectory(const std::filesystem::path& source, const std::filesystem::path& destination,
+                                   const QString& label, bool clear_destination = false);
 
 }

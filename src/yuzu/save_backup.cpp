@@ -209,4 +209,26 @@ Result ImportZip(const std::filesystem::path& zip_path, const std::filesystem::p
     return result;
 }
 
+bool DirectoryHasContent(const std::filesystem::path& path) {
+    return QDir(QString::fromStdString(Common::FS::PathToUTF8String(path))).exists() && !IsEmptyDirectory(path);
+}
+
+Result CopyDirectory(const std::filesystem::path& source, const std::filesystem::path& destination,
+                     const QString& label, bool clear_destination) {
+    if (!QDir(QString::fromStdString(Common::FS::PathToUTF8String(source))).exists()) {
+        return {false, QObject::tr("%1 folder does not exist.").arg(label), source};
+    }
+    if (IsEmptyDirectory(source)) {
+        return {false, QObject::tr("%1 folder is empty.").arg(label), source};
+    }
+    QDir().mkpath(QString::fromStdString(Common::FS::PathToUTF8String(destination)));
+    if (clear_destination && !RemoveDirectoryContents(destination)) {
+        return {false, QObject::tr("Failed to clear existing %1 data.").arg(label.toLower()), destination};
+    }
+    if (!CopyDirectoryRecursively(source, destination)) {
+        return {false, QObject::tr("Failed to copy %1 data.").arg(label.toLower()), destination};
+    }
+    return {true, QObject::tr("%1 copied.").arg(label), destination};
+}
+
 }

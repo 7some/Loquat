@@ -553,6 +553,8 @@ void GameList::AddGamePopup(QMenu& context_menu, u64 program_id, const std::stri
     save_menu->addSeparator();
     QAction* export_save = save_menu->addAction(tr("Export Save..."));
     QAction* import_save = save_menu->addAction(tr("Import Save..."));
+    save_menu->addSeparator();
+    QAction* save_bank = save_menu->addAction(tr("Save Bank..."));
     QAction* open_mod_location = context_menu.addAction(tr("Open Mod Data Location"));
     QMenu* mod_menu = context_menu.addMenu(tr("Mod Data"));
     QAction* backup_mods = mod_menu->addAction(tr("Backup Mods..."));
@@ -635,6 +637,9 @@ void GameList::AddGamePopup(QMenu& context_menu, u64 program_id, const std::stri
     });
     connect(import_save, &QAction::triggered, this, [this, program_id, path]() {
         emit ImportSaveRequested(program_id, path);
+    });
+    connect(save_bank, &QAction::triggered, this, [this, program_id, path]() {
+        emit OpenSaveBankRequested(program_id, path);
     });
     connect(start_game, &QAction::triggered, this,
             [this, path]() { emit BootGame(QString::fromStdString(path), StartGameType::Normal); });

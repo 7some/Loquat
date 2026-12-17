@@ -122,6 +122,7 @@ signals:
     void RestoreSaveRequested(u64 program_id, const std::string& game_path);
     void ExportSaveRequested(u64 program_id, const std::string& game_path);
     void ImportSaveRequested(u64 program_id, const std::string& game_path);
+    void OpenSaveBankRequested(u64 program_id, const std::string& game_path);
     void BackupModsRequested(u64 program_id);
     void RestoreModsRequested(u64 program_id);
     void OpenTransferableShaderCacheRequested(u64 program_id);
