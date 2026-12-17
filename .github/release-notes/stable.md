@@ -1,6 +1,6 @@
-## Loquat 2.3.0 (Pre-release)
+## Loquat 2.4.0 (Unreleased)
 
-This pre-release focuses on **save data safety** features.
+Work in progress.
 
 ### Save safety
 
