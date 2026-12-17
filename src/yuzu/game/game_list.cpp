@@ -547,7 +547,16 @@ void GameList::AddGamePopup(QMenu& context_menu, u64 program_id, const std::stri
         context_menu.addAction(tr("Start Game without Custom Configuration"));
     context_menu.addSeparator();
     QAction* open_save_location = context_menu.addAction(tr("Open Save Data Location"));
+    QMenu* save_menu = context_menu.addMenu(tr("Save Data"));
+    QAction* backup_save = save_menu->addAction(tr("Backup Save..."));
+    QAction* restore_save = save_menu->addAction(tr("Restore Save Backup..."));
+    save_menu->addSeparator();
+    QAction* export_save = save_menu->addAction(tr("Export Save..."));
+    QAction* import_save = save_menu->addAction(tr("Import Save..."));
     QAction* open_mod_location = context_menu.addAction(tr("Open Mod Data Location"));
+    QMenu* mod_menu = context_menu.addMenu(tr("Mod Data"));
+    QAction* backup_mods = mod_menu->addAction(tr("Backup Mods..."));
+    QAction* restore_mods = mod_menu->addAction(tr("Restore Mod Backup / Revert..."));
     QAction* open_transferable_shader_cache =
         context_menu.addAction(tr("Open Transferable Pipeline Cache"));
     QAction* ryujinx = context_menu.addAction(tr("Link to Ryujinx"));
@@ -600,7 +609,9 @@ void GameList::AddGamePopup(QMenu& context_menu, u64 program_id, const std::stri
     favorite->setCheckable(true);
     favorite->setChecked(UISettings::values.favorited_ids.contains(program_id));
     open_save_location->setVisible(program_id != 0);
+    save_menu->menuAction()->setVisible(program_id != 0);
     open_mod_location->setVisible(program_id != 0);
+    mod_menu->menuAction()->setVisible(program_id != 0);
     open_transferable_shader_cache->setVisible(program_id != 0);
     remove_update->setVisible(program_id != 0);
     remove_dlc->setVisible(program_id != 0);
@@ -613,12 +624,30 @@ void GameList::AddGamePopup(QMenu& context_menu, u64 program_id, const std::stri
     connect(open_save_location, &QAction::triggered, this, [this, program_id, path]() {
         emit OpenFolderRequested(program_id, GameListOpenTarget::SaveData, path);
     });
+    connect(backup_save, &QAction::triggered, this, [this, program_id, path]() {
+        emit BackupSaveRequested(program_id, path);
+    });
+    connect(restore_save, &QAction::triggered, this, [this, program_id, path]() {
+        emit RestoreSaveRequested(program_id, path);
+    });
+    connect(export_save, &QAction::triggered, this, [this, program_id, path]() {
+        emit ExportSaveRequested(program_id, path);
+    });
+    connect(import_save, &QAction::triggered, this, [this, program_id, path]() {
+        emit ImportSaveRequested(program_id, path);
+    });
     connect(start_game, &QAction::triggered, this,
             [this, path]() { emit BootGame(QString::fromStdString(path), StartGameType::Normal); });
     connect(start_game_global, &QAction::triggered, this,
             [this, path]() { emit BootGame(QString::fromStdString(path), StartGameType::Global); });
     connect(open_mod_location, &QAction::triggered, this, [this, program_id, path]() {
         emit OpenFolderRequested(program_id, GameListOpenTarget::ModData, path);
+    });
+    connect(backup_mods, &QAction::triggered, this, [this, program_id]() {
+        emit BackupModsRequested(program_id);
+    });
+    connect(restore_mods, &QAction::triggered, this, [this, program_id]() {
+        emit RestoreModsRequested(program_id);
     });
     connect(open_transferable_shader_cache, &QAction::triggered, this,
             [this, program_id]() { emit OpenTransferableShaderCacheRequested(program_id); });

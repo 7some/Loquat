@@ -55,7 +55,10 @@
 #include "common/scm_rev.h"
 #include "yuzu/mod_store/mod_store_client.h"
 #include "yuzu/mod_store/mod_store_install.h"
+#include "yuzu/save_backup.h"
 #include "yuzu/spotlight/dialog.h"
+
+#include "common/fs/fs.h"
 #include "yuzu/spotlight/menu.h"
 #include "yuzu/spotlight/notice.h"
 #include "yuzu/spotlight/theme.h"
@@ -914,7 +917,6 @@ protected:
     }
 
 private:
-    // The store covers its host's own edges, so it brings their resize handles and outline.
     void UpdateEdges() {
         if (edges == nullptr) {
             return;
@@ -2577,9 +2579,32 @@ private:
             chosen.file);
     }
 
+    void AutoBackupModsBeforeApply() {
+        const auto dir = std::filesystem::u8path(QDir(context.mods_root).filePath(local_title).toStdString());
+        if (!Common::FS::IsDir(dir)) {
+            return;
+        }
+        const QDir qdir(QString::fromStdString(Common::FS::PathToUTF8String(dir)));
+        if (qdir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System).isEmpty()) {
+            return;
+        }
+        bool ok = false;
+        const auto program_id = local_title.toULongLong(&ok, 16);
+        if (!ok || program_id == 0) {
+            return;
+        }
+        const QString slot_name = SaveBackup::MakeSlotName(QStringLiteral("pre-install")) + QStringLiteral(".zip");
+        const auto slot = SaveBackup::ModBackupsDir(program_id) / std::filesystem::u8path(slot_name.toStdString());
+        const auto result = SaveBackup::BackupDirectory(dir, slot, tr("Mod data"));
+        if (!result.ok) {
+            Status(tr("Mod backup before install failed: %1").arg(result.message), Spotlight::Notice::Tone::Warning);
+        }
+    }
+
     void ApplyDownloaded(const std::shared_ptr<QTemporaryFile>& file, const QString& version,
                          const QByteArray& digest, const QString& label, bool external,
                          const std::optional<GitHubPatch>& patch, const InstallDetails& details) {
+        AutoBackupModsBeforeApply();
         SetProgress(patch ? tr("Checking and installing the patch…")
                           : tr("Checking the archive and installing the mod…"),
                     {}, 100);
@@ -2822,7 +2847,7 @@ private:
     bool close_host{};
 };
 
-} // namespace
+}
 
 bool ShowDialog(QWidget* parent, DialogContext context) {
     const QPointer<Dialog> dialog = new Dialog(parent->window(), std::move(context));
@@ -2832,4 +2857,4 @@ bool ShowDialog(QWidget* parent, DialogContext context) {
     return changed;
 }
 
-} // namespace ModStore
+}

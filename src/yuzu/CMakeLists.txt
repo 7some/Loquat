@@ -229,6 +229,8 @@ add_executable(yuzu
     mod_store/mod_store_dialog.h
     mod_store/mod_store_install.cpp
     mod_store/mod_store_install.h
+    save_backup.cpp
+    save_backup.h
     spotlight/dialog.cpp
     spotlight/dialog.h
     spotlight/menu.cpp
