@@ -1,13 +1,11 @@
-## Loquat 2.4.0 (Pre-release)
+## Loquat 2.4.0
 
-Work in progress.
+### Backup metadata & labels
 
-### Save safety
-
-- **Save Bank (per game):** Added `Save Data > Save Bank...` to manage a game's save from one place (view current save location, backup slots, and quick actions).
-- **Manual save backups:** Create timestamped save backup ZIPs per game (`Save Data > Backup Save...` / **Backup Now** in Save Bank), stored under `EdenDir/backups/saves/<TITLEID>/`.
-- **Restore save backups:** Restore an existing backup slot or browse for a ZIP (`Save Data > Restore Save Backup...` / Save Bank). Loquat creates a `pre-restore` backup of the current save before restoring.
-- **Save export/import:** Export save data to a ZIP or import a ZIP (`Save Data > Export Save...` / `Import Save...`, also available in Save Bank). Import creates a `pre-import` backup before replacing the current save.
-- **Auto save backup before launch:** Loquat creates a best-effort `auto-...` save backup before starting a game.
-- **Duplicate save to profile:** Copy the current save to another profile from Save Bank, with confirmation and a `pre-migrate` backup of the destination before overwrite.
-- **Backup management basics:** Save Bank can open save/backups folders and delete selected backup slots.
+- **Backup metadata sidecars:** Save and mod backups now write a JSON sidecar (`<backup>.zip.json`) next to each ZIP with metadata (`action`, `label`, `note`, `title_id`, `profile_id`, `save_type`, `source_path`, `pinned`, `known_good`, `created_ms`).
+- **Automatic metadata on backup creation:** New backups are tagged with action/context, including Save Bank/manual backups, auto save backups before launch, pre-restore / pre-import / pre-migrate save backups, and mod manual / pre-restore / pre-install backups.
+- **Save Bank labels & notes:** Added Rename/Label and Note actions for backup slots.
+- **Pinned / known-good markers:** Added Pin/Unpin and Known Good actions for backup slots; pinned backups are sorted first.
+- **Richer backup details:** Save Bank now shows backup label (when set), action, profile/save type, created time, size, pinned/known-good status, and notes.
+- **Metadata-aware cleanup:** Deleting a backup from Save Bank now removes both the ZIP and its metadata sidecar.
+- **Backward compatibility:** Existing backups without metadata sidecars still appear in Save Bank (filename/modified-time fallback).
