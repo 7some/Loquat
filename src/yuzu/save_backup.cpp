@@ -11,6 +11,9 @@
 #include <QDirIterator>
 #include <QFileInfo>
 #include <QObject>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
 #include <QTemporaryDir>
 
 #include <fmt/format.h>
@@ -98,6 +101,14 @@ bool CopyDirectoryRecursively(const std::filesystem::path& src, const std::files
 
 }
 
+QString ToQStringPath(const std::filesystem::path& path) {
+    return QString::fromStdString(Common::FS::PathToUTF8String(path));
+}
+
+std::filesystem::path FromQStringPath(const QString& path) {
+    return std::filesystem::u8path(path.toStdString());
+}
+
 QString BackupsRoot() {
     return QDir(QString::fromStdString(Common::FS::GetEdenPathString(Common::FS::EdenPath::EdenDir)))
         .filePath(QStringLiteral("backups"));
@@ -118,6 +129,77 @@ QString MakeSlotName(const QString& prefix) {
     return SafeName(prefix.isEmpty() ? stamp : prefix + u'-' + stamp);
 }
 
+std::filesystem::path MetadataPath(const std::filesystem::path& zip_path) {
+    return FromQStringPath(ToQStringPath(zip_path) + QStringLiteral(".json"));
+}
+
+Metadata ReadMetadata(const std::filesystem::path& zip_path, bool* ok_out) {
+    if (ok_out) {
+        *ok_out = false;
+    }
+    Metadata meta;
+    QFile file(ToQStringPath(MetadataPath(zip_path)));
+    if (!file.exists()) {
+        return meta;
+    }
+    if (!file.open(QIODevice::ReadOnly)) {
+        return meta;
+    }
+    const auto doc = QJsonDocument::fromJson(file.readAll());
+    if (!doc.isObject()) {
+        return meta;
+    }
+    const auto obj = doc.object();
+    meta.action = obj.value(QStringLiteral("action")).toString();
+    meta.note = obj.value(QStringLiteral("note")).toString();
+    meta.label = obj.value(QStringLiteral("label")).toString();
+    meta.title_id = obj.value(QStringLiteral("title_id")).toString();
+    meta.profile_id = obj.value(QStringLiteral("profile_id")).toString();
+    meta.save_type = obj.value(QStringLiteral("save_type")).toString();
+    meta.source_path = obj.value(QStringLiteral("source_path")).toString();
+    meta.pinned = obj.value(QStringLiteral("pinned")).toBool(false);
+    meta.known_good = obj.value(QStringLiteral("known_good")).toBool(false);
+    meta.created_ms = static_cast<qint64>(obj.value(QStringLiteral("created_ms")).toDouble(0));
+    if (ok_out) {
+        *ok_out = true;
+    }
+    return meta;
+}
+
+bool WriteMetadata(const std::filesystem::path& zip_path, const Metadata& meta) {
+    QJsonObject obj;
+    obj.insert(QStringLiteral("version"), 1);
+    obj.insert(QStringLiteral("action"), meta.action);
+    obj.insert(QStringLiteral("note"), meta.note);
+    obj.insert(QStringLiteral("label"), meta.label);
+    obj.insert(QStringLiteral("title_id"), meta.title_id);
+    obj.insert(QStringLiteral("profile_id"), meta.profile_id);
+    obj.insert(QStringLiteral("save_type"), meta.save_type);
+    obj.insert(QStringLiteral("source_path"), meta.source_path);
+    obj.insert(QStringLiteral("pinned"), meta.pinned);
+    obj.insert(QStringLiteral("known_good"), meta.known_good);
+    obj.insert(QStringLiteral("created_ms"), static_cast<double>(meta.created_ms));
+
+    QSaveFile file(ToQStringPath(MetadataPath(zip_path)));
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        return false;
+    }
+    const auto bytes = QJsonDocument(obj).toJson(QJsonDocument::Indented);
+    if (file.write(bytes) != bytes.size()) {
+        return false;
+    }
+    return file.commit();
+}
+
+bool DeleteSlotFiles(const std::filesystem::path& zip_path) {
+    std::error_code ec;
+    std::filesystem::remove(zip_path, ec);
+    const bool removed_zip = !ec;
+    ec.clear();
+    std::filesystem::remove(MetadataPath(zip_path), ec);
+    return removed_zip;
+}
+
 QList<Slot> ListZipSlots(const std::filesystem::path& dir) {
     QList<Slot> result;
     const QDir qdir(QString::fromStdString(Common::FS::PathToUTF8String(dir)));
@@ -130,13 +212,44 @@ QList<Slot> ListZipSlots(const std::filesystem::path& dir) {
         entry.name = file.completeBaseName();
         entry.path = file.filesystemAbsoluteFilePath();
         entry.msecs_since_epoch = file.lastModified().toMSecsSinceEpoch();
+        entry.meta = ReadMetadata(entry.path, &entry.has_metadata);
+        if (entry.has_metadata && entry.meta.created_ms > 0) {
+            entry.msecs_since_epoch = entry.meta.created_ms;
+        }
         result.append(entry);
     }
+    std::sort(result.begin(), result.end(), [](const Slot& a, const Slot& b) {
+        if (a.meta.pinned != b.meta.pinned) {
+            return a.meta.pinned > b.meta.pinned;
+        }
+        return a.msecs_since_epoch > b.msecs_since_epoch;
+    });
     return result;
+}
+
+static QString InferActionFromName(const QString& name) {
+    const QString lower = name.toLower();
+    for (const QString& prefix : {QStringLiteral("pre-restore"), QStringLiteral("pre-import"),
+                                  QStringLiteral("pre-migrate"), QStringLiteral("pre-install"),
+                                  QStringLiteral("manual"), QStringLiteral("auto")}) {
+        if (lower.startsWith(prefix)) {
+            return prefix;
+        }
+    }
+    return QStringLiteral("manual");
 }
 
 Result BackupDirectory(const std::filesystem::path& source, const std::filesystem::path& destination_zip,
                        const QString& label) {
+    Metadata meta;
+    meta.action = InferActionFromName(QFileInfo(ToQStringPath(destination_zip)).completeBaseName());
+    meta.created_ms = QDateTime::currentMSecsSinceEpoch();
+    meta.source_path = ToQStringPath(source);
+    return BackupDirectory(source, destination_zip, label, meta);
+}
+
+Result BackupDirectory(const std::filesystem::path& source, const std::filesystem::path& destination_zip,
+                       const QString& label, const Metadata& meta) {
     const QString src = QString::fromStdString(Common::FS::PathToUTF8String(source));
     const QString dst = QString::fromStdString(Common::FS::PathToUTF8String(destination_zip));
     if (!QDir(src).exists()) {
@@ -147,6 +260,8 @@ Result BackupDirectory(const std::filesystem::path& source, const std::filesyste
     }
     QDir().mkpath(QFileInfo(dst).absolutePath());
     QFile::remove(dst);
+    std::error_code ec;
+    std::filesystem::remove(MetadataPath(destination_zip), ec);
     bool ok = false;
     const bool compressed = QtCommon::Compress::compressDir(dst, src, QtCommon::Compress::Options{}, [&](std::size_t, std::size_t) {
         ok = true;
@@ -157,6 +272,18 @@ Result BackupDirectory(const std::filesystem::path& source, const std::filesyste
         QFile::remove(dst);
         return {false, QObject::tr("Failed to create %1 backup.").arg(label.toLower()), destination_zip};
     }
+
+    Metadata to_write = meta;
+    if (to_write.created_ms == 0) {
+        to_write.created_ms = QDateTime::currentMSecsSinceEpoch();
+    }
+    if (to_write.action.isEmpty()) {
+        to_write.action = InferActionFromName(QFileInfo(dst).completeBaseName());
+    }
+    if (to_write.source_path.isEmpty()) {
+        to_write.source_path = src;
+    }
+    WriteMetadata(destination_zip, to_write);
     return {true, QObject::tr("%1 backup created.").arg(label), destination_zip};
 }
 

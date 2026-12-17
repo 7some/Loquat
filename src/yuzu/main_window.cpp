@@ -2766,9 +2766,10 @@ QString FormatSlotLabel(const SaveBackup::Slot& slot) {
 }
 }
 
-std::filesystem::path MainWindow::ResolveSaveDataPath(u64 program_id, const std::string& game_path) const {
+MainWindow::SaveLocation MainWindow::ResolveSaveDataLocation(u64 program_id, const std::string& game_path) const {
+    SaveLocation location{};
     if (program_id == 0) {
-        return {};
+        return location;
     }
     const auto [user_save_size, device_save_size] = [&game_path, &program_id] {
         const FileSys::PatchManager pm{program_id, QtCommon::system->GetFileSystemController(),
@@ -2798,14 +2799,23 @@ std::filesystem::path MainWindow::ResolveSaveDataPath(u64 program_id, const std:
         const auto user_id = ::GetProfileID();
         if (user_id) {
             save_user_id = user_id->AsU128();
+            location.profile_id = QString::fromStdString(user_id->RawString());
+            location.save_type = QStringLiteral("account");
         }
+    } else {
+        location.save_type = QStringLiteral("device");
     }
 
     const auto save_data_path = FileSys::SaveDataFactory::GetFullPath(
         {}, vfs_save_dir, FileSys::SaveDataSpaceId::User, FileSys::SaveDataType::Account,
         program_id, save_user_id, 0);
 
-    return Common::FS::ConcatPathSafe(save_dir, save_data_path);
+    location.path = Common::FS::ConcatPathSafe(save_dir, save_data_path);
+    return location;
+}
+
+std::filesystem::path MainWindow::ResolveSaveDataPath(u64 program_id, const std::string& game_path) const {
+    return ResolveSaveDataLocation(program_id, game_path).path;
 }
 
 std::filesystem::path MainWindow::ResolveModDataPath(u64 program_id) const {
@@ -2827,7 +2837,15 @@ void MainWindow::MaybeAutoBackupSave(u64 program_id, const std::string& game_pat
     const QString slot_name = SaveBackup::MakeSlotName(QStringLiteral("auto")) + QStringLiteral(".zip");
     const auto slot = SaveBackup::SaveBackupsDir(program_id) /
                       Common::FS::ToU8String(slot_name.toStdString());
-    const auto result = SaveBackup::BackupDirectory(save_path, slot, tr("Save data"));
+    SaveBackup::Metadata meta;
+    meta.action = QStringLiteral("manual");
+    meta.title_id = QString::fromStdString(fmt::format("{:016X}", program_id));
+    meta.source_path = QString::fromStdString(Common::FS::PathToUTF8String(save_path));
+    const auto loc = ResolveSaveDataLocation(program_id, game_path);
+    meta.profile_id = loc.profile_id;
+    meta.save_type = loc.save_type;
+    meta.created_ms = QDateTime::currentMSecsSinceEpoch();
+    const auto result = SaveBackup::BackupDirectory(save_path, slot, tr("Save data"), meta);
     if (result.ok) {
         LOG_INFO(Frontend, "Auto save backup created: {}", Common::FS::PathToUTF8String(result.path));
     } else {
@@ -2843,7 +2861,15 @@ void MainWindow::OnGameListBackupSave(u64 program_id, const std::string& game_pa
     const auto save_path = ResolveSaveDataPath(program_id, game_path);
     const auto slot = SaveBackup::SaveBackupsDir(program_id) /
                       Common::FS::ToU8String(QString(SaveBackup::MakeSlotName(QStringLiteral("manual")) + QStringLiteral(".zip")).toStdString());
-    const auto result = SaveBackup::BackupDirectory(save_path, slot, tr("Save data"));
+    SaveBackup::Metadata meta;
+    meta.action = QStringLiteral("auto");
+    meta.title_id = QString::fromStdString(fmt::format("{:016X}", program_id));
+    meta.source_path = QString::fromStdString(Common::FS::PathToUTF8String(save_path));
+    const auto loc = ResolveSaveDataLocation(program_id, game_path);
+    meta.profile_id = loc.profile_id;
+    meta.save_type = loc.save_type;
+    meta.created_ms = QDateTime::currentMSecsSinceEpoch();
+    const auto result = SaveBackup::BackupDirectory(save_path, slot, tr("Save data"), meta);
     if (!result.ok) {
         QMessageBox::warning(this, tr("Save Backup"), result.message);
         return;
@@ -2900,7 +2926,15 @@ void MainWindow::OnGameListRestoreSave(u64 program_id, const std::string& game_p
         if (!cur.entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System).isEmpty()) {
             const auto pre = SaveBackup::SaveBackupsDir(program_id) /
                              Common::FS::ToU8String(QString(SaveBackup::MakeSlotName(QStringLiteral("pre-restore")) + QStringLiteral(".zip")).toStdString());
-            const auto backup = SaveBackup::BackupDirectory(save_path, pre, tr("Save data"));
+            SaveBackup::Metadata meta;
+            meta.action = QStringLiteral("pre-restore");
+            meta.title_id = QString::fromStdString(fmt::format("{:016X}", program_id));
+            meta.source_path = QString::fromStdString(Common::FS::PathToUTF8String(save_path));
+            const auto loc = ResolveSaveDataLocation(program_id, game_path);
+            meta.profile_id = loc.profile_id;
+            meta.save_type = loc.save_type;
+            meta.created_ms = QDateTime::currentMSecsSinceEpoch();
+            const auto backup = SaveBackup::BackupDirectory(save_path, pre, tr("Save data"), meta);
             if (!backup.ok) {
                 QMessageBox::warning(this, tr("Restore Save"), tr("Could not back up current save before restore: %1").arg(backup.message));
                 return;
@@ -2936,9 +2970,9 @@ void MainWindow::OnGameListExportSave(u64 program_id, const std::string& game_pa
 
 
 void MainWindow::OnGameListOpenSaveBank(u64 program_id, const std::string& game_path) {
-    const auto save_path = ResolveSaveDataPath(program_id, game_path);
+    const auto save_location = ResolveSaveDataLocation(program_id, game_path);
     const auto backup_dir = SaveBackup::SaveBackupsDir(program_id);
-    SaveBankDialog dialog(this, program_id, save_path, backup_dir);
+    SaveBankDialog dialog(this, program_id, save_location.path, backup_dir, save_location.profile_id, save_location.save_type);
     dialog.exec();
 }
 
@@ -2962,7 +2996,15 @@ void MainWindow::OnGameListImportSave(u64 program_id, const std::string& game_pa
         if (!cur.entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System).isEmpty()) {
             const auto pre = SaveBackup::SaveBackupsDir(program_id) /
                              Common::FS::ToU8String(QString(SaveBackup::MakeSlotName(QStringLiteral("pre-import")) + QStringLiteral(".zip")).toStdString());
-            const auto backup = SaveBackup::BackupDirectory(save_path, pre, tr("Save data"));
+            SaveBackup::Metadata meta;
+            meta.action = QStringLiteral("pre-import");
+            meta.title_id = QString::fromStdString(fmt::format("{:016X}", program_id));
+            meta.source_path = QString::fromStdString(Common::FS::PathToUTF8String(save_path));
+            const auto loc = ResolveSaveDataLocation(program_id, game_path);
+            meta.profile_id = loc.profile_id;
+            meta.save_type = loc.save_type;
+            meta.created_ms = QDateTime::currentMSecsSinceEpoch();
+            const auto backup = SaveBackup::BackupDirectory(save_path, pre, tr("Save data"), meta);
             if (!backup.ok) {
                 QMessageBox::warning(this, tr("Import Save"), tr("Could not back up current save before import: %1").arg(backup.message));
                 return;
@@ -2982,7 +3024,13 @@ void MainWindow::OnGameListBackupMods(u64 program_id) {
     const auto mod_path = ResolveModDataPath(program_id);
     const auto slot = SaveBackup::ModBackupsDir(program_id) /
                       Common::FS::ToU8String(QString(SaveBackup::MakeSlotName(QStringLiteral("manual")) + QStringLiteral(".zip")).toStdString());
-    const auto result = SaveBackup::BackupDirectory(mod_path, slot, tr("Mod data"));
+    SaveBackup::Metadata meta;
+    meta.action = QStringLiteral("manual");
+    meta.title_id = QString::fromStdString(fmt::format("{:016X}", program_id));
+    meta.source_path = QString::fromStdString(Common::FS::PathToUTF8String(mod_path));
+    meta.save_type = QStringLiteral("mods");
+    meta.created_ms = QDateTime::currentMSecsSinceEpoch();
+    const auto result = SaveBackup::BackupDirectory(mod_path, slot, tr("Mod data"), meta);
     if (!result.ok) {
         QMessageBox::warning(this, tr("Mod Backup"), result.message);
         return;
@@ -3039,7 +3087,13 @@ void MainWindow::OnGameListRestoreMods(u64 program_id) {
         if (!cur.entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System).isEmpty()) {
             const auto pre = SaveBackup::ModBackupsDir(program_id) /
                              Common::FS::ToU8String(QString(SaveBackup::MakeSlotName(QStringLiteral("pre-restore")) + QStringLiteral(".zip")).toStdString());
-            const auto backup = SaveBackup::BackupDirectory(mod_path, pre, tr("Mod data"));
+            SaveBackup::Metadata meta;
+            meta.action = QStringLiteral("pre-restore");
+            meta.title_id = QString::fromStdString(fmt::format("{:016X}", program_id));
+            meta.source_path = QString::fromStdString(Common::FS::PathToUTF8String(mod_path));
+            meta.save_type = QStringLiteral("mods");
+            meta.created_ms = QDateTime::currentMSecsSinceEpoch();
+            const auto backup = SaveBackup::BackupDirectory(mod_path, pre, tr("Mod data"), meta);
             if (!backup.ok) {
                 QMessageBox::warning(this, tr("Restore Mods"), tr("Could not back up current mods before restore: %1").arg(backup.message));
                 return;

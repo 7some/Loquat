@@ -342,6 +342,18 @@ private:
     Service::AM::FrontendAppletParameters LibraryAppletParameters(u64 program_id,
                                                                   Service::AM::AppletId applet_id);
 
+public:
+    struct SaveLocation {
+        std::filesystem::path path;
+        QString profile_id;
+        QString save_type;
+    };
+
+private:
+    SaveLocation ResolveSaveDataLocation(u64 program_id, const std::string& game_path) const;
+    std::filesystem::path ResolveSaveDataPath(u64 program_id, const std::string& game_path) const;
+    std::filesystem::path ResolveModDataPath(u64 program_id) const;
+
 private slots:
     void OnStartGame();
     void OnRestartGame();
@@ -358,8 +370,6 @@ private slots:
     void OnGameListLoadFile(QString game_path, u64 program_id);
     void OnGameListOpenFolder(u64 program_id, GameListOpenTarget target,
                               const std::string& game_path);
-    std::filesystem::path ResolveSaveDataPath(u64 program_id, const std::string& game_path) const;
-    std::filesystem::path ResolveModDataPath(u64 program_id) const;
     void MaybeAutoBackupSave(u64 program_id, const std::string& game_path);
     void OnGameListBackupSave(u64 program_id, const std::string& game_path);
     void OnGameListRestoreSave(u64 program_id, const std::string& game_path);

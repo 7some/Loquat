@@ -2595,7 +2595,13 @@ private:
         }
         const QString slot_name = SaveBackup::MakeSlotName(QStringLiteral("pre-install")) + QStringLiteral(".zip");
         const auto slot = SaveBackup::ModBackupsDir(program_id) / std::filesystem::u8path(slot_name.toStdString());
-        const auto result = SaveBackup::BackupDirectory(dir, slot, tr("Mod data"));
+        SaveBackup::Metadata meta;
+        meta.action = QStringLiteral("pre-install");
+        meta.title_id = local_title;
+        meta.source_path = QString::fromStdString(Common::FS::PathToUTF8String(dir));
+        meta.save_type = QStringLiteral("mods");
+        meta.created_ms = QDateTime::currentMSecsSinceEpoch();
+        const auto result = SaveBackup::BackupDirectory(dir, slot, tr("Mod data"), meta);
         if (!result.ok) {
             Status(tr("Mod backup before install failed: %1").arg(result.message), Spotlight::Notice::Tone::Warning);
         }

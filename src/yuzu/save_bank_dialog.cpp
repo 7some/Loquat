@@ -8,6 +8,7 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
+#include <QLineEdit>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
@@ -50,17 +51,48 @@ QString DirSummary(const std::filesystem::path& path) {
     return QObject::tr("%1 files, %2 bytes, modified %3").arg(QString::number(files), QString::number(bytes), mtime);
 }
 
+QString JoinParts(const QStringList& parts) {
+    QStringList out;
+    for (const auto& part : parts) {
+        if (!part.trimmed().isEmpty()) {
+            out << part.trimmed();
+        }
+    }
+    return out.join(QStringLiteral(" | "));
+}
+
 QString BackupSummary(const SaveBackup::Slot& slot) {
     const QFileInfo info(QString::fromStdString(Common::FS::PathToUTF8String(slot.path)));
-    return QObject::tr("%1 bytes, created %2").arg(QString::number(info.size()), FormatTime(slot.msecs_since_epoch));
+    QStringList parts;
+    parts << QObject::tr("%1 bytes").arg(QString::number(info.size()));
+    parts << QObject::tr("created %1").arg(FormatTime(slot.msecs_since_epoch));
+    if (!slot.meta.action.isEmpty()) {
+        parts << slot.meta.action;
+    }
+    if (!slot.meta.profile_id.isEmpty()) {
+        parts << QObject::tr("profile %1").arg(slot.meta.profile_id.left(8));
+    }
+    if (!slot.meta.save_type.isEmpty()) {
+        parts << slot.meta.save_type;
+    }
+    if (slot.meta.pinned) {
+        parts << QObject::tr("pinned");
+    }
+    if (slot.meta.known_good) {
+        parts << QObject::tr("known good");
+    }
+    if (!slot.meta.note.trimmed().isEmpty()) {
+        parts << QObject::tr("note: %1").arg(slot.meta.note.trimmed());
+    }
+    return JoinParts(parts);
 }
 
 }
 
 SaveBankDialog::SaveBankDialog(QWidget* parent, u64 program_id_, std::filesystem::path save_path_,
-                               std::filesystem::path backup_dir_)
+                               std::filesystem::path backup_dir_, QString profile_id_, QString save_type_)
     : QDialog(parent), program_id(program_id_), save_path(std::move(save_path_)),
-      backup_dir(std::move(backup_dir_)) {
+      backup_dir(std::move(backup_dir_)), profile_id(std::move(profile_id_)), save_type(std::move(save_type_)) {
     setWindowTitle(tr("Save Bank - %1").arg(QString::fromStdString(fmt::format("{:016X}", program_id))));
     resize(980, 520);
 
@@ -89,6 +121,10 @@ SaveBankDialog::SaveBankDialog(QWidget* parent, u64 program_id_, std::filesystem
     auto* export_button = new QPushButton(tr("Export Save..."), this);
     auto* import_button = new QPushButton(tr("Import Save..."), this);
     auto* duplicate_button = new QPushButton(tr("Duplicate to Profile..."), this);
+    rename_button = new QPushButton(tr("Rename/Label"), this);
+    note_button = new QPushButton(tr("Note"), this);
+    pin_button = new QPushButton(tr("Pin/Unpin"), this);
+    known_good_button = new QPushButton(tr("Known Good"), this);
     delete_button = new QPushButton(tr("Delete Backup"), this);
     auto* open_save = new QPushButton(tr("Open Save Folder"), this);
     auto* open_backups = new QPushButton(tr("Open Backups Folder"), this);
@@ -99,6 +135,10 @@ SaveBankDialog::SaveBankDialog(QWidget* parent, u64 program_id_, std::filesystem
     actions->addWidget(export_button);
     actions->addWidget(import_button);
     actions->addWidget(duplicate_button);
+    actions->addWidget(rename_button);
+    actions->addWidget(note_button);
+    actions->addWidget(pin_button);
+    actions->addWidget(known_good_button);
     actions->addWidget(delete_button);
     actions->addStretch();
     actions->addWidget(open_save);
@@ -112,6 +152,10 @@ SaveBankDialog::SaveBankDialog(QWidget* parent, u64 program_id_, std::filesystem
     connect(import_button, &QPushButton::clicked, this, &SaveBankDialog::OnImport);
     connect(duplicate_button, &QPushButton::clicked, this, &SaveBankDialog::OnDuplicateToProfile);
     connect(delete_button, &QPushButton::clicked, this, &SaveBankDialog::OnDeleteBackup);
+    connect(rename_button, &QPushButton::clicked, this, &SaveBankDialog::OnRenameLabel);
+    connect(note_button, &QPushButton::clicked, this, &SaveBankDialog::OnEditNote);
+    connect(pin_button, &QPushButton::clicked, this, &SaveBankDialog::OnTogglePinned);
+    connect(known_good_button, &QPushButton::clicked, this, &SaveBankDialog::OnToggleKnownGood);
     connect(open_save, &QPushButton::clicked, this, &SaveBankDialog::OnOpenSaveFolder);
     connect(open_backups, &QPushButton::clicked, this, &SaveBankDialog::OnOpenBackupsFolder);
     connect(close, &QPushButton::clicked, this, &QDialog::accept);
@@ -119,6 +163,10 @@ SaveBankDialog::SaveBankDialog(QWidget* parent, u64 program_id_, std::filesystem
         const bool has_backup = !SelectedBackupPath().empty();
         restore_button->setEnabled(has_backup);
         delete_button->setEnabled(has_backup);
+        rename_button->setEnabled(has_backup);
+        note_button->setEnabled(has_backup);
+        pin_button->setEnabled(has_backup);
+        known_good_button->setEnabled(has_backup);
     });
 
     Refresh();
@@ -131,12 +179,18 @@ void SaveBankDialog::Refresh() {
                                  QString::fromStdString(Common::FS::PathToUTF8String(save_path)),
                                  QString::fromStdString(Common::FS::PathToUTF8String(backup_dir))));
 
-    AppendRow(tr("Current"), tr("Resolved save"), DirSummary(save_path),
+    const QString current_name = save_type.isEmpty() ? tr("Resolved save") : tr("Resolved save (%1)").arg(save_type);
+    QString details = DirSummary(save_path);
+    if (!profile_id.isEmpty()) {
+        details = JoinParts({details, tr("profile %1").arg(profile_id.left(8))});
+    }
+    AppendRow(tr("Current"), current_name, details,
               QString::fromStdString(Common::FS::PathToUTF8String(save_path)), false);
 
     const auto backup_slots = SaveBackup::ListZipSlots(backup_dir);
     for (const auto& slot : backup_slots) {
-        AppendRow(tr("Backup"), slot.name, BackupSummary(slot),
+        const QString name = slot.meta.label.trimmed().isEmpty() ? slot.name : slot.meta.label.trimmed();
+        AppendRow(tr("Backup"), name, BackupSummary(slot),
                   QString::fromStdString(Common::FS::PathToUTF8String(slot.path)), true);
     }
 
@@ -146,6 +200,10 @@ void SaveBankDialog::Refresh() {
     const bool has_backup = !SelectedBackupPath().empty();
     restore_button->setEnabled(has_backup);
     delete_button->setEnabled(has_backup);
+    rename_button->setEnabled(has_backup);
+    note_button->setEnabled(has_backup);
+    pin_button->setEnabled(has_backup);
+    known_good_button->setEnabled(has_backup);
 }
 
 void SaveBankDialog::AppendRow(const QString& kind, const QString& name, const QString& detail,
@@ -176,6 +234,18 @@ std::filesystem::path SaveBankDialog::SelectedBackupPath() const {
     return std::filesystem::u8path(path_item->text().toStdString());
 }
 
+static SaveBackup::Metadata MakeMeta(u64 program_id, const QString& action, const std::filesystem::path& source,
+                                     const QString& profile_id, const QString& save_type) {
+    SaveBackup::Metadata meta;
+    meta.action = action;
+    meta.title_id = QString::fromStdString(fmt::format("{:016X}", program_id));
+    meta.source_path = QString::fromStdString(Common::FS::PathToUTF8String(source));
+    meta.profile_id = profile_id;
+    meta.save_type = save_type;
+    meta.created_ms = QDateTime::currentMSecsSinceEpoch();
+    return meta;
+}
+
 void SaveBankDialog::OnBackupNow() {
     if (QtCommon::system->IsPoweredOn()) {
         QMessageBox::warning(this, tr("Save Bank"), tr("Stop the game before backing up save data."));
@@ -183,7 +253,8 @@ void SaveBankDialog::OnBackupNow() {
     }
     const auto slot = SaveBackup::SaveBackupsDir(program_id) /
                       std::filesystem::u8path(QString(SaveBackup::MakeSlotName(QStringLiteral("manual")) + QStringLiteral(".zip")).toStdString());
-    const auto result = SaveBackup::BackupDirectory(save_path, slot, tr("Save data"));
+    const auto result = SaveBackup::BackupDirectory(save_path, slot, tr("Save data"),
+                                                    MakeMeta(program_id, QStringLiteral("manual"), save_path, profile_id, save_type));
     if (!result.ok) {
         QMessageBox::warning(this, tr("Save Bank"), result.message);
         return;
@@ -211,7 +282,8 @@ void SaveBankDialog::OnRestore() {
     if (SaveBackup::DirectoryHasContent(save_path)) {
         const auto pre = SaveBackup::SaveBackupsDir(program_id) /
                          std::filesystem::u8path(QString(SaveBackup::MakeSlotName(QStringLiteral("pre-restore")) + QStringLiteral(".zip")).toStdString());
-        const auto backup = SaveBackup::BackupDirectory(save_path, pre, tr("Save data"));
+        const auto backup = SaveBackup::BackupDirectory(save_path, pre, tr("Save data"),
+                                                         MakeMeta(program_id, QStringLiteral("pre-restore"), save_path, profile_id, save_type));
         if (!backup.ok) {
             QMessageBox::warning(this, tr("Save Bank"), tr("Could not back up current save before restore: %1").arg(backup.message));
             return;
@@ -261,7 +333,8 @@ void SaveBankDialog::OnImport() {
     if (SaveBackup::DirectoryHasContent(save_path)) {
         const auto pre = SaveBackup::SaveBackupsDir(program_id) /
                          std::filesystem::u8path(QString(SaveBackup::MakeSlotName(QStringLiteral("pre-import")) + QStringLiteral(".zip")).toStdString());
-        const auto backup = SaveBackup::BackupDirectory(save_path, pre, tr("Save data"));
+        const auto backup = SaveBackup::BackupDirectory(save_path, pre, tr("Save data"),
+                                                         MakeMeta(program_id, QStringLiteral("pre-import"), save_path, profile_id, save_type));
         if (!backup.ok) {
             QMessageBox::warning(this, tr("Save Bank"), tr("Could not back up current save before import: %1").arg(backup.message));
             return;
@@ -310,7 +383,8 @@ void SaveBankDialog::OnDuplicateToProfile() {
     if (SaveBackup::DirectoryHasContent(destination)) {
         const auto pre = SaveBackup::SaveBackupsDir(program_id) /
                          std::filesystem::u8path(QString(SaveBackup::MakeSlotName(QStringLiteral("pre-migrate")) + QStringLiteral(".zip")).toStdString());
-        const auto backup = SaveBackup::BackupDirectory(destination, pre, tr("Save data"));
+        const auto backup = SaveBackup::BackupDirectory(destination, pre, tr("Save data"),
+                                                         MakeMeta(program_id, QStringLiteral("pre-migrate"), destination, profile_id, save_type));
         if (!backup.ok) {
             QMessageBox::warning(this, tr("Save Bank"), tr("Could not back up destination save before copy: %1").arg(backup.message));
             return;
@@ -336,6 +410,32 @@ void SaveBankDialog::OnOpenBackupsFolder() {
     QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(Common::FS::PathToUTF8String(backup_dir))));
 }
 
+static SaveBackup::Slot SelectedSlot(const QTableWidget* table, const std::filesystem::path& dir) {
+    SaveBackup::Slot out;
+    if (!table) {
+        return out;
+    }
+    const int row = table->currentRow();
+    if (row < 0 || row >= table->rowCount()) {
+        return out;
+    }
+    const auto* flag = table->item(row, 4);
+    const auto* path_item = table->item(row, 3);
+    if (!flag || !path_item || flag->text() != QStringLiteral("1")) {
+        return out;
+    }
+    out.path = std::filesystem::u8path(path_item->text().toStdString());
+    out.name = QFileInfo(path_item->text()).completeBaseName();
+    bool ok = false;
+    out.meta = SaveBackup::ReadMetadata(out.path, &ok);
+    out.has_metadata = ok;
+    out.msecs_since_epoch = QFileInfo(path_item->text()).lastModified().toMSecsSinceEpoch();
+    if (out.has_metadata && out.meta.created_ms > 0) {
+        out.msecs_since_epoch = out.meta.created_ms;
+    }
+    return out;
+}
+
 void SaveBankDialog::OnDeleteBackup() {
     const auto zip_path = SelectedBackupPath();
     if (zip_path.empty()) {
@@ -345,10 +445,99 @@ void SaveBankDialog::OnDeleteBackup() {
         != QMessageBox::Yes) {
         return;
     }
-    std::error_code ec;
-    std::filesystem::remove(zip_path, ec);
-    if (ec) {
-        QMessageBox::warning(this, tr("Save Bank"), tr("Could not delete backup: %1").arg(QString::fromStdString(ec.message())));
+    if (!SaveBackup::DeleteSlotFiles(zip_path)) {
+        QMessageBox::warning(this, tr("Save Bank"), tr("Could not delete backup."));
+        return;
+    }
+    Refresh();
+}
+
+void SaveBankDialog::OnRenameLabel() {
+    const auto slot = SelectedSlot(table, backup_dir);
+    if (slot.path.empty()) {
+        return;
+    }
+    bool ok = false;
+    const QString current = slot.meta.label.isEmpty() ? slot.name : slot.meta.label;
+    const QString label = QInputDialog::getText(this, tr("Backup Label"), tr("Label for this backup:"), QLineEdit::Normal, current, &ok);
+    if (!ok) {
+        return;
+    }
+    SaveBackup::Metadata meta = slot.meta;
+    meta.label = label.trimmed();
+    if (meta.title_id.isEmpty()) {
+        meta.title_id = QString::fromStdString(fmt::format("{:016X}", program_id));
+    }
+    if (meta.created_ms == 0) {
+        meta.created_ms = slot.msecs_since_epoch;
+    }
+    if (!SaveBackup::WriteMetadata(slot.path, meta)) {
+        QMessageBox::warning(this, tr("Save Bank"), tr("Could not save backup metadata."));
+        return;
+    }
+    Refresh();
+}
+
+void SaveBankDialog::OnEditNote() {
+    const auto slot = SelectedSlot(table, backup_dir);
+    if (slot.path.empty()) {
+        return;
+    }
+    bool ok = false;
+    const QString note = QInputDialog::getMultiLineText(this, tr("Backup Note"), tr("Note for this backup:"), slot.meta.note, &ok);
+    if (!ok) {
+        return;
+    }
+    SaveBackup::Metadata meta = slot.meta;
+    meta.note = note.trimmed();
+    if (meta.title_id.isEmpty()) {
+        meta.title_id = QString::fromStdString(fmt::format("{:016X}", program_id));
+    }
+    if (meta.created_ms == 0) {
+        meta.created_ms = slot.msecs_since_epoch;
+    }
+    if (!SaveBackup::WriteMetadata(slot.path, meta)) {
+        QMessageBox::warning(this, tr("Save Bank"), tr("Could not save backup metadata."));
+        return;
+    }
+    Refresh();
+}
+
+void SaveBankDialog::OnTogglePinned() {
+    const auto slot = SelectedSlot(table, backup_dir);
+    if (slot.path.empty()) {
+        return;
+    }
+    SaveBackup::Metadata meta = slot.meta;
+    meta.pinned = !meta.pinned;
+    if (meta.title_id.isEmpty()) {
+        meta.title_id = QString::fromStdString(fmt::format("{:016X}", program_id));
+    }
+    if (meta.created_ms == 0) {
+        meta.created_ms = slot.msecs_since_epoch;
+    }
+    if (!SaveBackup::WriteMetadata(slot.path, meta)) {
+        QMessageBox::warning(this, tr("Save Bank"), tr("Could not save backup metadata."));
+        return;
+    }
+    Refresh();
+}
+
+void SaveBankDialog::OnToggleKnownGood() {
+    const auto slot = SelectedSlot(table, backup_dir);
+    if (slot.path.empty()) {
+        return;
+    }
+    SaveBackup::Metadata meta = slot.meta;
+    meta.known_good = !meta.known_good;
+    if (meta.title_id.isEmpty()) {
+        meta.title_id = QString::fromStdString(fmt::format("{:016X}", program_id));
+    }
+    if (meta.created_ms == 0) {
+        meta.created_ms = slot.msecs_since_epoch;
+    }
+    if (!SaveBackup::WriteMetadata(slot.path, meta)) {
+        QMessageBox::warning(this, tr("Save Bank"), tr("Could not save backup metadata."));
         return;
     }
     Refresh();

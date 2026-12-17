@@ -14,7 +14,8 @@ class SaveBankDialog : public QDialog {
 
 public:
     explicit SaveBankDialog(QWidget* parent, u64 program_id, std::filesystem::path save_path,
-                            std::filesystem::path backup_dir);
+                            std::filesystem::path backup_dir, QString profile_id = {},
+                            QString save_type = {});
 
 private:
     void Refresh();
@@ -29,13 +30,23 @@ private:
     void OnOpenSaveFolder();
     void OnOpenBackupsFolder();
     void OnDeleteBackup();
+    void OnRenameLabel();
+    void OnEditNote();
+    void OnTogglePinned();
+    void OnToggleKnownGood();
 
     u64 program_id{};
     std::filesystem::path save_path;
     std::filesystem::path backup_dir;
+    QString profile_id;
+    QString save_type;
 
     QLabel* info_label{};
     QTableWidget* table{};
     QPushButton* restore_button{};
     QPushButton* delete_button{};
+    QPushButton* rename_button{};
+    QPushButton* note_button{};
+    QPushButton* pin_button{};
+    QPushButton* known_good_button{};
 };
