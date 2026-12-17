@@ -2580,7 +2580,8 @@ private:
     }
 
     void AutoBackupModsBeforeApply() {
-        const auto dir = std::filesystem::u8path(QDir(context.mods_root).filePath(local_title).toStdString());
+        const auto dir = std::filesystem::path(Common::FS::ToU8String(
+            QDir(context.mods_root).filePath(local_title).toStdString()));
         if (!Common::FS::IsDir(dir)) {
             return;
         }
@@ -2594,7 +2595,8 @@ private:
             return;
         }
         const QString slot_name = SaveBackup::MakeSlotName(QStringLiteral("pre-install")) + QStringLiteral(".zip");
-        const auto slot = SaveBackup::ModBackupsDir(program_id) / std::filesystem::u8path(slot_name.toStdString());
+        const auto slot = SaveBackup::ModBackupsDir(program_id) /
+                          std::filesystem::path(Common::FS::ToU8String(slot_name.toStdString()));
         SaveBackup::Metadata meta;
         meta.action = QStringLiteral("pre-install");
         meta.title_id = local_title;

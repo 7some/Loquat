@@ -2836,9 +2836,9 @@ void MainWindow::MaybeAutoBackupSave(u64 program_id, const std::string& game_pat
     }
     const QString slot_name = SaveBackup::MakeSlotName(QStringLiteral("auto")) + QStringLiteral(".zip");
     const auto slot = SaveBackup::SaveBackupsDir(program_id) /
-                      Common::FS::ToU8String(slot_name.toStdString());
+                      std::filesystem::path(Common::FS::ToU8String(slot_name.toStdString()));
     SaveBackup::Metadata meta;
-    meta.action = QStringLiteral("manual");
+    meta.action = QStringLiteral("auto");
     meta.title_id = QString::fromStdString(fmt::format("{:016X}", program_id));
     meta.source_path = QString::fromStdString(Common::FS::PathToUTF8String(save_path));
     const auto loc = ResolveSaveDataLocation(program_id, game_path);
@@ -2860,9 +2860,10 @@ void MainWindow::OnGameListBackupSave(u64 program_id, const std::string& game_pa
     }
     const auto save_path = ResolveSaveDataPath(program_id, game_path);
     const auto slot = SaveBackup::SaveBackupsDir(program_id) /
-                      Common::FS::ToU8String(QString(SaveBackup::MakeSlotName(QStringLiteral("manual")) + QStringLiteral(".zip")).toStdString());
+                      std::filesystem::path(Common::FS::ToU8String(
+                          QString(SaveBackup::MakeSlotName(QStringLiteral("manual")) + QStringLiteral(".zip")).toStdString()));
     SaveBackup::Metadata meta;
-    meta.action = QStringLiteral("auto");
+    meta.action = QStringLiteral("manual");
     meta.title_id = QString::fromStdString(fmt::format("{:016X}", program_id));
     meta.source_path = QString::fromStdString(Common::FS::PathToUTF8String(save_path));
     const auto loc = ResolveSaveDataLocation(program_id, game_path);
@@ -2906,7 +2907,7 @@ void MainWindow::OnGameListRestoreSave(u64 program_id, const std::string& game_p
         if (file.isEmpty()) {
             return;
         }
-        zip_path = std::filesystem::u8path(file.toStdString());
+        zip_path = std::filesystem::path(Common::FS::ToU8String(file.toStdString()));
     } else {
         const int index = items.indexOf(choice);
         if (index < 0 || index >= backup_slots.size()) {
@@ -2925,7 +2926,8 @@ void MainWindow::OnGameListRestoreSave(u64 program_id, const std::string& game_p
         const QDir cur(QString::fromStdString(Common::FS::PathToUTF8String(save_path)));
         if (!cur.entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System).isEmpty()) {
             const auto pre = SaveBackup::SaveBackupsDir(program_id) /
-                             Common::FS::ToU8String(QString(SaveBackup::MakeSlotName(QStringLiteral("pre-restore")) + QStringLiteral(".zip")).toStdString());
+                             std::filesystem::path(Common::FS::ToU8String(
+                                 QString(SaveBackup::MakeSlotName(QStringLiteral("pre-restore")) + QStringLiteral(".zip")).toStdString()));
             SaveBackup::Metadata meta;
             meta.action = QStringLiteral("pre-restore");
             meta.title_id = QString::fromStdString(fmt::format("{:016X}", program_id));
@@ -2942,7 +2944,10 @@ void MainWindow::OnGameListRestoreSave(u64 program_id, const std::string& game_p
         }
     }
 
-    Common::FS::CreateDirs(save_path);
+    if (!Common::FS::CreateDirs(save_path)) {
+        QMessageBox::warning(this, tr("Restore Save"), tr("Could not create save data folder."));
+        return;
+    }
     const auto result = SaveBackup::RestoreZipToDirectory(zip_path, save_path, tr("Save data"), true);
     if (!result.ok) {
         QMessageBox::warning(this, tr("Restore Save"), result.message);
@@ -2960,7 +2965,8 @@ void MainWindow::OnGameListExportSave(u64 program_id, const std::string& game_pa
     if (file.isEmpty()) {
         return;
     }
-    const auto result = SaveBackup::ExportDirectory(save_path, std::filesystem::u8path(file.toStdString()), tr("Save data"));
+    const auto result = SaveBackup::ExportDirectory(
+        save_path, std::filesystem::path(Common::FS::ToU8String(file.toStdString())), tr("Save data"));
     if (!result.ok) {
         QMessageBox::warning(this, tr("Export Save"), result.message);
         return;
@@ -2995,7 +3001,8 @@ void MainWindow::OnGameListImportSave(u64 program_id, const std::string& game_pa
         const QDir cur(QString::fromStdString(Common::FS::PathToUTF8String(save_path)));
         if (!cur.entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System).isEmpty()) {
             const auto pre = SaveBackup::SaveBackupsDir(program_id) /
-                             Common::FS::ToU8String(QString(SaveBackup::MakeSlotName(QStringLiteral("pre-import")) + QStringLiteral(".zip")).toStdString());
+                             std::filesystem::path(Common::FS::ToU8String(
+                                 QString(SaveBackup::MakeSlotName(QStringLiteral("pre-import")) + QStringLiteral(".zip")).toStdString()));
             SaveBackup::Metadata meta;
             meta.action = QStringLiteral("pre-import");
             meta.title_id = QString::fromStdString(fmt::format("{:016X}", program_id));
@@ -3011,8 +3018,12 @@ void MainWindow::OnGameListImportSave(u64 program_id, const std::string& game_pa
             }
         }
     }
-    Common::FS::CreateDirs(save_path);
-    const auto result = SaveBackup::ImportZip(std::filesystem::u8path(file.toStdString()), save_path, tr("Save data"), true);
+    if (!Common::FS::CreateDirs(save_path)) {
+        QMessageBox::warning(this, tr("Import Save"), tr("Could not create save data folder."));
+        return;
+    }
+    const auto result = SaveBackup::ImportZip(
+        std::filesystem::path(Common::FS::ToU8String(file.toStdString())), save_path, tr("Save data"), true);
     if (!result.ok) {
         QMessageBox::warning(this, tr("Import Save"), result.message);
         return;
@@ -3023,7 +3034,8 @@ void MainWindow::OnGameListImportSave(u64 program_id, const std::string& game_pa
 void MainWindow::OnGameListBackupMods(u64 program_id) {
     const auto mod_path = ResolveModDataPath(program_id);
     const auto slot = SaveBackup::ModBackupsDir(program_id) /
-                      Common::FS::ToU8String(QString(SaveBackup::MakeSlotName(QStringLiteral("manual")) + QStringLiteral(".zip")).toStdString());
+                      std::filesystem::path(Common::FS::ToU8String(
+                          QString(SaveBackup::MakeSlotName(QStringLiteral("manual")) + QStringLiteral(".zip")).toStdString()));
     SaveBackup::Metadata meta;
     meta.action = QStringLiteral("manual");
     meta.title_id = QString::fromStdString(fmt::format("{:016X}", program_id));
@@ -3067,7 +3079,7 @@ void MainWindow::OnGameListRestoreMods(u64 program_id) {
         if (file.isEmpty()) {
             return;
         }
-        zip_path = std::filesystem::u8path(file.toStdString());
+        zip_path = std::filesystem::path(Common::FS::ToU8String(file.toStdString()));
     } else {
         const int index = items.indexOf(choice);
         if (index < 0 || index >= backup_slots.size()) {
@@ -3086,7 +3098,8 @@ void MainWindow::OnGameListRestoreMods(u64 program_id) {
         const QDir cur(QString::fromStdString(Common::FS::PathToUTF8String(mod_path)));
         if (!cur.entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System).isEmpty()) {
             const auto pre = SaveBackup::ModBackupsDir(program_id) /
-                             Common::FS::ToU8String(QString(SaveBackup::MakeSlotName(QStringLiteral("pre-restore")) + QStringLiteral(".zip")).toStdString());
+                             std::filesystem::path(Common::FS::ToU8String(
+                                 QString(SaveBackup::MakeSlotName(QStringLiteral("pre-restore")) + QStringLiteral(".zip")).toStdString()));
             SaveBackup::Metadata meta;
             meta.action = QStringLiteral("pre-restore");
             meta.title_id = QString::fromStdString(fmt::format("{:016X}", program_id));
@@ -3101,7 +3114,10 @@ void MainWindow::OnGameListRestoreMods(u64 program_id) {
         }
     }
 
-    Common::FS::CreateDirs(mod_path);
+    if (!Common::FS::CreateDirs(mod_path)) {
+        QMessageBox::warning(this, tr("Restore Mods"), tr("Could not create mod data folder."));
+        return;
+    }
     const auto result = SaveBackup::RestoreZipToDirectory(zip_path, mod_path, tr("Mod data"), true);
     if (!result.ok) {
         QMessageBox::warning(this, tr("Restore Mods"), result.message);

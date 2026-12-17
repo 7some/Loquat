@@ -231,7 +231,7 @@ std::filesystem::path SaveBankDialog::SelectedBackupPath() const {
     if (!flag || !path_item || flag->text() != QStringLiteral("1")) {
         return {};
     }
-    return std::filesystem::u8path(path_item->text().toStdString());
+    return std::filesystem::path(Common::FS::ToU8String(path_item->text().toStdString()));
 }
 
 static SaveBackup::Metadata MakeMeta(u64 program_id, const QString& action, const std::filesystem::path& source,
@@ -252,7 +252,8 @@ void SaveBankDialog::OnBackupNow() {
         return;
     }
     const auto slot = SaveBackup::SaveBackupsDir(program_id) /
-                      std::filesystem::u8path(QString(SaveBackup::MakeSlotName(QStringLiteral("manual")) + QStringLiteral(".zip")).toStdString());
+                      std::filesystem::path(Common::FS::ToU8String(
+                          QString(SaveBackup::MakeSlotName(QStringLiteral("manual")) + QStringLiteral(".zip")).toStdString()));
     const auto result = SaveBackup::BackupDirectory(save_path, slot, tr("Save data"),
                                                     MakeMeta(program_id, QStringLiteral("manual"), save_path, profile_id, save_type));
     if (!result.ok) {
@@ -281,7 +282,8 @@ void SaveBankDialog::OnRestore() {
     }
     if (SaveBackup::DirectoryHasContent(save_path)) {
         const auto pre = SaveBackup::SaveBackupsDir(program_id) /
-                         std::filesystem::u8path(QString(SaveBackup::MakeSlotName(QStringLiteral("pre-restore")) + QStringLiteral(".zip")).toStdString());
+                         std::filesystem::path(Common::FS::ToU8String(
+                             QString(SaveBackup::MakeSlotName(QStringLiteral("pre-restore")) + QStringLiteral(".zip")).toStdString()));
         const auto backup = SaveBackup::BackupDirectory(save_path, pre, tr("Save data"),
                                                          MakeMeta(program_id, QStringLiteral("pre-restore"), save_path, profile_id, save_type));
         if (!backup.ok) {
@@ -289,7 +291,10 @@ void SaveBankDialog::OnRestore() {
             return;
         }
     }
-    Common::FS::CreateDirs(save_path);
+    if (!Common::FS::CreateDirs(save_path)) {
+        QMessageBox::warning(this, tr("Save Bank"), tr("Could not create save data folder."));
+        return;
+    }
     const auto result = SaveBackup::RestoreZipToDirectory(zip_path, save_path, tr("Save data"), true);
     if (!result.ok) {
         QMessageBox::warning(this, tr("Save Bank"), result.message);
@@ -307,7 +312,8 @@ void SaveBankDialog::OnExport() {
     if (file.isEmpty()) {
         return;
     }
-    const auto result = SaveBackup::ExportDirectory(save_path, std::filesystem::u8path(file.toStdString()), tr("Save data"));
+    const auto result = SaveBackup::ExportDirectory(
+        save_path, std::filesystem::path(Common::FS::ToU8String(file.toStdString())), tr("Save data"));
     if (!result.ok) {
         QMessageBox::warning(this, tr("Save Bank"), result.message);
         return;
@@ -332,7 +338,8 @@ void SaveBankDialog::OnImport() {
     }
     if (SaveBackup::DirectoryHasContent(save_path)) {
         const auto pre = SaveBackup::SaveBackupsDir(program_id) /
-                         std::filesystem::u8path(QString(SaveBackup::MakeSlotName(QStringLiteral("pre-import")) + QStringLiteral(".zip")).toStdString());
+                         std::filesystem::path(Common::FS::ToU8String(
+                             QString(SaveBackup::MakeSlotName(QStringLiteral("pre-import")) + QStringLiteral(".zip")).toStdString()));
         const auto backup = SaveBackup::BackupDirectory(save_path, pre, tr("Save data"),
                                                          MakeMeta(program_id, QStringLiteral("pre-import"), save_path, profile_id, save_type));
         if (!backup.ok) {
@@ -340,8 +347,12 @@ void SaveBankDialog::OnImport() {
             return;
         }
     }
-    Common::FS::CreateDirs(save_path);
-    const auto result = SaveBackup::ImportZip(std::filesystem::u8path(file.toStdString()), save_path, tr("Save data"), true);
+    if (!Common::FS::CreateDirs(save_path)) {
+        QMessageBox::warning(this, tr("Save Bank"), tr("Could not create save data folder."));
+        return;
+    }
+    const auto result = SaveBackup::ImportZip(
+        std::filesystem::path(Common::FS::ToU8String(file.toStdString())), save_path, tr("Save data"), true);
     if (!result.ok) {
         QMessageBox::warning(this, tr("Save Bank"), result.message);
         return;
@@ -382,7 +393,8 @@ void SaveBankDialog::OnDuplicateToProfile() {
 
     if (SaveBackup::DirectoryHasContent(destination)) {
         const auto pre = SaveBackup::SaveBackupsDir(program_id) /
-                         std::filesystem::u8path(QString(SaveBackup::MakeSlotName(QStringLiteral("pre-migrate")) + QStringLiteral(".zip")).toStdString());
+                         std::filesystem::path(Common::FS::ToU8String(
+                             QString(SaveBackup::MakeSlotName(QStringLiteral("pre-migrate")) + QStringLiteral(".zip")).toStdString()));
         const auto backup = SaveBackup::BackupDirectory(destination, pre, tr("Save data"),
                                                          MakeMeta(program_id, QStringLiteral("pre-migrate"), destination, profile_id, save_type));
         if (!backup.ok) {
@@ -391,7 +403,10 @@ void SaveBankDialog::OnDuplicateToProfile() {
         }
     }
 
-    Common::FS::CreateDirs(destination);
+    if (!Common::FS::CreateDirs(destination)) {
+        QMessageBox::warning(this, tr("Save Bank"), tr("Could not create destination save data folder."));
+        return;
+    }
     const auto result = SaveBackup::CopyDirectory(save_path, destination, tr("Save data"), true);
     if (!result.ok) {
         QMessageBox::warning(this, tr("Save Bank"), result.message);
@@ -401,12 +416,18 @@ void SaveBankDialog::OnDuplicateToProfile() {
 }
 
 void SaveBankDialog::OnOpenSaveFolder() {
-    Common::FS::CreateDirs(save_path);
+    if (!Common::FS::CreateDirs(save_path)) {
+        QMessageBox::warning(this, tr("Save Bank"), tr("Could not create save data folder."));
+        return;
+    }
     QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(Common::FS::PathToUTF8String(save_path))));
 }
 
 void SaveBankDialog::OnOpenBackupsFolder() {
-    Common::FS::CreateDirs(backup_dir);
+    if (!Common::FS::CreateDirs(backup_dir)) {
+        QMessageBox::warning(this, tr("Save Bank"), tr("Could not create backups folder."));
+        return;
+    }
     QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(Common::FS::PathToUTF8String(backup_dir))));
 }
 
@@ -424,7 +445,7 @@ static SaveBackup::Slot SelectedSlot(const QTableWidget* table, const std::files
     if (!flag || !path_item || flag->text() != QStringLiteral("1")) {
         return out;
     }
-    out.path = std::filesystem::u8path(path_item->text().toStdString());
+    out.path = std::filesystem::path(Common::FS::ToU8String(path_item->text().toStdString()));
     out.name = QFileInfo(path_item->text()).completeBaseName();
     bool ok = false;
     out.meta = SaveBackup::ReadMetadata(out.path, &ok);

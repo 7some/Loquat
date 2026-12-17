@@ -99,14 +99,14 @@ bool CopyDirectoryRecursively(const std::filesystem::path& src, const std::files
     return true;
 }
 
-}
-
 QString ToQStringPath(const std::filesystem::path& path) {
     return QString::fromStdString(Common::FS::PathToUTF8String(path));
 }
 
 std::filesystem::path FromQStringPath(const QString& path) {
-    return std::filesystem::u8path(path.toStdString());
+    return std::filesystem::path(Common::FS::ToU8String(path.toStdString()));
+}
+
 }
 
 QString BackupsRoot() {
@@ -115,12 +115,14 @@ QString BackupsRoot() {
 }
 
 std::filesystem::path SaveBackupsDir(u64 program_id) {
-    return std::filesystem::u8path(QDir(BackupsRoot()).filePath(QStringLiteral("saves")).toStdString()) /
+    return std::filesystem::path(Common::FS::ToU8String(
+               QDir(BackupsRoot()).filePath(QStringLiteral("saves")).toStdString())) /
            fmt::format("{:016X}", program_id);
 }
 
 std::filesystem::path ModBackupsDir(u64 program_id) {
-    return std::filesystem::u8path(QDir(BackupsRoot()).filePath(QStringLiteral("mods")).toStdString()) /
+    return std::filesystem::path(Common::FS::ToU8String(
+               QDir(BackupsRoot()).filePath(QStringLiteral("mods")).toStdString())) /
            fmt::format("{:016X}", program_id);
 }
 
@@ -283,7 +285,10 @@ Result BackupDirectory(const std::filesystem::path& source, const std::filesyste
     if (to_write.source_path.isEmpty()) {
         to_write.source_path = src;
     }
-    WriteMetadata(destination_zip, to_write);
+    if (!WriteMetadata(destination_zip, to_write)) {
+        QFile::remove(dst);
+        return {false, QObject::tr("Failed to write backup metadata.").arg(label.toLower()), destination_zip};
+    }
     return {true, QObject::tr("%1 backup created.").arg(label), destination_zip};
 }
 
@@ -321,7 +326,8 @@ Result RestoreZipToDirectory(const std::filesystem::path& zip_path, const std::f
     if (clear_destination && !RemoveDirectoryContents(destination)) {
         return {false, QObject::tr("Failed to clear existing %1 data.").arg(label.toLower()), destination};
     }
-    if (!CopyDirectoryRecursively(std::filesystem::u8path(extracted.toStdString()), destination)) {
+    if (!CopyDirectoryRecursively(std::filesystem::path(Common::FS::ToU8String(extracted.toStdString())),
+                                  destination)) {
         return {false, QObject::tr("Failed to restore %1 backup.").arg(label.toLower()), destination};
     }
     return {true, QObject::tr("%1 restored.").arg(label), destination};
