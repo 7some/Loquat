@@ -1,4 +1,4 @@
-## Loquat 2.4.0
+## Loquat 3.0.0
 
 ### Backup metadata & labels
 

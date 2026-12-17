@@ -56,6 +56,7 @@
 #include "yuzu/nup_dialogs.h"
 #include "yuzu/save_backup.h"
 #include "yuzu/save_bank_dialog.h"
+#include "yuzu/mod_bank_dialog.h"
 #include <QDateTime>
 
 #include "applets/qt_amiibo_settings.h"
@@ -1463,6 +1464,7 @@ void MainWindow::ConnectWidgetEvents() {
     connect(game_list, &GameList::OpenSaveBankRequested, this, &MainWindow::OnGameListOpenSaveBank);
     connect(game_list, &GameList::BackupModsRequested, this, &MainWindow::OnGameListBackupMods);
     connect(game_list, &GameList::RestoreModsRequested, this, &MainWindow::OnGameListRestoreMods);
+    connect(game_list, &GameList::OpenModBankRequested, this, &MainWindow::OnGameListOpenModBank);
     connect(game_list, &GameList::OpenTransferableShaderCacheRequested, this,
             [this](u64 program_id) { QtCommon::Path::OpenShaderCache(program_id, this); });
     connect(game_list, &GameList::RemoveInstalledEntryRequested, this,
@@ -3052,78 +3054,14 @@ void MainWindow::OnGameListBackupMods(u64 program_id) {
 }
 
 void MainWindow::OnGameListRestoreMods(u64 program_id) {
-    if (QtCommon::system->IsPoweredOn()) {
-        QMessageBox::warning(this, tr("Restore Mods"), tr("Stop the game before restoring mod data."));
-        return;
-    }
+    OnGameListOpenModBank(program_id);
+}
+
+void MainWindow::OnGameListOpenModBank(u64 program_id) {
     const auto mod_path = ResolveModDataPath(program_id);
     const auto backup_dir = SaveBackup::ModBackupsDir(program_id);
-    const auto backup_slots = SaveBackup::ListZipSlots(backup_dir);
-    QStringList items;
-    for (const auto& slot : backup_slots) {
-        items << FormatSlotLabel(slot);
-    }
-    items << tr("Browse for ZIP...");
-
-    bool ok = false;
-    const QString choice = QInputDialog::getItem(this, tr("Restore Mod Backup"),
-                                                 tr("Choose a mod backup to restore/revert to. Current mod files will be backed up first."),
-                                                 items, 0, false, &ok);
-    if (!ok || choice.isEmpty()) {
-        return;
-    }
-
-    std::filesystem::path zip_path;
-    if (choice == tr("Browse for ZIP...")) {
-        const QString file = QFileDialog::getOpenFileName(this, tr("Select Mod Backup"), QString(), tr("Zip Archives (*.zip)"));
-        if (file.isEmpty()) {
-            return;
-        }
-        zip_path = std::filesystem::path(Common::FS::ToU8String(file.toStdString()));
-    } else {
-        const int index = items.indexOf(choice);
-        if (index < 0 || index >= backup_slots.size()) {
-            return;
-        }
-        zip_path = backup_slots[index].path;
-    }
-
-    if (QMessageBox::question(this, tr("Restore Mod Backup"),
-                              tr("Restore this mod backup?\n\nCurrent mod files will be backed up automatically before restore."))
-        != QMessageBox::Yes) {
-        return;
-    }
-
-    if (Common::FS::IsDir(mod_path)) {
-        const QDir cur(QString::fromStdString(Common::FS::PathToUTF8String(mod_path)));
-        if (!cur.entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System).isEmpty()) {
-            const auto pre = SaveBackup::ModBackupsDir(program_id) /
-                             std::filesystem::path(Common::FS::ToU8String(
-                                 QString(SaveBackup::MakeSlotName(QStringLiteral("pre-restore")) + QStringLiteral(".zip")).toStdString()));
-            SaveBackup::Metadata meta;
-            meta.action = QStringLiteral("pre-restore");
-            meta.title_id = QString::fromStdString(fmt::format("{:016X}", program_id));
-            meta.source_path = QString::fromStdString(Common::FS::PathToUTF8String(mod_path));
-            meta.save_type = QStringLiteral("mods");
-            meta.created_ms = QDateTime::currentMSecsSinceEpoch();
-            const auto backup = SaveBackup::BackupDirectory(mod_path, pre, tr("Mod data"), meta);
-            if (!backup.ok) {
-                QMessageBox::warning(this, tr("Restore Mods"), tr("Could not back up current mods before restore: %1").arg(backup.message));
-                return;
-            }
-        }
-    }
-
-    if (!Common::FS::CreateDirs(mod_path)) {
-        QMessageBox::warning(this, tr("Restore Mods"), tr("Could not create mod data folder."));
-        return;
-    }
-    const auto result = SaveBackup::RestoreZipToDirectory(zip_path, mod_path, tr("Mod data"), true);
-    if (!result.ok) {
-        QMessageBox::warning(this, tr("Restore Mods"), result.message);
-        return;
-    }
-    QMessageBox::information(this, tr("Restore Mods"), result.message);
+    ModBankDialog dialog(this, program_id, mod_path, backup_dir);
+    dialog.exec();
 }
 
 static bool RomFSRawCopy(size_t total_size, size_t& read_size, QProgressDialog& dialog,

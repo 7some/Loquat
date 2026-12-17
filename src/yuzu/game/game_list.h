@@ -125,6 +125,7 @@ signals:
     void OpenSaveBankRequested(u64 program_id, const std::string& game_path);
     void BackupModsRequested(u64 program_id);
     void RestoreModsRequested(u64 program_id);
+    void OpenModBankRequested(u64 program_id);
     void OpenTransferableShaderCacheRequested(u64 program_id);
     void RemoveInstalledEntryRequested(u64 program_id, QtCommon::Game::InstalledEntryType type);
     void RemoveFileRequested(u64 program_id, QtCommon::Game::GameListRemoveTarget target,

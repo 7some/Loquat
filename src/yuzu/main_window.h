@@ -378,6 +378,7 @@ private slots:
     void OnGameListOpenSaveBank(u64 program_id, const std::string& game_path);
     void OnGameListBackupMods(u64 program_id);
     void OnGameListRestoreMods(u64 program_id);
+    void OnGameListOpenModBank(u64 program_id);
     void OnGameListRemoveInstalledEntry(u64 program_id, QtCommon::Game::InstalledEntryType type);
     void OnGameListRemoveFile(u64 program_id, QtCommon::Game::GameListRemoveTarget target,
                               const std::string& game_path);

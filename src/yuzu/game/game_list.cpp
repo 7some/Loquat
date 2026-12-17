@@ -559,6 +559,8 @@ void GameList::AddGamePopup(QMenu& context_menu, u64 program_id, const std::stri
     QMenu* mod_menu = context_menu.addMenu(tr("Mod Data"));
     QAction* backup_mods = mod_menu->addAction(tr("Backup Mods..."));
     QAction* restore_mods = mod_menu->addAction(tr("Restore Mod Backup / Revert..."));
+    mod_menu->addSeparator();
+    QAction* mod_bank = mod_menu->addAction(tr("Mod Bank..."));
     QAction* open_transferable_shader_cache =
         context_menu.addAction(tr("Open Transferable Pipeline Cache"));
     QAction* ryujinx = context_menu.addAction(tr("Link to Ryujinx"));
@@ -653,6 +655,9 @@ void GameList::AddGamePopup(QMenu& context_menu, u64 program_id, const std::stri
     });
     connect(restore_mods, &QAction::triggered, this, [this, program_id]() {
         emit RestoreModsRequested(program_id);
+    });
+    connect(mod_bank, &QAction::triggered, this, [this, program_id]() {
+        emit OpenModBankRequested(program_id);
     });
     connect(open_transferable_shader_cache, &QAction::triggered, this,
             [this, program_id]() { emit OpenTransferableShaderCacheRequested(program_id); });

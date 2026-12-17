@@ -233,6 +233,8 @@ add_executable(yuzu
     save_backup.h
     save_bank_dialog.cpp
     save_bank_dialog.h
+    mod_bank_dialog.cpp
+    mod_bank_dialog.h
     spotlight/dialog.cpp
     spotlight/dialog.h
     spotlight/menu.cpp
