@@ -6,7 +6,21 @@
 
 # Loquat 2.1.0
 
-Switch 2 games start from the Switch 1 Home Menu, a long list of Ampere shader and GPU cache fixes, much safer shutdown and settings saving, and the removal of Android and OpenGL.
+Save and mod safety tools for the library, plus Windows release-build fixes and the existing Loquat 2.0 feature base.
+
+## Save & mod safety
+
+- **Save backups (per game):** back up save data manually from the game list (`Save Data > Backup Save...`), with timestamped ZIP slots stored under `EdenDir/backups/saves/<TITLEID>/`.
+- **Restore save backups:** restore a saved slot or browse for a ZIP (`Save Data > Restore Save Backup...`). Before restore, Loquat automatically creates a `pre-restore` backup of the current save.
+- **Save export/import:** export save data to a ZIP or import a ZIP (`Save Data > Export Save...` / `Import Save...`). Import also creates a `pre-import` backup before replacing the current save.
+- **Auto save backup before launch:** when starting a game, Loquat creates a best-effort `auto-...` save backup before boot (non-blocking if backup fails).
+- **Mod backups / revert:** back up a game's mod folder manually (`Mod Data > Backup Mods...`) and restore/revert to a previous mod backup (`Mod Data > Restore Mod Backup / Revert...`). Restore creates a `pre-restore` mod backup first and replaces the current mod folder with the selected snapshot.
+- **Auto mod backup before mod apply/install:** the Mod Store creates a best-effort `pre-install` mod backup before applying/installing a mod or patch.
+
+## Build / CI
+
+- **Windows MSVC release build:** fixed MSVC `C4458` shadowing in `src/yuzu/game/game_list.cpp` and updated the release workflow to install/configure vcpkg libarchive and copy vcpkg DLLs for Windows packaging.
+- **Linux AppImage packaging:** fixed AppImage icon packaging (512x512 icon).
 
 ## Removed
 
