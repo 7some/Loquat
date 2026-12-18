@@ -4681,6 +4681,7 @@ QString FindRomConvertoProgram() {
     }
     return {};
 }
+}
 
 void MainWindow::OnOpenRomConverto() {
     const QString program = FindRomConvertoProgram();

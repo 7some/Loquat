@@ -1,3 +1,3 @@
-## Loquat 3.1.0
+## Loquat 3.6.0
 
 Work in progress.
