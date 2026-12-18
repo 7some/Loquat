@@ -1,0 +1,18 @@
+name: "Build FFI for Commit"
+
+on:
+  pull_request:
+  push:
+    branches: ["develop"]
+    paths:
+      - crates/**
+      - Cargo.toml
+      - Cargo.lock
+      - Cross.toml
+      - .github/workflows/build-ffi.yml
+      - .github/workflows/_build-ffi.yml
+
+jobs:
+  build-ffi:
+    uses: ./.github/workflows/_build-ffi.yml
+    secrets: inherit

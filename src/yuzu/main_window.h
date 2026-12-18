@@ -426,6 +426,7 @@ private slots:
     void OnInstallFirmwareFromZIP();
     void OnInstallDecryptionKeys();
     void OnOpenModStore();
+    void OnOpenRomConverto();
     void OnAbout();
     void OnEdenDependencies();
     void OnDataDialog();

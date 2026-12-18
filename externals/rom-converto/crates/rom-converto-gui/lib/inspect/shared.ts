@@ -1,0 +1,119 @@
+import { contentTypeDisplayName } from "../display";
+import type { DiscContent, LdClvTime, Ps3Info } from "~/types";
+import type { InspectField } from "./types";
+
+export function add(list: InspectField[], label: string, value: string | number | null | undefined) {
+	if (value === null || value === undefined || value === "") return;
+	list.push({ label, value: String(value) });
+}
+
+export function hex(n: number, width: number): string {
+	return n.toString(16).padStart(width, "0").toUpperCase();
+}
+
+export function formatBytes(n: number): string {
+	if (n < 1024) return `${n} B`;
+	const units = ["KiB", "MiB", "GiB", "TiB"];
+	let value = n / 1024;
+	let unit = 0;
+	while (value >= 1024 && unit < units.length - 1) {
+		value /= 1024;
+		unit += 1;
+	}
+	return `${value.toFixed(value >= 10 ? 0 : 1)} ${units[unit]}`;
+}
+
+export function formatMaker(code: string, name: string | null): string {
+	return name ? `${code} (${name})` : code;
+}
+
+// PS4/PS5 CNT container helpers, shared by lib/inspect/ps4-pkg.ts and ps5-pkg.ts.
+export function contentFlagsLabel(flags: number, labels: string[]): string {
+	return `0x${hex(flags, 8)}${labels.length ? ` (${labels.join(", ")})` : ""}`;
+}
+
+// version_date is BCD yyyymmdd, so its hex digits already read as the date.
+export function versionDateLabel(v: number): string | null {
+	if (v === 0) return null;
+	const s = hex(v, 8);
+	return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+}
+
+// "1.2.0 (v65536)" when the package carries a display version, else "v65536".
+export function versionLabel(version: number, display: string | null): string {
+	return display ? `${display} (v${version})` : `v${version}`;
+}
+
+// Language tags differ per format ("AmericanEnglish", "english", "american_english");
+// normalize before comparing. Falls back to the first entry.
+export function englishFirst<T>(items: T[] | undefined, lang: (item: T) => string): T | undefined {
+	if (!items?.length) return undefined;
+	for (const pref of ["americanenglish", "english", "britishenglish"]) {
+		const hit = items.find((item) => lang(item).replace(/[_\s]/g, "").toLowerCase() === pref);
+		if (hit) return hit;
+	}
+	return items[0];
+}
+
+export function crcField(
+	rom: InspectField[],
+	label: string,
+	stored: number,
+	computed: number,
+	valid: boolean,
+	width: number,
+) {
+	add(rom, label, `0x${hex(stored, width)} (${valid ? "valid" : `invalid, computed 0x${hex(computed, width)}`})`);
+}
+
+export function ldClvTime(t: LdClvTime): string {
+	return `${t.hours}:${String(t.minutes).padStart(2, "0")}`;
+}
+
+export function ldDiscTypeLabel(discType: "cav" | "clv" | "unknown"): string {
+	return discType === "unknown" ? "unknown" : discType.toUpperCase();
+}
+
+export function ps3Rom(info: Ps3Info): InspectField[] {
+	const rom: InspectField[] = [];
+	add(rom, "Title", info.title);
+	add(rom, "Title ID", info.title_id);
+	add(rom, "Content type", info.content_kind ? contentTypeDisplayName(info.content_kind) : "Game");
+	add(rom, "Version", info.version);
+	add(rom, "Region", info.region);
+	add(rom, "Size", formatBytes(info.size_bytes));
+	add(rom, "App version", info.app_ver);
+	add(rom, "Resolution", info.resolution);
+	add(rom, "Sound format", info.sound_format);
+	add(rom, "Firmware", info.firmware);
+	add(rom, "Parental level", info.parental_level);
+	add(rom, "Regions", info.region_count);
+	add(rom, "Total sectors", info.total_sectors);
+	if (info.encrypted !== null) add(rom, "Encryption", info.encrypted ? "encrypted" : "decrypted");
+	add(rom, "Encrypted sectors", info.encrypted_sectors);
+	return rom;
+}
+
+export function discContentRom(content: DiscContent): InspectField[] {
+	if (content.kind === "ps3") return ps3Rom(content);
+	const rom: InspectField[] = [];
+	if (content.kind === "psx") {
+		add(rom, "Title", content.volume_id);
+		add(rom, "Title ID", content.title_id);
+		add(rom, "Content type", "Game");
+		add(rom, "Version", content.version);
+		add(rom, "Size", formatBytes(content.size_bytes));
+		add(rom, "Media", content.media);
+		add(rom, "Boot executable", content.boot_executable);
+		add(rom, "Total sectors", content.total_sectors);
+	} else {
+		add(rom, "Title", content.title);
+		add(rom, "Title ID", content.title_id);
+		add(rom, "Content type", content.content_kind ? contentTypeDisplayName(content.content_kind) : "Game");
+		add(rom, "Version", content.version);
+		add(rom, "Size", formatBytes(content.size_bytes));
+		add(rom, "Firmware", content.firmware);
+		add(rom, "Total sectors", content.total_sectors);
+	}
+	return rom;
+}

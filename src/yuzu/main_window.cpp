@@ -103,7 +103,9 @@
 #include <QInputDialog>
 #include <QMimeData>
 #include <QPalette>
+#include <QProcess>
 #include <QProgressDialog>
+#include <QStandardPaths>
 #include <QScreen>
 #include <QShortcut>
 #include <QStatusBar>
@@ -1657,6 +1659,7 @@ void MainWindow::ConnectMenuEvents() {
     connect_menu(ui->action_Firmware_From_ZIP, &MainWindow::OnInstallFirmwareFromZIP);
     connect_menu(ui->action_Install_Keys, &MainWindow::OnInstallDecryptionKeys);
     connect_menu(ui->action_Mod_Store, &MainWindow::OnOpenModStore);
+    connect_menu(ui->action_RomConverto, &MainWindow::OnOpenRomConverto);
     connect_menu(ui->action_About, &MainWindow::OnAbout);
 #ifdef ENABLE_UPDATE_CHECKER
     connect_menu(ui->action_Check_For_Updates, [this] { CheckForUpdates(true); });
@@ -4643,6 +4646,58 @@ static QString ReadDisplayVersion(u64 title_id, Loader::AppLoader& loader) {
 static QString ReadBuildId(Loader::AppLoader& loader) {
     (void)loader;
     return {};
+}
+
+namespace {
+QString FindRomConvertoProgram() {
+    const QString env = qEnvironmentVariable("LOQUAT_ROMCONVERTO_PATH");
+    if (!env.isEmpty() && QFileInfo::exists(env)) {
+        return env;
+    }
+
+    const auto app_dir = QCoreApplication::applicationDirPath();
+    const QStringList candidates = {
+        app_dir + QStringLiteral("/rom-converto-gui"),
+        app_dir + QStringLiteral("/rom-converto"),
+        app_dir + QStringLiteral("/../lib/loquat/rom-converto-gui"),
+        app_dir + QStringLiteral("/../lib/loquat/rom-converto"),
+        QString::fromStdString(Common::FS::GetEdenPathString(Common::FS::EdenPath::EdenDir)) +
+            QStringLiteral("/tools/rom-converto-gui"),
+        QString::fromStdString(Common::FS::GetEdenPathString(Common::FS::EdenPath::EdenDir)) +
+            QStringLiteral("/tools/rom-converto/rom-converto-gui"),
+    };
+    for (const auto& candidate : candidates) {
+        if (QFileInfo::exists(candidate)) {
+            return candidate;
+        }
+    }
+
+    const QStringList names = {QStringLiteral("rom-converto-gui"), QStringLiteral("rom-converto")};
+    for (const auto& name : names) {
+        const QString found = QStandardPaths::findExecutable(name);
+        if (!found.isEmpty()) {
+            return found;
+        }
+    }
+    return {};
+}
+
+void MainWindow::OnOpenRomConverto() {
+    const QString program = FindRomConvertoProgram();
+    if (program.isEmpty()) {
+        QMessageBox::information(
+            this, tr("RomConverto"),
+            tr("RomConverto is not installed/built yet.\n\n"
+               "Bundled source is in Loquat's source tree at externals/rom-converto.\n"
+               "Build it (Tauri/Rust GUI) and place the rom-converto-gui binary next to Loquat,\n"
+               "or set LOQUAT_ROMCONVERTO_PATH to the executable."));
+        return;
+    }
+
+    if (!QProcess::startDetached(program, {}, QFileInfo(program).absolutePath())) {
+        QMessageBox::warning(this, tr("RomConverto"),
+                             tr("Failed to launch RomConverto:\n%1").arg(program));
+    }
 }
 
 void MainWindow::OnOpenModStore() {

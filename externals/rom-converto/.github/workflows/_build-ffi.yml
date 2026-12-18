@@ -1,0 +1,131 @@
+name: Build FFI
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: "Git ref to build. Defaults to the caller ref."
+        required: false
+        type: string
+        default: ""
+      release:
+        description: "Upload build outputs to a GitHub Release instead of workflow artifacts."
+        required: false
+        type: boolean
+        default: false
+      release_tag:
+        description: "Release tag to upload assets to when release is true."
+        required: false
+        type: string
+        default: ""
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: FFI - ${{ matrix.classifier }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            classifier: linux-x64
+            force_cross: false
+          - os: ubuntu-22.04
+            target: armv7-unknown-linux-gnueabihf
+            classifier: linux-arm7
+            force_cross: false
+          - os: ubuntu-22.04
+            target: aarch64-unknown-linux-gnu
+            classifier: linux-arm64
+            force_cross: false
+          - os: ubuntu-22.04
+            target: x86_64-unknown-freebsd
+            classifier: freebsd-x64
+            force_cross: false
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            classifier: windows-x64
+            force_cross: false
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            classifier: macos-x64
+            force_cross: false
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            classifier: macos-arm64
+            force_cross: false
+
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_TARGET_X86_64_UNKNOWN_FREEBSD_RUSTFLAGS: "-l stdc++"
+      ROM_CONVERTO_RELEASE: ${{ inputs.release && '1' || '' }}
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Build release library
+        uses: houseabsolute/actions-rust-cross@21b0f18dc621b25bfae556ff2791fca4173121e8 # v1.0.8
+        with:
+          command: build
+          target: ${{ matrix.target }}
+          args: "--locked --release -p rom-converto-ffi"
+          strip: true
+          force-use-cross: ${{ matrix.force_cross }}
+          # Keep in sync with the image digests in Cross.toml.
+          cross-version: v0.2.5
+          use-rust-cache: ${{ !inputs.release }}
+          # The FFI dependencies are a subset of the CLI ones, so this only
+          # reads the cache the CLI build saves; see _build-cli.yml.
+          rust-cache-parameters: '{"key":"build-${{ hashFiles(''Cross.toml'') }}","save-if":"false"}'
+
+      - name: Package library
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          package="rom-converto-ffi-${{ matrix.classifier }}"
+          mkdir -p "$package/include" artifact
+          cp crates/rom-converto-ffi/include/rom_converto.h "$package/include/"
+          cp LICENSE "$package/"
+
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            cp "target/${{ matrix.target }}/release/rom_converto_ffi.dll" "$package/"
+            cp "target/${{ matrix.target }}/release/rom_converto_ffi.dll.lib" "$package/"
+            archive="artifact/$package.zip"
+            rm -f "$archive"
+            7z a "$archive" "$package"
+          else
+            library="target/${{ matrix.target }}/release/librom_converto_ffi.so"
+            if [[ "$RUNNER_OS" == "macOS" ]]; then
+              library="target/${{ matrix.target }}/release/librom_converto_ffi.dylib"
+            fi
+            cp "$library" "$package/"
+            tar -czf "artifact/$package.tar.gz" "$package"
+          fi
+
+      - name: Upload workflow artifact
+        if: ${{ !inputs.release }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rom-converto-ffi-${{ matrix.classifier }}
+          path: artifact/
+          if-no-files-found: error
+
+      - name: Attest build provenance
+        if: ${{ inputs.release }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: artifact/*
+
+      - name: Upload to release
+        if: ${{ inputs.release }}
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        with:
+          tag_name: ${{ inputs.release_tag }}
+          files: artifact/*
