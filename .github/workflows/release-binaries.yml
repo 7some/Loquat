@@ -644,6 +644,30 @@ jobs:
             echo "::warning::RomConverto Linux binary not found for $arch in .github/tools; packaging Loquat without it"
           fi
 
+      - name: Stage bundled NXPress (Linux)
+        if: startsWith(matrix.platform, 'linux')
+        shell: bash
+        run: |
+          set -euo pipefail
+          arch=$(uname -m)
+          case "$arch" in
+            aarch64|arm64)
+              nxpress="$GITHUB_WORKSPACE/.github/tools/nxpress-linux-arm64"
+              hash='e9e0ca94912feaab85c1a7941e803ed6735bef66eba330390c6f90c1fcb73167'
+              ;;
+            *)
+              nxpress="$GITHUB_WORKSPACE/.github/tools/nxpress-linux-x64"
+              hash='439988188d3709bda973c68413f16135a961d79c19d1e47ac924f0f089ca4be0'
+              ;;
+          esac
+          if [ ! -f "$nxpress" ]; then
+            rm -f build/release/bin/nxpress
+            echo "::warning::NXPress Linux binary not found for $arch in .github/tools; packaging Loquat without it"
+            exit 0
+          fi
+          printf '%s  %s\n' "$hash" "$nxpress" | sha256sum -c -
+          install -m 755 "$nxpress" build/release/bin/nxpress
+
       - name: Package Linux tar.gz
         if: startsWith(matrix.platform, 'linux')
         shell: bash
@@ -655,6 +679,9 @@ jobs:
           files=(orchid eden-cli licenses)
           if [ -f build/release/bin/rom-converto-gui ]; then
             files+=(rom-converto-gui)
+          fi
+          if [ -f build/release/bin/nxpress ]; then
+            files+=(nxpress)
           fi
           tar -czf "$ASSET_NAME.tar.gz" -C build/release/bin "${files[@]}"
           test -s "$ASSET_NAME.tar.gz"
@@ -714,6 +741,17 @@ jobs:
                    AppDir/usr/bin/rom-converto-gui | sha256sum -c - ;;
             esac
           fi
+          if [ -f build/release/bin/nxpress ]; then
+            install -D -m 755 build/release/bin/nxpress AppDir/usr/bin/nxpress
+            case "$arch" in
+              aarch64|arm64) printf '%s  %s\n' \
+                   'e9e0ca94912feaab85c1a7941e803ed6735bef66eba330390c6f90c1fcb73167' \
+                   AppDir/usr/bin/nxpress | sha256sum -c - ;;
+              *) printf '%s  %s\n' \
+                   '439988188d3709bda973c68413f16135a961d79c19d1e47ac924f0f089ca4be0' \
+                   AppDir/usr/bin/nxpress | sha256sum -c - ;;
+            esac
+          fi
           ARCH="$appimage_arch" "$tools/appimagetool-$arch.AppImage" AppDir "$ASSET_NAME.AppImage"
           test -s "$ASSET_NAME.AppImage"
           ls -la "$ASSET_NAME.AppImage"
@@ -749,6 +787,15 @@ jobs:
           } else {
             Write-Warning "RomConverto Windows binary not found in .github/tools; packaging Loquat without it"
           }
+          $nxpress = Join-Path $env:GITHUB_WORKSPACE '.github/tools/nxpress-windows-x64.exe'
+          if (-not (Test-Path $nxpress)) {
+            throw "bundled NXPress executable was not found"
+          }
+          $nxpressHash = (Get-FileHash -Algorithm SHA256 $nxpress).Hash.ToLowerInvariant()
+          if ($nxpressHash -ne 'fdce61cc2b0efcc4d7971818d6b62283f9062cbcda012cbb0140fc39f645dab3') {
+            throw "bundled NXPress executable failed the SHA-256 check"
+          }
+          Copy-Item $nxpress 'build/release/bin/nxpress.exe' -Force
 
       # A dynamic MinGW build is not portable on its own: windeployqt6 brings the Qt libraries and
       # plugins, then every non-system DLL the binaries and those plugins pull in gets copied next to
@@ -777,6 +824,11 @@ jobs:
           if [ ! -f rom-converto-gui.exe ]; then
             echo "::warning::RomConverto Windows binary not found in .github/tools; packaging Loquat without it"
           fi
+          nxpress="$GITHUB_WORKSPACE/.github/tools/nxpress-windows-x64.exe"
+          printf '%s  %s\n' \
+            'fdce61cc2b0efcc4d7971818d6b62283f9062cbcda012cbb0140fc39f645dab3' \
+            "$nxpress" | sha256sum -c -
+          install -m 755 "$nxpress" nxpress.exe
           deps() {
             objdump -p "$1" | awk '/DLL Name:/ {print $3}' | while read -r dll; do
               [ -z "$dll" ] && continue

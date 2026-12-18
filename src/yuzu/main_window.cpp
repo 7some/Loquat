@@ -1662,6 +1662,7 @@ void MainWindow::ConnectMenuEvents() {
     connect_menu(ui->action_Install_Keys, &MainWindow::OnInstallDecryptionKeys);
     connect_menu(ui->action_Mod_Store, &MainWindow::OnOpenModStore);
     connect_menu(ui->action_RomConverto, &MainWindow::OnOpenRomConverto);
+    connect_menu(ui->action_NXPress, &MainWindow::OnOpenNxPress);
     connect_menu(ui->action_About, &MainWindow::OnAbout);
 #ifdef ENABLE_UPDATE_CHECKER
     connect_menu(ui->action_Check_For_Updates, [this] { CheckForUpdates(true); });
@@ -4974,17 +4975,10 @@ void MainWindow::OnInstallDecryptionKeys() {
 }
 
 namespace {
-QString FindBundledRomConverto() {
+QString FindBundledTool(const QStringList& relative_paths) {
     const auto app_dir = QCoreApplication::applicationDirPath();
-    const QStringList candidates = {
-        app_dir + QStringLiteral("/rom-converto-gui"),
-        app_dir + QStringLiteral("/rom-converto-gui.exe"),
-        app_dir + QStringLiteral(
-                      "/../Resources/tools/rom-converto.app/Contents/MacOS/rom-converto-gui"),
-        app_dir + QStringLiteral("/../Resources/tools/rom-converto.app"),
-        app_dir + QStringLiteral("/rom-converto.app"),
-    };
-    for (const auto& candidate : candidates) {
+    for (const auto& relative_path : relative_paths) {
+        const QString candidate = app_dir + relative_path;
         if (QFileInfo::exists(candidate)) {
             return QDir::cleanPath(candidate);
         }
@@ -4992,7 +4986,7 @@ QString FindBundledRomConverto() {
     return {};
 }
 
-QProcessEnvironment RomConvertoEnvironment() {
+QProcessEnvironment BundledToolEnvironment() {
     auto env = QProcessEnvironment::systemEnvironment();
     if (!qEnvironmentVariableIsSet("APPIMAGE") && !qEnvironmentVariableIsSet("APPDIR")) {
         return env;
@@ -5059,16 +5053,9 @@ QProcessEnvironment RomConvertoEnvironment() {
     }
     return env;
 }
-}
 
-void MainWindow::OnOpenRomConverto() {
-    const QString bundled = FindBundledRomConverto();
-    if (bundled.isEmpty()) {
-        QMessageBox::warning(this, tr("RomConverto"),
-                             tr("Bundled RomConverto was not found inside this Loquat build."));
-        return;
-    }
-
+void LaunchBundledTool(QWidget* parent, const QString& tool_name, const QString& bundled,
+                       const QString& log_name) {
 #if defined(__APPLE__)
     if (QFileInfo(bundled).isDir() &&
         bundled.endsWith(QStringLiteral(".app"), Qt::CaseInsensitive)) {
@@ -5076,26 +5063,27 @@ void MainWindow::OnOpenRomConverto() {
                                     {QStringLiteral("-a"), bundled})) {
             return;
         }
-        QMessageBox::warning(this, tr("RomConverto"),
-                             tr("Failed to launch bundled RomConverto:\n%1").arg(bundled));
+        QMessageBox::warning(parent, tool_name,
+                             MainWindow::tr("Failed to launch bundled %1:\n%2")
+                                 .arg(tool_name, bundled));
         return;
     }
 #endif
 
     const QString log_dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
     QDir().mkpath(log_dir);
-    const QString log_path = log_dir + QStringLiteral("/rom-converto-launch.log");
+    const QString log_path = log_dir + QChar(u'/') + log_name;
 
     QProcess process;
-    process.setProcessEnvironment(RomConvertoEnvironment());
+    process.setProcessEnvironment(BundledToolEnvironment());
     process.setWorkingDirectory(QFileInfo(bundled).absolutePath());
 
 #ifdef _WIN32
     process.setProgram(bundled);
     if (!process.startDetached()) {
-        QMessageBox::warning(this, tr("RomConverto"),
-                             tr("Failed to launch RomConverto:\n%1\n\n%2")
-                                 .arg(bundled, process.errorString()));
+        QMessageBox::warning(parent, tool_name,
+                             MainWindow::tr("Failed to launch %1:\n%2\n\n%3")
+                                 .arg(tool_name, bundled, process.errorString()));
     }
 #else
     process.setProgram(QStringLiteral("/bin/sh"));
@@ -5106,11 +5094,46 @@ void MainWindow::OnOpenRomConverto() {
                        "printf '[loquat] exit:%s\\n' \"$?\" >>\"$2\""),
         QStringLiteral("sh"), bundled, log_path});
     if (!process.startDetached()) {
-        QMessageBox::warning(this, tr("RomConverto"),
-                             tr("Failed to launch RomConverto:\n%1\n\n%2\n\nLog: %3")
-                                 .arg(bundled, process.errorString(), log_path));
+        QMessageBox::warning(parent, tool_name,
+                             MainWindow::tr("Failed to launch %1:\n%2\n\n%3\n\nLog: %4")
+                                 .arg(tool_name, bundled, process.errorString(), log_path));
     }
 #endif
+}
+}
+
+void MainWindow::OnOpenRomConverto() {
+    const QString bundled = FindBundledTool({
+        QStringLiteral("/rom-converto-gui"),
+        QStringLiteral("/rom-converto-gui.exe"),
+        QStringLiteral(
+            "/../Resources/tools/rom-converto.app/Contents/MacOS/rom-converto-gui"),
+        QStringLiteral("/../Resources/tools/rom-converto.app"),
+        QStringLiteral("/rom-converto.app"),
+    });
+    if (bundled.isEmpty()) {
+        QMessageBox::warning(this, tr("RomConverto"),
+                             tr("Bundled RomConverto was not found inside this Loquat build."));
+        return;
+    }
+    LaunchBundledTool(this, tr("RomConverto"), bundled,
+                      QStringLiteral("rom-converto-launch.log"));
+}
+
+void MainWindow::OnOpenNxPress() {
+    const QString bundled = FindBundledTool({
+        QStringLiteral("/nxpress"),
+        QStringLiteral("/nxpress.exe"),
+        QStringLiteral("/../Resources/tools/NXPress.app/Contents/MacOS/nxpress"),
+        QStringLiteral("/../Resources/tools/NXPress.app"),
+        QStringLiteral("/NXPress.app"),
+    });
+    if (bundled.isEmpty()) {
+        QMessageBox::warning(this, tr("NXPress"),
+                             tr("Bundled NXPress was not found inside this Loquat build."));
+        return;
+    }
+    LaunchBundledTool(this, tr("NXPress"), bundled, QStringLiteral("nxpress-launch.log"));
 }
 
 void MainWindow::OnAbout() {

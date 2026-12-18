@@ -427,6 +427,7 @@ private slots:
     void OnInstallDecryptionKeys();
     void OnOpenModStore();
     void OnOpenRomConverto();
+    void OnOpenNxPress();
     void OnAbout();
     void OnEdenDependencies();
     void OnDataDialog();

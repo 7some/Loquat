@@ -10,6 +10,11 @@ source_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT HUP INT TERM
 
+nxpress_zip=${NXPRESS_APP_ZIP:-"$source_dir/.github/tools/nxpress-macos-arm64.app.zip"}
+printf '%s  %s\n' \
+    'c331df281f1611e0f63344ec46301751b75ba6fbe36f42dfaccca994d3aff26a' \
+    "$nxpress_zip" | shasum -a 256 -c -
+
 app="$stage/orchid.app"
 ditto "$build_dir/bin/orchid.app" "$app"
 rm -f "$app/Contents/MacOS/nx2_switches.txt"
@@ -110,6 +115,20 @@ romconverto_exec=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' \
 chmod +x "$app/Contents/Resources/tools/rom-converto.app/Contents/MacOS/$romconverto_exec"
 codesign --force --sign - --deep "$app/Contents/Resources/tools/rom-converto.app"
 codesign --verify --deep --strict "$app/Contents/Resources/tools/rom-converto.app"
+
+nxpress_stage="$stage/nxpress"
+mkdir -p "$nxpress_stage"
+ditto -x -k "$nxpress_zip" "$nxpress_stage"
+nxpress_app=$(find "$nxpress_stage" -maxdepth 2 -type d -name 'NXPress.app' -print -quit)
+test -n "$nxpress_app"
+mkdir -p "$app/Contents/Resources/tools"
+rm -rf "$app/Contents/Resources/tools/NXPress.app"
+ditto "$nxpress_app" "$app/Contents/Resources/tools/NXPress.app"
+nxpress_exec=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' \
+    "$app/Contents/Resources/tools/NXPress.app/Contents/Info.plist")
+chmod +x "$app/Contents/Resources/tools/NXPress.app/Contents/MacOS/$nxpress_exec"
+codesign --force --sign - --deep "$app/Contents/Resources/tools/NXPress.app"
+codesign --verify --deep --strict "$app/Contents/Resources/tools/NXPress.app"
 codesign --force --sign - --entitlements "$app/Contents/Resources/orchid.entitlements" "$app"
 
 ditto -c -k --sequesterRsrc --keepParent "$app" "$output"
@@ -128,9 +147,14 @@ test -d "$app/Contents/Resources/tools/rom-converto.app"
 romconverto_exec=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' \
     "$app/Contents/Resources/tools/rom-converto.app/Contents/Info.plist")
 test -x "$app/Contents/Resources/tools/rom-converto.app/Contents/MacOS/$romconverto_exec"
+test -d "$app/Contents/Resources/tools/NXPress.app"
+nxpress_exec=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' \
+    "$app/Contents/Resources/tools/NXPress.app/Contents/Info.plist")
+test -x "$app/Contents/Resources/tools/NXPress.app/Contents/MacOS/$nxpress_exec"
 codesign --verify --deep --strict --verbose=2 "$app"
 
 find "$app" -type f | grep -v '/Resources/tools/rom-converto.app/' |
+    grep -v '/Resources/tools/NXPress.app/' |
     while IFS= read -r binary; do
     if ! file -b "$binary" | grep -q 'Mach-O'; then
         continue

@@ -222,6 +222,7 @@
     <addaction name="action_Data_Manager"/>
     <addaction name="action_Mod_Store"/>
     <addaction name="action_RomConverto"/>
+    <addaction name="action_NXPress"/>
     <addaction name="separator"/>
     <addaction name="menu_cabinet_applet"/>
     <addaction name="menu_Applets"/>
@@ -640,6 +641,11 @@
   <action name="action_RomConverto">
    <property name="text">
     <string>&amp;RomConverto...</string>
+   </property>
+  </action>
+  <action name="action_NXPress">
+   <property name="text">
+    <string>&amp;NXPress...</string>
    </property>
   </action>
  </widget>
