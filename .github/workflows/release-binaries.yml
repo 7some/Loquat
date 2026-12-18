@@ -640,6 +640,7 @@ jobs:
             cp "$romconverto" build/release/bin/rom-converto-gui
             chmod +x build/release/bin/rom-converto-gui
           else
+            rm -f build/release/bin/rom-converto-gui
             echo "::warning::RomConverto Linux binary not found for $arch in .github/tools; packaging Loquat without it"
           fi
 
@@ -651,10 +652,11 @@ jobs:
           test -x build/release/bin/orchid
           test -x build/release/bin/eden-cli
           strip build/release/bin/orchid build/release/bin/eden-cli
-          install -m 755 "$GITHUB_WORKSPACE/.github/tools/rom-converto-gui-linux-x64.AppImage" \
-            build/release/bin/rom-converto-gui
-          tar -czf "$ASSET_NAME.tar.gz" -C build/release/bin \
-            orchid eden-cli rom-converto-gui licenses
+          files=(orchid eden-cli licenses)
+          if [ -f build/release/bin/rom-converto-gui ]; then
+            files+=(rom-converto-gui)
+          fi
+          tar -czf "$ASSET_NAME.tar.gz" -C build/release/bin "${files[@]}"
           test -s "$ASSET_NAME.tar.gz"
 
       # A self-contained AppImage: linuxdeploy bundles every library the two programs need except
@@ -672,6 +674,10 @@ jobs:
           tools="$RUNNER_TEMP/linuxdeploy"
           mkdir -p "$tools"
           arch=$(uname -m)
+          case "$arch" in
+            aarch64|arm64) appimage_arch=arm_aarch64 ;;
+            *) appimage_arch="$arch" ;;
+          esac
           curl -fsSL -o "$tools/linuxdeploy-$arch.AppImage" \
             "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-$arch.AppImage"
           curl -fsSL -o "$tools/linuxdeploy-plugin-qt-$arch.AppImage" \
@@ -696,12 +702,17 @@ jobs:
             --plugin qt
           # PGO retains FFmpeg -> libplacebo -> Vulkan; use the host loader for its layers.
           test -z "$(find AppDir -name 'libvulkan.so*' -print -quit)"
-          install -D -m 755 "$GITHUB_WORKSPACE/.github/tools/rom-converto-gui-linux-x64.AppImage" \
-            AppDir/usr/bin/rom-converto-gui
-          printf '%s  %s\n' \
-            'df1c71d2c8da18097ab16c42a3463b39da5114d43b6a527773de8d35906cc552' \
-            AppDir/usr/bin/rom-converto-gui | sha256sum -c -
-          "$tools/appimagetool-$arch.AppImage" AppDir "$ASSET_NAME.AppImage"
+          if [ -f build/release/bin/rom-converto-gui ]; then
+            install -D -m 755 build/release/bin/rom-converto-gui \
+              AppDir/usr/bin/rom-converto-gui
+            case "$arch" in
+              aarch64|arm64) ;;
+              *) printf '%s  %s\n' \
+                   'df1c71d2c8da18097ab16c42a3463b39da5114d43b6a527773de8d35906cc552' \
+                   AppDir/usr/bin/rom-converto-gui | sha256sum -c - ;;
+            esac
+          fi
+          ARCH="$appimage_arch" "$tools/appimagetool-$arch.AppImage" AppDir "$ASSET_NAME.AppImage"
           test -s "$ASSET_NAME.AppImage"
           ls -la "$ASSET_NAME.AppImage"
 
