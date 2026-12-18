@@ -96,6 +96,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
+#include <QCoreApplication>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFutureWatcher>
@@ -4649,97 +4650,6 @@ static QString ReadBuildId(Loader::AppLoader& loader) {
     return {};
 }
 
-namespace {
-QString FindRomConvertoProgram() {
-    const QString env = qEnvironmentVariable("LOQUAT_ROMCONVERTO_PATH");
-    if (!env.isEmpty() && QFileInfo::exists(env)) {
-        return env;
-    }
-
-    const auto app_dir = QCoreApplication::applicationDirPath();
-    const QString appimage = qEnvironmentVariable("APPIMAGE");
-    const QString appimage_dir = appimage.isEmpty() ? QString{} : QFileInfo(appimage).absolutePath();
-    const QString eden_tools =
-        QString::fromStdString(Common::FS::GetEdenPathString(Common::FS::EdenPath::EdenDir)) +
-        QStringLiteral("/tools");
-
-    const QStringList names = {
-        QStringLiteral("rom-converto-gui"),
-        QStringLiteral("rom-converto-gui.exe"),
-        QStringLiteral("rom-converto"),
-        QStringLiteral("rom-converto.exe"),
-        QStringLiteral("rom-converto-gui-linux-x64.AppImage"),
-        QStringLiteral("rom-converto-gui-x86_64.AppImage"),
-        QStringLiteral("rom-converto-gui-windows-x64.exe"),
-        QStringLiteral("rom-converto.app/Contents/MacOS/rom-converto-gui"),
-    };
-
-    QStringList dirs = {app_dir,
-                        app_dir + QStringLiteral("/../lib/loquat"),
-                        app_dir + QStringLiteral("/../Resources"),
-                        app_dir + QStringLiteral("/../Resources/tools"),
-                        eden_tools,
-                        eden_tools + QStringLiteral("/rom-converto")};
-    if (!appimage_dir.isEmpty()) {
-        dirs.prepend(appimage_dir);
-    }
-
-    const auto path_entries = QProcessEnvironment::systemEnvironment().value(QStringLiteral("PATH"))
-                                  .split(QChar(u':'), Qt::SkipEmptyParts);
-    for (const auto& dir : path_entries) {
-        if (!dirs.contains(dir)) {
-            dirs.append(dir);
-        }
-    }
-
-    for (const auto& dir : dirs) {
-        for (const auto& name : names) {
-            const QString candidate = QDir(dir).filePath(name);
-            const QFileInfo info(candidate);
-            if (info.exists() && info.isFile() && info.isExecutable()) {
-                return candidate;
-            }
-        }
-    }
-
-#ifdef __APPLE__
-    for (const auto& dir : dirs) {
-        const QString app_bundle = QDir(dir).filePath(QStringLiteral("rom-converto.app"));
-        if (QFileInfo(app_bundle).isDir()) {
-            return app_bundle;
-        }
-    }
-#endif
-    return {};
-}
-}
-
-void MainWindow::OnOpenRomConverto() {
-    const QString program = FindRomConvertoProgram();
-    if (program.isEmpty()) {
-        QMessageBox::information(
-            this, tr("RomConverto"),
-            tr("RomConverto is not installed/built yet.\n\n"
-               "Bundled source is in Loquat's source tree at externals/rom-converto.\n"
-               "Build it (Tauri/Rust GUI) and place the rom-converto-gui binary next to Loquat,\n"
-               "or set LOQUAT_ROMCONVERTO_PATH to the executable."));
-        return;
-    }
-
-#ifdef __APPLE__
-    if (program.endsWith(QStringLiteral(".app"), Qt::CaseInsensitive)) {
-        if (QProcess::startDetached(QStringLiteral("/usr/bin/open"), {QStringLiteral("-a"), program})) {
-            return;
-        }
-    }
-#endif
-    const QString workdir = QFileInfo(program).isDir() ? program : QFileInfo(program).absolutePath();
-    if (!QProcess::startDetached(program, {}, workdir)) {
-        QMessageBox::warning(this, tr("RomConverto"),
-                             tr("Failed to launch RomConverto:\n%1").arg(program));
-    }
-}
-
 void MainWindow::OnOpenModStore() {
     if (mod_store_open || close_pending || boot_in_progress || QtCommon::system->IsPoweredOn()) {
         return;
@@ -5061,6 +4971,146 @@ void MainWindow::OnInstallDecryptionKeys() {
 
     game_list->PopulateAsync(UISettings::values.game_dirs);
     OnCheckFirmwareDecryption();
+}
+
+namespace {
+QString FindBundledRomConverto() {
+    const auto app_dir = QCoreApplication::applicationDirPath();
+    const QStringList candidates = {
+        app_dir + QStringLiteral("/rom-converto-gui"),
+        app_dir + QStringLiteral("/rom-converto-gui.exe"),
+        app_dir + QStringLiteral(
+                      "/../Resources/tools/rom-converto.app/Contents/MacOS/rom-converto-gui"),
+        app_dir + QStringLiteral("/../Resources/tools/rom-converto.app"),
+        app_dir + QStringLiteral("/rom-converto.app"),
+    };
+    for (const auto& candidate : candidates) {
+        if (QFileInfo::exists(candidate)) {
+            return QDir::cleanPath(candidate);
+        }
+    }
+    return {};
+}
+
+QProcessEnvironment RomConvertoEnvironment() {
+    auto env = QProcessEnvironment::systemEnvironment();
+    if (!qEnvironmentVariableIsSet("APPIMAGE") && !qEnvironmentVariableIsSet("APPDIR")) {
+        return env;
+    }
+
+    const QString appdir = env.value(QStringLiteral("APPDIR"));
+    for (const char* key : {"APPDIR",
+                            "APPIMAGE",
+                            "ARGV0",
+                            "OWD",
+                            "LD_LIBRARY_PATH",
+                            "LD_PRELOAD",
+                            "QT_PLUGIN_PATH",
+                            "QML2_IMPORT_PATH",
+                            "QML_IMPORT_PATH",
+                            "QT_QPA_PLATFORM_PLUGIN_PATH",
+                            "QT_QPA_PLATFORMTHEME",
+                            "PYTHONHOME",
+                            "PYTHONPATH",
+                            "PERLL5LIB",
+                            "PERL5LIB",
+                            "GIO_MODULE_DIR",
+                            "GIO_EXTRA_MODULES",
+                            "GSETTINGS_SCHEMA_DIR",
+                            "GDK_PIXBUF_MODULEDIR",
+                            "GDK_PIXBUF_MODULE_FILE",
+                            "GTK_PATH",
+                            "GTK_EXE_PREFIX",
+                            "GTK_DATA_PREFIX",
+                            "GTK_IM_MODULE_FILE",
+                            "GCONV_PATH",
+                            "GI_TYPELIB_PATH",
+                            "GST_PLUGIN_PATH",
+                            "GST_PLUGIN_SYSTEM_PATH",
+                            "GST_PLUGIN_SCANNER",
+                            "FONTCONFIG_PATH",
+                            "FONTCONFIG_FILE",
+                            "XKB_CONFIG_ROOT",
+                            "OPENSSL_CONF"}) {
+        env.remove(QString::fromLatin1(key));
+    }
+
+    if (!appdir.isEmpty()) {
+        const auto clean_path_list = [&env, &appdir](const QString& name) {
+            const QString value = env.value(name);
+            if (value.isEmpty()) {
+                return;
+            }
+            QStringList kept;
+            for (const auto& part : value.split(QChar(u':'), Qt::SkipEmptyParts)) {
+                if (!part.startsWith(appdir)) {
+                    kept.append(part);
+                }
+            }
+            if (kept.isEmpty()) {
+                env.remove(name);
+            } else {
+                env.insert(name, kept.join(QChar(u':')));
+            }
+        };
+        clean_path_list(QStringLiteral("PATH"));
+        clean_path_list(QStringLiteral("XDG_DATA_DIRS"));
+        clean_path_list(QStringLiteral("XDG_CONFIG_DIRS"));
+    }
+    return env;
+}
+}
+
+void MainWindow::OnOpenRomConverto() {
+    const QString bundled = FindBundledRomConverto();
+    if (bundled.isEmpty()) {
+        QMessageBox::warning(this, tr("RomConverto"),
+                             tr("Bundled RomConverto was not found inside this Loquat build."));
+        return;
+    }
+
+#if defined(__APPLE__)
+    if (QFileInfo(bundled).isDir() &&
+        bundled.endsWith(QStringLiteral(".app"), Qt::CaseInsensitive)) {
+        if (QProcess::startDetached(QStringLiteral("/usr/bin/open"),
+                                    {QStringLiteral("-a"), bundled})) {
+            return;
+        }
+        QMessageBox::warning(this, tr("RomConverto"),
+                             tr("Failed to launch bundled RomConverto:\n%1").arg(bundled));
+        return;
+    }
+#endif
+
+    const QString log_dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    QDir().mkpath(log_dir);
+    const QString log_path = log_dir + QStringLiteral("/rom-converto-launch.log");
+
+    QProcess process;
+    process.setProcessEnvironment(RomConvertoEnvironment());
+    process.setWorkingDirectory(QFileInfo(bundled).absolutePath());
+
+#ifdef _WIN32
+    process.setProgram(bundled);
+    if (!process.startDetached()) {
+        QMessageBox::warning(this, tr("RomConverto"),
+                             tr("Failed to launch RomConverto:\n%1\n\n%2")
+                                 .arg(bundled, process.errorString()));
+    }
+#else
+    process.setProgram(QStringLiteral("/bin/sh"));
+    process.setArguments(QStringList{
+        QStringLiteral("-c"),
+        QStringLiteral("printf '[loquat] launching: %s\\n' \"$1\" >>\"$2\"; "
+                       "\"$1\" >>\"$2\" 2>&1; "
+                       "printf '[loquat] exit:%s\\n' \"$?\" >>\"$2\""),
+        QStringLiteral("sh"), bundled, log_path});
+    if (!process.startDetached()) {
+        QMessageBox::warning(this, tr("RomConverto"),
+                             tr("Failed to launch RomConverto:\n%1\n\n%2\n\nLog: %3")
+                                 .arg(bundled, process.errorString(), log_path));
+    }
+#endif
 }
 
 void MainWindow::OnAbout() {

@@ -651,16 +651,17 @@ jobs:
           test -x build/release/bin/orchid
           test -x build/release/bin/eden-cli
           strip build/release/bin/orchid build/release/bin/eden-cli
-          files=(orchid eden-cli licenses)
-          if [ -x build/release/bin/rom-converto-gui ]; then
-            files+=(rom-converto-gui)
-          fi
-          tar -czf "$ASSET_NAME.tar.gz" -C build/release/bin "${files[@]}"
+          install -m 755 "$GITHUB_WORKSPACE/.github/tools/rom-converto-gui-linux-x64.AppImage" \
+            build/release/bin/rom-converto-gui
+          tar -czf "$ASSET_NAME.tar.gz" -C build/release/bin \
+            orchid eden-cli rom-converto-gui licenses
           test -s "$ASSET_NAME.tar.gz"
 
       # A self-contained AppImage: linuxdeploy bundles every library the two programs need except
       # the base system ones (glibc, X11/Wayland client libraries, the GPU driver and Vulkan loader),
       # and its Qt plugin adds the Qt libraries and platform plugins. Runs on glibc 2.39+ systems.
+      # RomConverto is staged after linuxdeploy so it cannot rewrite the nested AppImage, then
+      # appimagetool creates the final bundle.
       - name: Package Linux AppImage
         if: startsWith(matrix.platform, 'linux')
         shell: bash
@@ -675,14 +676,14 @@ jobs:
             "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-$arch.AppImage"
           curl -fsSL -o "$tools/linuxdeploy-plugin-qt-$arch.AppImage" \
             "https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-$arch.AppImage"
+          curl -fsSL -o "$tools/appimagetool-$arch.AppImage" \
+            "https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-$arch.AppImage"
           chmod +x "$tools"/*.AppImage
           # The desktop file names its icon dev.orchid.orchid.
           icon="$RUNNER_TEMP/dev.orchid.orchid.png"
           cp dist/dev.orchid.orchid.png "$icon"
           export APPIMAGE_EXTRACT_AND_RUN=1
           export QMAKE="$QT_ROOT_DIR/bin/qmake"
-          export LDAI_OUTPUT="$ASSET_NAME.AppImage"
-          export OUTPUT="$LDAI_OUTPUT"
           export ARCH="$arch"
           mkdir -p AppDir/usr/share/licenses/orchid
           cp -R dist/licenses/. AppDir/usr/share/licenses/orchid/
@@ -692,17 +693,17 @@ jobs:
             --desktop-file dist/dev.eden_emu.eden.desktop \
             --icon-file "$icon" \
             --exclude-library 'libvulkan.so*' \
-            --plugin qt \
-            --output appimage
-          if [ -x build/release/bin/rom-converto-gui ]; then
-            cp build/release/bin/rom-converto-gui AppDir/usr/bin/rom-converto-gui
-            chmod +x AppDir/usr/bin/rom-converto-gui
-            "$tools/linuxdeploy-$arch.AppImage" --appdir AppDir --output appimage
-          fi
+            --plugin qt
           # PGO retains FFmpeg -> libplacebo -> Vulkan; use the host loader for its layers.
           test -z "$(find AppDir -name 'libvulkan.so*' -print -quit)"
-          test -s "$LDAI_OUTPUT"
-          ls -la "$LDAI_OUTPUT"
+          install -D -m 755 "$GITHUB_WORKSPACE/.github/tools/rom-converto-gui-linux-x64.AppImage" \
+            AppDir/usr/bin/rom-converto-gui
+          printf '%s  %s\n' \
+            'df1c71d2c8da18097ab16c42a3463b39da5114d43b6a527773de8d35906cc552' \
+            AppDir/usr/bin/rom-converto-gui | sha256sum -c -
+          "$tools/appimagetool-$arch.AppImage" AppDir "$ASSET_NAME.AppImage"
+          test -s "$ASSET_NAME.AppImage"
+          ls -la "$ASSET_NAME.AppImage"
 
       - name: Package Windows binary
         if: matrix.platform == 'windows-x86_64'
@@ -719,6 +720,11 @@ jobs:
               Copy-Item $_.FullName -Destination 'build/release/bin/' -Force
             }
           }
+          $romConverto = Join-Path $env:GITHUB_WORKSPACE '.github/tools/rom-converto-gui-windows-x64.exe'
+          if (-not (Test-Path $romConverto)) {
+            throw "bundled RomConverto executable was not found"
+          }
+          Copy-Item $romConverto 'build/release/bin/rom-converto-gui.exe' -Force
           windeployqt --release --no-translations build/release/bin/orchid.exe
           $romCandidates = @(
             "$env:GITHUB_WORKSPACE/.github/tools/rom-converto-gui-windows-x64.exe",
@@ -743,6 +749,8 @@ jobs:
           cd build/release/bin
           test -f orchid.exe
           test -f eden-cli.exe
+          cp "$GITHUB_WORKSPACE/.github/tools/rom-converto-gui-windows-x64.exe" \
+            rom-converto-gui.exe
           windeployqt6 --no-translations --no-compiler-runtime --no-opengl-sw \
             --no-system-dxc-compiler --no-system-d3d-compiler orchid.exe
           for candidate in \

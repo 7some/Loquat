@@ -79,6 +79,39 @@ codesign --force --sign - --entitlements "$app/Contents/Resources/orchid.entitle
     "$app/Contents/MacOS/eden-cli"
 codesign --force --sign - --entitlements "$app/Contents/Resources/orchid.entitlements" "$app"
 
+# Bundle RomConverto inside the app so Tools > RomConverto... never needs an external install.
+romconverto_zip=${ROMCONVERTO_APP_ZIP:-}
+if [ -z "$romconverto_zip" ]; then
+    for candidate in \
+        "$source_dir/.github/tools/rom-converto-gui-macos-arm64.app.zip" \
+        "$source_dir/.github/tools/rom-converto.app.zip" \
+        "$source_dir/.github/tools/rom-converto-gui-macos-x64.app.zip"
+    do
+        if [ -f "$candidate" ]; then
+            romconverto_zip="$candidate"
+            break
+        fi
+    done
+fi
+if [ -z "$romconverto_zip" ]; then
+    echo "Bundled RomConverto app zip was not found" >&2
+    exit 1
+fi
+romconverto_stage="$stage/romconverto"
+mkdir -p "$romconverto_stage"
+ditto -x -k "$romconverto_zip" "$romconverto_stage"
+romconverto_app=$(find "$romconverto_stage" -maxdepth 2 -type d -name '*.app' -print -quit)
+test -n "$romconverto_app"
+mkdir -p "$app/Contents/Resources/tools"
+rm -rf "$app/Contents/Resources/tools/rom-converto.app"
+ditto "$romconverto_app" "$app/Contents/Resources/tools/rom-converto.app"
+romconverto_exec=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' \
+    "$app/Contents/Resources/tools/rom-converto.app/Contents/Info.plist")
+chmod +x "$app/Contents/Resources/tools/rom-converto.app/Contents/MacOS/$romconverto_exec"
+codesign --force --sign - --deep "$app/Contents/Resources/tools/rom-converto.app"
+codesign --verify --deep --strict "$app/Contents/Resources/tools/rom-converto.app"
+codesign --force --sign - --entitlements "$app/Contents/Resources/orchid.entitlements" "$app"
+
 ditto -c -k --sequesterRsrc --keepParent "$app" "$output"
 ditto -x -k "$output" "$stage/unpacked"
 app="$stage/unpacked/orchid.app"
@@ -91,9 +124,14 @@ for notice in ffmpeg/COPYING.LGPLv2.1 ffmpeg/LICENSE.md dav1d/COPYING README.md;
 done
 test -s "$app/Contents/Resources/nx2_switches.txt"
 test -s "$app/Contents/PlugIns/platforms/libqcocoa.dylib"
+test -d "$app/Contents/Resources/tools/rom-converto.app"
+romconverto_exec=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' \
+    "$app/Contents/Resources/tools/rom-converto.app/Contents/Info.plist")
+test -x "$app/Contents/Resources/tools/rom-converto.app/Contents/MacOS/$romconverto_exec"
 codesign --verify --deep --strict --verbose=2 "$app"
 
-find "$app" -type f | while IFS= read -r binary; do
+find "$app" -type f | grep -v '/Resources/tools/rom-converto.app/' |
+    while IFS= read -r binary; do
     if ! file -b "$binary" | grep -q 'Mach-O'; then
         continue
     fi
