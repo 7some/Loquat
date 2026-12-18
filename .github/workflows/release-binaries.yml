@@ -606,16 +606,7 @@ jobs:
           cp -R dist/licenses/. build/release/bin/licenses/
           cp LICENSE.txt build/release/bin/licenses/ffmpeg/COPYING.GPLv3
 
-      - name: Package Linux tar.gz
-        if: startsWith(matrix.platform, 'linux')
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -x build/release/bin/orchid
-          test -x build/release/bin/eden-cli
-          strip build/release/bin/orchid build/release/bin/eden-cli
-          tar -czf "$ASSET_NAME.tar.gz" -C build/release/bin orchid eden-cli licenses
-          test -s "$ASSET_NAME.tar.gz"
+
 
       # A self-contained AppImage: linuxdeploy bundles every library the two programs need except
       # the base system ones (glibc, X11/Wayland client libraries, the GPU driver and Vulkan loader),
