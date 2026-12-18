@@ -104,6 +104,7 @@
 #include <QMimeData>
 #include <QPalette>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QProgressDialog>
 #include <QStandardPaths>
 #include <QScreen>
@@ -4656,27 +4657,40 @@ QString FindRomConvertoProgram() {
     }
 
     const auto app_dir = QCoreApplication::applicationDirPath();
-    const QStringList candidates = {
-        app_dir + QStringLiteral("/rom-converto-gui"),
-        app_dir + QStringLiteral("/rom-converto"),
-        app_dir + QStringLiteral("/../lib/loquat/rom-converto-gui"),
-        app_dir + QStringLiteral("/../lib/loquat/rom-converto"),
+    const QString appimage = qEnvironmentVariable("APPIMAGE");
+    const QString appimage_dir = appimage.isEmpty() ? QString{} : QFileInfo(appimage).absolutePath();
+    const QString eden_tools =
         QString::fromStdString(Common::FS::GetEdenPathString(Common::FS::EdenPath::EdenDir)) +
-            QStringLiteral("/tools/rom-converto-gui"),
-        QString::fromStdString(Common::FS::GetEdenPathString(Common::FS::EdenPath::EdenDir)) +
-            QStringLiteral("/tools/rom-converto/rom-converto-gui"),
+        QStringLiteral("/tools");
+
+    const QStringList names = {
+        QStringLiteral("rom-converto-gui"),
+        QStringLiteral("rom-converto"),
+        QStringLiteral("rom-converto-gui-linux-x64.AppImage"),
+        QStringLiteral("rom-converto-gui-x86_64.AppImage"),
     };
-    for (const auto& candidate : candidates) {
-        if (QFileInfo::exists(candidate)) {
-            return candidate;
+
+    QStringList dirs = {app_dir, app_dir + QStringLiteral("/../lib/loquat"), eden_tools,
+                        eden_tools + QStringLiteral("/rom-converto")};
+    if (!appimage_dir.isEmpty()) {
+        dirs.prepend(appimage_dir);
+    }
+
+    const auto path_entries = QProcessEnvironment::systemEnvironment().value(QStringLiteral("PATH"))
+                                  .split(QChar(u':'), Qt::SkipEmptyParts);
+    for (const auto& dir : path_entries) {
+        if (!dirs.contains(dir)) {
+            dirs.append(dir);
         }
     }
 
-    const QStringList names = {QStringLiteral("rom-converto-gui"), QStringLiteral("rom-converto")};
-    for (const auto& name : names) {
-        const QString found = QStandardPaths::findExecutable(name);
-        if (!found.isEmpty()) {
-            return found;
+    for (const auto& dir : dirs) {
+        for (const auto& name : names) {
+            const QString candidate = QDir(dir).filePath(name);
+            const QFileInfo info(candidate);
+            if (info.exists() && info.isFile() && info.isExecutable()) {
+                return candidate;
+            }
         }
     }
     return {};
