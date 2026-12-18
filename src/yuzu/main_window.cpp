@@ -4665,12 +4665,20 @@ QString FindRomConvertoProgram() {
 
     const QStringList names = {
         QStringLiteral("rom-converto-gui"),
+        QStringLiteral("rom-converto-gui.exe"),
         QStringLiteral("rom-converto"),
+        QStringLiteral("rom-converto.exe"),
         QStringLiteral("rom-converto-gui-linux-x64.AppImage"),
         QStringLiteral("rom-converto-gui-x86_64.AppImage"),
+        QStringLiteral("rom-converto-gui-windows-x64.exe"),
+        QStringLiteral("rom-converto.app/Contents/MacOS/rom-converto-gui"),
     };
 
-    QStringList dirs = {app_dir, app_dir + QStringLiteral("/../lib/loquat"), eden_tools,
+    QStringList dirs = {app_dir,
+                        app_dir + QStringLiteral("/../lib/loquat"),
+                        app_dir + QStringLiteral("/../Resources"),
+                        app_dir + QStringLiteral("/../Resources/tools"),
+                        eden_tools,
                         eden_tools + QStringLiteral("/rom-converto")};
     if (!appimage_dir.isEmpty()) {
         dirs.prepend(appimage_dir);
@@ -4693,6 +4701,15 @@ QString FindRomConvertoProgram() {
             }
         }
     }
+
+#ifdef __APPLE__
+    for (const auto& dir : dirs) {
+        const QString app_bundle = QDir(dir).filePath(QStringLiteral("rom-converto.app"));
+        if (QFileInfo(app_bundle).isDir()) {
+            return app_bundle;
+        }
+    }
+#endif
     return {};
 }
 }
@@ -4709,7 +4726,15 @@ void MainWindow::OnOpenRomConverto() {
         return;
     }
 
-    if (!QProcess::startDetached(program, {}, QFileInfo(program).absolutePath())) {
+#ifdef __APPLE__
+    if (program.endsWith(QStringLiteral(".app"), Qt::CaseInsensitive)) {
+        if (QProcess::startDetached(QStringLiteral("/usr/bin/open"), {QStringLiteral("-a"), program})) {
+            return;
+        }
+    }
+#endif
+    const QString workdir = QFileInfo(program).isDir() ? program : QFileInfo(program).absolutePath();
+    if (!QProcess::startDetached(program, {}, workdir)) {
         QMessageBox::warning(this, tr("RomConverto"),
                              tr("Failed to launch RomConverto:\n%1").arg(program));
     }
