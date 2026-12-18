@@ -706,7 +706,9 @@ jobs:
             install -D -m 755 build/release/bin/rom-converto-gui \
               AppDir/usr/bin/rom-converto-gui
             case "$arch" in
-              aarch64|arm64) ;;
+              aarch64|arm64) printf '%s  %s\n' \
+                   '24d5f6dde922190d43777da1e3ba89b3daa24c3d59e3c0503fbdf4504d463300' \
+                   AppDir/usr/bin/rom-converto-gui | sha256sum -c - ;;
               *) printf '%s  %s\n' \
                    'df1c71d2c8da18097ab16c42a3463b39da5114d43b6a527773de8d35906cc552' \
                    AppDir/usr/bin/rom-converto-gui | sha256sum -c - ;;
