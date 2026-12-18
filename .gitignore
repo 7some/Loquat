@@ -62,6 +62,8 @@ eden-windows-msvc
 artifacts
 .artifacts
 *.AppImage*
+!.github/tools/*.AppImage
+!.github/tools/*.AppImage*
 /install*
 vulkansdk*.exe
 *.tar.zst

@@ -17,6 +17,32 @@ cp "$build_dir/bin/eden-cli" "$app/Contents/MacOS/eden-cli"
 cp "$source_dir/dist/macos/orchid.entitlements" "$app/Contents/Resources/"
 mkdir -p "$app/Contents/Resources/licenses"
 cp -R "$source_dir/dist/licenses/." "$app/Contents/Resources/licenses/"
+
+romconverto_zip=${ROMCONVERTO_APP_ZIP:-}
+if [ -z "$romconverto_zip" ]; then
+    for candidate in         "$source_dir/.github/tools/rom-converto-gui-macos-arm64.app.zip"         "$source_dir/.github/tools/rom-converto-gui-macos-x64.app.zip"         "$source_dir/.github/tools/rom-converto.app.zip"; do
+        if [ -f "$candidate" ]; then
+            romconverto_zip="$candidate"
+            break
+        fi
+    done
+fi
+if [ -n "$romconverto_zip" ]; then
+    romconverto_tmp="$stage/romconverto"
+    mkdir -p "$romconverto_tmp"
+    ditto -x -k "$romconverto_zip" "$romconverto_tmp"
+    romconverto_app=""
+    if [ -d "$romconverto_tmp/rom-converto.app" ]; then
+        romconverto_app="$romconverto_tmp/rom-converto.app"
+    else
+        romconverto_app=$(find "$romconverto_tmp" -maxdepth 2 -name '*.app' | head -n 1 || true)
+    fi
+    if [ -n "$romconverto_app" ] && [ -d "$romconverto_app" ]; then
+        mkdir -p "$app/Contents/Resources/tools"
+        ditto "$romconverto_app" "$app/Contents/Resources/tools/rom-converto.app"
+    fi
+fi
+
 test -s "$app/Contents/Frameworks/libMoltenVK.dylib"
 
 "${QT_ROOT_DIR:?QT_ROOT_DIR must point to the Qt installation}/bin/macdeployqt" "$app" \

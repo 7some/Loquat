@@ -620,6 +620,56 @@ jobs:
       # A self-contained AppImage: linuxdeploy bundles every library the two programs need except
       # the base system ones (glibc, X11/Wayland client libraries, the GPU driver and Vulkan loader),
       # and its Qt plugin adds the Qt libraries and platform plugins. Runs on glibc 2.39+ systems.
+      - name: Stage bundled RomConverto (Linux)
+        if: startsWith(matrix.platform, 'linux')
+        shell: bash
+        run: |
+          set -euo pipefail
+          arch=$(uname -m)
+          romconverto=""
+          if [ "$arch" = "aarch64" ] || [ "$arch" = "arm64" ]; then
+            candidates=(
+              "$GITHUB_WORKSPACE/.github/tools/rom-converto-gui-linux-arm64.AppImage"
+              "$GITHUB_WORKSPACE/.github/tools/rom-converto-gui-linux-aarch64.AppImage"
+            )
+          else
+            candidates=(
+              "$GITHUB_WORKSPACE/.github/tools/rom-converto-gui-linux-x64.AppImage"
+              "$GITHUB_WORKSPACE/.github/tools/rom-converto-gui-linux-x86_64.AppImage"
+              "$GITHUB_WORKSPACE/.github/tools/rom-converto-gui"
+            )
+          fi
+          for candidate in "${candidates[@]}"; do
+            if [ -f "$candidate" ]; then
+              romconverto="$candidate"
+              break
+            fi
+          done
+          if [ -n "$romconverto" ]; then
+            cp "$romconverto" build/release/bin/rom-converto-gui
+            chmod +x build/release/bin/rom-converto-gui
+          else
+            echo "::warning::RomConverto Linux binary not found for $arch in .github/tools; packaging Loquat without it"
+          fi
+
+      - name: Package Linux tar.gz
+        if: startsWith(matrix.platform, 'linux')
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -x build/release/bin/orchid
+          test -x build/release/bin/eden-cli
+          strip build/release/bin/orchid build/release/bin/eden-cli
+          files=(orchid eden-cli licenses)
+          if [ -x build/release/bin/rom-converto-gui ]; then
+            files+=(rom-converto-gui)
+          fi
+          tar -czf "$ASSET_NAME.tar.gz" -C build/release/bin "${files[@]}"
+          test -s "$ASSET_NAME.tar.gz"
+
+      # A self-contained AppImage: linuxdeploy bundles every library the two programs need except
+      # the base system ones (glibc, X11/Wayland client libraries, the GPU driver and Vulkan loader),
+      # and its Qt plugin adds the Qt libraries and platform plugins. Runs on glibc 2.39+ systems.
       - name: Package Linux AppImage
         if: startsWith(matrix.platform, 'linux')
         shell: bash
@@ -653,6 +703,11 @@ jobs:
             --exclude-library 'libvulkan.so*' \
             --plugin qt \
             --output appimage
+          if [ -x build/release/bin/rom-converto-gui ]; then
+            cp build/release/bin/rom-converto-gui AppDir/usr/bin/rom-converto-gui
+            chmod +x AppDir/usr/bin/rom-converto-gui
+            "$tools/linuxdeploy-$arch.AppImage" --appdir AppDir --output appimage
+          fi
           # PGO retains FFmpeg -> libplacebo -> Vulkan; use the host loader for its layers.
           test -z "$(find AppDir -name 'libvulkan.so*' -print -quit)"
           test -s "$LDAI_OUTPUT"
@@ -674,6 +729,16 @@ jobs:
             }
           }
           windeployqt --release --no-translations build/release/bin/orchid.exe
+          $romCandidates = @(
+            "$env:GITHUB_WORKSPACE/.github/tools/rom-converto-gui-windows-x64.exe",
+            "$env:GITHUB_WORKSPACE/.github/tools/rom-converto-gui.exe"
+          )
+          $rom = $romCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if ($rom) {
+            Copy-Item $rom -Destination 'build/release/bin/rom-converto-gui.exe' -Force
+          } else {
+            Write-Warning "RomConverto Windows binary not found in .github/tools; packaging Loquat without it"
+          }
 
       # A dynamic MinGW build is not portable on its own: windeployqt6 brings the Qt libraries and
       # plugins, then every non-system DLL the binaries and those plugins pull in gets copied next to
@@ -689,6 +754,17 @@ jobs:
           test -f eden-cli.exe
           windeployqt6 --no-translations --no-compiler-runtime --no-opengl-sw \
             --no-system-dxc-compiler --no-system-d3d-compiler orchid.exe
+          for candidate in \
+            "$GITHUB_WORKSPACE/.github/tools/rom-converto-gui-windows-x64.exe" \
+            "$GITHUB_WORKSPACE/.github/tools/rom-converto-gui.exe"; do
+            if [ -f "$candidate" ]; then
+              cp "$candidate" rom-converto-gui.exe
+              break
+            fi
+          done
+          if [ ! -f rom-converto-gui.exe ]; then
+            echo "::warning::RomConverto Windows binary not found in .github/tools; packaging Loquat without it"
+          fi
           deps() {
             objdump -p "$1" | awk '/DLL Name:/ {print $3}' | while read -r dll; do
               [ -z "$dll" ] && continue
