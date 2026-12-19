@@ -18,5 +18,7 @@ public:
     ~AboutDialog() override;
 
 private:
+    void RefreshStatus();
+
     std::unique_ptr<Ui::AboutDialog> ui;
 };
