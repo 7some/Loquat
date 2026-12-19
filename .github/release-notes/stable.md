@@ -1,3 +1,7 @@
+## Loquat 4.1.0
+
+- Added `Tools > Diagnostics Bundle...`, which exports a zip containing system/GPU info, keys/firmware status, current and recent logs, and redacted configuration.
+
 ## Loquat 4.0.0
 
 - Added `All / Switch 1 / Switch 2` tabs above the game list to filter games by console.

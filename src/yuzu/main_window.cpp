@@ -42,6 +42,7 @@
 #include "about_dialog.h"
 #include "data_dialog.h"
 #include "deps_dialog.h"
+#include "diagnostics_bundle.h"
 #include "install_dialog.h"
 
 #include "bootmanager.h"
@@ -1663,6 +1664,7 @@ void MainWindow::ConnectMenuEvents() {
     connect_menu(ui->action_Mod_Store, &MainWindow::OnOpenModStore);
     connect_menu(ui->action_RomConverto, &MainWindow::OnOpenRomConverto);
     connect_menu(ui->action_NXPress, &MainWindow::OnOpenNxPress);
+    connect_menu(ui->action_Diagnostics_Bundle, &MainWindow::OnCreateDiagnosticsBundle);
     connect_menu(ui->action_About, &MainWindow::OnAbout);
 #ifdef ENABLE_UPDATE_CHECKER
     connect_menu(ui->action_Check_For_Updates, [this] { CheckForUpdates(true); });
@@ -5134,6 +5136,10 @@ void MainWindow::OnOpenNxPress() {
         return;
     }
     LaunchBundledTool(this, tr("NXPress"), bundled, QStringLiteral("nxpress-launch.log"));
+}
+
+void MainWindow::OnCreateDiagnosticsBundle() {
+    DiagnosticsBundle::Create(this);
 }
 
 void MainWindow::OnAbout() {

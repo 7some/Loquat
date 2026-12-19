@@ -428,6 +428,7 @@ private slots:
     void OnOpenModStore();
     void OnOpenRomConverto();
     void OnOpenNxPress();
+    void OnCreateDiagnosticsBundle();
     void OnAbout();
     void OnEdenDependencies();
     void OnDataDialog();
