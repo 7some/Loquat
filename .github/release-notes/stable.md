@@ -1,4 +1,4 @@
-## Loquat 3.7.0
+## Loquat 4.0.0
 
 - Added `Tools > RomConverto...`, which opens the bundled RomConverto GUI in a separate window.
 - Added `Tools > NXPress...`, which opens the bundled NXPress 1.7.40 app in a separate window.
