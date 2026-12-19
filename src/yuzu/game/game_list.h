@@ -12,6 +12,7 @@
 #include <QPushButton>
 #include <QStandardItemModel>
 #include <QString>
+#include <QTabBar>
 #include <QVBoxLayout>
 #include <QVector>
 #include <QWidget>
@@ -22,6 +23,7 @@
 #include "qt_common/config/uisettings.h"
 #include "qt_common/game_list/model.h"
 #include "qt_common/util/game.h"
+#include "yuzu/game/common.h"
 
 class QVariantAnimation;
 
@@ -156,6 +158,7 @@ private slots:
     void OnTextChanged(const QString& new_text);
     void OnFilterCloseClicked();
     void OnPopulatingCompleted(const QStringList& watch_list);
+    void OnPlatformChanged(int index);
 
 private:
     void SetupViews();
@@ -176,6 +179,7 @@ private:
     void AddFavoritesPopup(QMenu& context_menu);
 
     void RetranslateUI();
+    void ApplyFilters();
 
     friend class GameListSearchField;
     // The modern interface reuses the directory menus, favorites and action signals.
@@ -185,6 +189,8 @@ private:
     std::shared_ptr<FileSys::VfsFilesystem> vfs;
     FileSys::ManualContentProvider* provider;
     GameListSearchField* search_field = nullptr;
+    QTabBar* platform_tabs = nullptr;
+    Yuzu::PlatformFilter platform_filter = Yuzu::PlatformFilter::All;
     MainWindow* main_window = nullptr;
     QVBoxLayout* layout = nullptr;
 

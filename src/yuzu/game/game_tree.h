@@ -6,6 +6,8 @@
 #include <QPersistentModelIndex>
 #include <QTreeView>
 
+#include "yuzu/game/common.h"
+
 class GameListModel;
 
 class GameTree : public QTreeView {
@@ -18,7 +20,8 @@ public:
 
     QString GetLastFilterResultItem() const;
     int FilterClosedResultCount(GameListModel* model);
-    void ApplyFilter(const QString& edit_filter_text, GameListModel* model);
+    void ApplyFilter(const QString& edit_filter_text, GameListModel* model,
+                     Yuzu::PlatformFilter platform = Yuzu::PlatformFilter::All);
 
     void SaveInterfaceLayout();
     void LoadInterfaceLayout();

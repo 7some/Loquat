@@ -291,6 +291,7 @@ QList<QStandardItem*> MakeGameListEntry(const std::string& path, const std::stri
                            GameListItemPath::DeveloperRole);
     }
     path_item->setData(version, GameListItemPath::VersionRole);
+    path_item->setData(loader.IsSwitch2Program(), GameListItemPath::Switch2Role);
 
     const QString native_path = QDir::toNativeSeparators(QString::fromStdString(path));
     auto* path_column_item = new GameListItem(native_path);

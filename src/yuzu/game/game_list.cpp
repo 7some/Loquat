@@ -9,6 +9,8 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFont>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -38,6 +40,7 @@
 #include "qt_common/qt_common.h"
 #include "qt_common/util/game.h"
 #include "yuzu/game/carousel.h"
+#include "yuzu/game/common.h"
 #include "yuzu/game/game_grid.h"
 #include "yuzu/game/game_list.h"
 #include "yuzu/game/game_tree.h"
@@ -62,8 +65,51 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
 
     SetupViews();
 
+    platform_tabs = new QTabBar(this);
+    platform_tabs->setObjectName(QStringLiteral("platformTabs"));
+    platform_tabs->setExpanding(false);
+    platform_tabs->setDrawBase(false);
+    platform_tabs->setUsesScrollButtons(false);
+    platform_tabs->addTab(tr("All"));
+    platform_tabs->addTab(tr("Switch 1"));
+    platform_tabs->addTab(tr("Switch 2"));
+    platform_tabs->setCurrentIndex(0);
+    platform_tabs->setToolTip(tr("Filter the game list by console"));
+    QFont tabs_font = platform_tabs->font();
+    tabs_font.setWeight(QFont::DemiBold);
+    tabs_font.setPointSizeF(tabs_font.pointSizeF() > 0 ? tabs_font.pointSizeF() + 0.5 : 10.0);
+    platform_tabs->setFont(tabs_font);
+    platform_tabs->setStyleSheet(QStringLiteral(
+        "QTabBar#platformTabs::tab {"
+        "  padding: 7px 18px;"
+        "  margin: 6px 6px 4px 0;"
+        "  border-radius: 14px;"
+        "  border: 1px solid rgba(128, 128, 128, 0.25);"
+        "  background: rgba(128, 128, 128, 0.10);"
+        "}"
+        "QTabBar#platformTabs::tab:selected {"
+        "  background: rgba(128, 128, 128, 0.30);"
+        "  border: 1px solid rgba(128, 128, 128, 0.40);"
+        "}"
+        "QTabBar#platformTabs::tab:hover:!selected {"
+        "  background: rgba(128, 128, 128, 0.18);"
+        "}"));
+
+    auto* tabs_row = new QWidget(this);
+    auto* tabs_layout = new QHBoxLayout(tabs_row);
+    tabs_layout->setContentsMargins(6, 0, 6, 0);
+    tabs_layout->setSpacing(0);
+    tabs_layout->addWidget(platform_tabs);
+    tabs_layout->addStretch();
+    layout->addWidget(tabs_row);
+
     search_field = new GameListSearchField(this);
     layout->addWidget(search_field);
+
+    connect(platform_tabs, &QTabBar::tabBarClicked, this, [this](int index) {
+        platform_tabs->setCurrentIndex(index);
+        OnPlatformChanged(index);
+    });
 
     connect(search_field, &GameListSearchField::ModeRequested, this,
             &GameList::GameListModeRequested);
@@ -180,6 +226,9 @@ void GameList::SetModernInterface(bool modern) {
         modern_view->setVisible(modern);
     }
     search_field->setVisible(false);
+    if (platform_tabs != nullptr) {
+        platform_tabs->parentWidget()->setVisible(!modern);
+    }
     ResetViewMode();
 }
 
@@ -316,18 +365,38 @@ void GameList::SyncBar() {
     search_field->SyncState(game_list_mode, hdr->sortIndicatorSection(), hdr->sortIndicatorOrder());
 }
 
-void GameList::OnTextChanged(const QString& new_text) {
-    const QString edit_filter_text = new_text.toLower();
-
-    if (m_isTreeMode) {
-        tree_view->ApplyFilter(edit_filter_text, item_model);
-    } else {
-        grid_view->ApplyFilter(edit_filter_text, item_model);
-    }
+void GameList::OnTextChanged(const QString&) {
+    ApplyFilters();
 }
 
 void GameList::OnFilterCloseClicked() {
     main_window->filterBarSetChecked(false);
+}
+
+void GameList::OnPlatformChanged(int index) {
+    switch (index) {
+    case 1:
+        platform_filter = Yuzu::PlatformFilter::Switch1;
+        break;
+    case 2:
+        platform_filter = Yuzu::PlatformFilter::Switch2;
+        break;
+    default:
+        platform_filter = Yuzu::PlatformFilter::All;
+        break;
+    }
+    ApplyFilters();
+}
+
+void GameList::ApplyFilters() {
+    const QString edit_filter_text = search_field->filterText().toLower();
+
+    if (m_isTreeMode) {
+        tree_view->ApplyFilter(edit_filter_text, item_model, platform_filter);
+    } else {
+        grid_view->ApplyFilter(edit_filter_text, item_model, platform_filter);
+        carousel_view->ApplyFilter(edit_filter_text, item_model, platform_filter);
+    }
 }
 
 void GameList::OnPopulatingCompleted(const QStringList& watch_list) {

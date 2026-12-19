@@ -17,9 +17,28 @@ inline bool ContainsAllWords(const QString& haystack, const QString& userinput) 
     });
 }
 
-inline bool FilterMatches(const QString& filter, const QStandardItem* item) {
-    if (filter.isEmpty())
+enum class PlatformFilter {
+    All,
+    Switch1,
+    Switch2,
+};
+
+inline bool MatchesPlatform(PlatformFilter platform, const QStandardItem* item) {
+    if (platform == PlatformFilter::All) {
         return true;
+    }
+    const bool is_switch2 = item->data(GameListItemPath::Switch2Role).toBool();
+    return platform == PlatformFilter::Switch2 ? is_switch2 : !is_switch2;
+}
+
+inline bool FilterMatches(const QString& filter, const QStandardItem* item,
+                          PlatformFilter platform = PlatformFilter::All) {
+    if (!MatchesPlatform(platform, item)) {
+        return false;
+    }
+    if (filter.isEmpty()) {
+        return true;
+    }
 
     auto const sluggify = [](const QString& s) {
         QString o(s.normalized(QString::NormalizationForm_D).toLower());
@@ -31,10 +50,10 @@ inline bool FilterMatches(const QString& filter, const QStandardItem* item) {
     const QString file_path = sluggify(item->data(GameListItemPath::FullPathRole).toString());
     const QString file_title = sluggify(item->data(GameListItemPath::TitleRole).toString());
     const QString file_program_id = QStringLiteral("%1").arg(program_id, 16, 16, QLatin1Char{'0'});
-    const QString file_name = sluggify(file_path.mid(file_path.lastIndexOf(QLatin1Char{'/'}) + 1) + QLatin1Char{' '} + file_title);
-    return (ContainsAllWords(file_name, norm_filter)
-        || ContainsAllWords(file_title, norm_filter))
-        || (file_program_id.size() == 16 && file_program_id.contains(norm_filter));
+    const QString file_name = sluggify(
+        file_path.mid(file_path.lastIndexOf(QLatin1Char{'/'}) + 1) + QLatin1Char{' '} + file_title);
+    return (ContainsAllWords(file_name, norm_filter) || ContainsAllWords(file_title, norm_filter)) ||
+           (file_program_id.size() == 16 && file_program_id.contains(norm_filter));
 }
 
 } // namespace Yuzu

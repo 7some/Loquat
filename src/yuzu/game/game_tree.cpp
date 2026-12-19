@@ -805,11 +805,12 @@ int GameTree::FilterClosedResultCount(GameListModel* model) {
     return children_total;
 }
 
-void GameTree::ApplyFilter(const QString& edit_filter_text, GameListModel* model) {
+void GameTree::ApplyFilter(const QString& edit_filter_text, GameListModel* model,
+                           Yuzu::PlatformFilter platform) {
     int children_total = 0;
     int result_count = 0;
 
-    if (edit_filter_text.isEmpty()) {
+    if (edit_filter_text.isEmpty() && platform == Yuzu::PlatformFilter::All) {
         children_total = FilterClosedResultCount(model);
         emit FilterResultReady(children_total, children_total);
         return;
@@ -828,7 +829,7 @@ void GameTree::ApplyFilter(const QString& edit_filter_text, GameListModel* model
 
             const QStandardItem* child = folder->child(j, 0);
 
-            if (Yuzu::FilterMatches(edit_filter_text, child)) {
+            if (Yuzu::FilterMatches(edit_filter_text, child, platform)) {
                 setRowHidden(j, folder_index, false);
                 ++folder_matches;
             } else {
